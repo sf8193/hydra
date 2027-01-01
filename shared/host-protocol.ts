@@ -1,3 +1,4 @@
+import type { ChatPlatform } from '../config/types.js'
 import type { InboxLimits } from '../config/write-confinement.js'
 import type { SessionType } from './constants.js'
 import type { EngineName } from './engines/index.js'
@@ -98,6 +99,62 @@ export const HOST_NAME_RE = /^[a-z0-9][a-z0-9-]{0,23}$/
 /** A session to create: its tmux name and the shell command its first process runs. */
 export type StartSpec = { tmuxName: string; command: string }
 
+/** A live session's worktree claims, sent to the host that owns the disk so `real()` and `staleReason()` run there. */
+export type WorktreeClaim = {
+  sessionName: string
+  ownPath?: string
+  cwd?: string
+  adopted?: AdoptedWorktree[]
+}
+
+/** How a host-launched Claude session signed in. */
+export type LaunchSignInVia = 'login' | 'fallback' | 'api-key'
+
+/** Mutually exclusive Claude launch modes (impossible fork+resume or missing prompt/id states are unrepresentable). */
+export type ClaudeLaunchMode =
+  | { kind: 'fresh'; assignedClaudeSessionId?: string; prompt: string }
+  | { kind: 'fork'; forkFromClaudeSessionId: string; prompt: string }
+  | { kind: 'resume'; resumeClaudeSessionId: string }
+
+/** Structured, shell-free specification for launching an unconfined Claude session on a host. */
+export type ClaudeLaunchSpec = {
+  tmuxName: string
+  sessionId: string
+  model: string
+  platform: ChatPlatform
+  mode: ClaudeLaunchMode
+  threadId?: string
+  sessionType?: SessionType
+  cwd?: string
+  worktreePath?: string
+  sessionToken?: string
+  fallbackOAuthToken?: string
+  decisionsEnabled?: boolean
+  continued?: boolean
+  ownTimers?: boolean
+  disallowedTools?: string[]
+  tools?: string[]
+}
+
+/** Result of `Host.launch`: host-local log paths and sign-in mode, or a refusal reason. */
+export type ClaudeLaunchAnswer =
+  | {
+      ok: true
+      liveness: SessionLiveness
+      launchCwd: string
+      spawnLogPath?: string
+      exitFilePath: string
+      stderrLogPath: string
+      debugLogPath: string
+      claudeSessionId?: string
+      signInVia?: LaunchSignInVia
+      channelNote?: string
+    }
+  | Refused
+
+/** Result of `clean_scratch` on a host's own disk. */
+export type CleanScratchResult = { removed: string[]; kept: Array<{ path: string; reason: string }> }
+
 /** `stop`'s answer: gone, or why the host cannot say it is: tmux did not answer in time, or the session is still there after the kill failed. */
 export type StopOutcome = 'stopped' | 'unreachable' | 'still running'
 
@@ -122,6 +179,10 @@ export type WorktreeOp =
   | { kind: 'adopt'; path: string }
   | { kind: 'unpushed'; repo: string; branch: string }
   | { kind: 'audit'; items: readonly AuditItem[] }
+  | { kind: 'create'; repoName: string; spawnCwd?: string; branchName: string; dirSuffix: string; claims?: readonly WorktreeClaim[] }
+  | { kind: 'destroy'; repo: string; path: string; branch: string; force?: boolean; keepBranch?: boolean }
+  | { kind: 'remove_adopted'; worktree: AdoptedWorktree; usedBy: string[]; force?: boolean }
+  | { kind: 'clean_scratch'; claudeSessionIds: string[]; force?: boolean; skipAdopted?: AdoptedWorktree[] }
 
 /**
  * `reattach`: 'failed' is also the answer when the repo cannot be read (a volume not mounted, git timing out), so a caller
@@ -134,6 +195,10 @@ export type WorktreeAnswer = {
   adopt: LinkedWorktree
   unpushed: number
   audit: (string | null)[]
+  create: { ok: true; worktree: SessionWorktree } | Refused
+  destroy: string | null
+  remove_adopted: string | null
+  clean_scratch: CleanScratchResult
 }
 
 /** A refusal of outside input (a full inbox, a link where a folder should be, a file over the limit, a path the session may not send): data, so no host call throws for it (an unexpected bug still throws). `reason` is the text a person is shown. */
@@ -206,7 +271,10 @@ export interface Host {
   reading(): { freeRamMB?: number } | undefined
   snapshot(): Promise<VitalsSnapshot>
   start(spec: StartSpec): Promise<SessionLiveness>
+  launch(spec: ClaudeLaunchSpec): Promise<ClaudeLaunchAnswer>
   stop(tmuxName: string): Promise<StopOutcome>
+  /** Removes a session's launch files (prompt/token/OAuth, plus local restricted files) on this host without touching tmux. Never rejects on unreachable hosts. */
+  cleanLaunchFiles(session: { tmuxName: string; sessionId: string }): Promise<'cleaned' | 'unreachable'>
   screen(target: PaneTarget, opts?: ScreenOpts): Promise<string>
   interact(target: PaneTarget, action: InteractAction): Promise<void>
   worktree<O extends WorktreeOp>(op: O): Promise<WorktreeAnswer[O['kind']]>

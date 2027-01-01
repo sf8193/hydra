@@ -2,11 +2,12 @@
 // Must NOT import infra/config.ts so it runs on remote machines without Discord/Slack gateway tokens.
 // Deletes the host bearer token from `process.env` before instantiating `LocalHost` or accepting local bridge sockets.
 
-import { chmodSync, lstatSync, mkdirSync, unlinkSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from 'fs'
 import { createServer, type Server, type Socket } from 'net'
 import { homedir, hostname } from 'os'
 import { join } from 'path'
 import { LocalHost } from '../infra/host/local-host.js'
+import { syncMods } from '../infra/mods.js'
 import { claudeConfigDir } from '../shared/constants.js'
 import { HOST_NAME_RE, LOCAL_HOST } from '../shared/host-protocol.js'
 import {
@@ -45,7 +46,12 @@ function makeHandlers(host: LocalHost, identity: HostIdentity): RpcHandlers {
   return {
     snapshot: async () => snapshotToWire(await host.snapshot(), identity),
     start: args => host.start(args),
+    launch: async args => {
+      const res = await host.launch(args)
+      return res.ok ? res : { ...res, reason: redactSecrets(res.reason, secretsForLaunch(args)) }
+    },
     stop: args => host.stop(args.tmuxName),
+    clean_launch_files: async args => { await host.cleanLaunchFiles(args); return null },
     screen: args => host.screen(args.target, args.opts),
     interact: async args => { await host.interact(args.target, args.action); return null },
     worktree: args => host.worktree(args),
@@ -60,9 +66,30 @@ function ensureStateDir(dir: string): void {
   chmodSync(dir, 0o700)
 }
 
-function redactLaunchError(err: unknown, command?: string): string {
-  const message = err instanceof Error ? err.message : String(err)
-  return command ? message.split(command).join('<launch command>') : message
+function redactSecrets(text: string, secrets: ReadonlyArray<{ value: string | undefined; label: string }>): string {
+  let out = text
+  for (const s of secrets) {
+    if (s.value) out = out.split(s.value).join(s.label)
+  }
+  return out
+}
+
+const MIN_PROMPT_REDACT_LEN = 16
+
+/** Long prompt first so a prompt containing a token is redacted whole instead of leaving surrounding words. */
+function secretsForLaunch(args: WireArgs['launch']): Array<{ value: string | undefined; label: string }> {
+  const prompt = args.mode.kind === 'resume' ? undefined : args.mode.prompt
+  return [
+    { value: prompt && prompt.length >= MIN_PROMPT_REDACT_LEN ? prompt : undefined, label: '<redacted>' },
+    { value: args.sessionToken, label: '<redacted>' },
+    { value: args.fallbackOAuthToken, label: '<redacted>' },
+  ]
+}
+
+function secretsForRequest(request: Extract<ReturnType<typeof decodeRpcRequest>, { ok: true }>['request']): Array<{ value: string | undefined; label: string }> {
+  if (request.op === 'start') return [{ value: request.args.command, label: '<launch command>' }]
+  if (request.op === 'launch') return secretsForLaunch(request.args)
+  return []
 }
 
 /** Owns the far host's `0700` Unix bridge socket listener and inode-guarded teardown. */
@@ -177,6 +204,7 @@ async function runRpcFrame(
     return
   }
   const { request } = decoded
+  const secrets = secretsForRequest(request)
   try {
     const value = await (handlers[op] as (a: typeof request.args) => Promise<WireValue[WireOp]>)(request.args)
     const encoded = encodeFrame({ v: WIRE_VERSION, type: 'rpc_res', id, ok: true, value: encodeRpcValue(op, value) })
@@ -189,8 +217,8 @@ async function runRpcFrame(
       if (!sendRaw(f)) break
     }
   } catch (err) {
-    const command = request.op === 'start' ? request.args.command : undefined
-    sendRaw(encodeFrame({ v: WIRE_VERSION, type: 'rpc_res', id, ok: false, error: redactLaunchError(err, command), kind: 'protocol' }))
+    const msg = err instanceof Error ? err.message : String(err)
+    sendRaw(encodeFrame({ v: WIRE_VERSION, type: 'rpc_res', id, ok: false, error: redactSecrets(msg, secrets), kind: 'protocol' }))
   }
 }
 
@@ -267,7 +295,20 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
   ensureStateDir(opts.stateDir)
   // Set HYDRA_STATE_DIR only after the bearer token has been removed from env, for child processes spawned on the far host.
   env.HYDRA_STATE_DIR = opts.stateDir
-  const localHost = opts.localHost ?? new LocalHost(opts.stateDir)
+  const log = opts.log ?? (line => process.stderr.write(line))
+  const hydraDir = join(import.meta.dir, '..')
+  try {
+    if (existsSync(join(hydraDir, 'mod'))) syncMods(hydraDir, opts.stateDir)
+  } catch (err) {
+    log(`hydra host connect: mods sync skipped (non-fatal): ${err instanceof Error ? err.message : String(err)}\n`)
+  }
+  const mux = new LocalBridgeMux(opts.stateDir, log)
+  const localHost = opts.localHost ?? new LocalHost({
+    stateDir: opts.stateDir,
+    spawnCwd: opts.spawnCwd,
+    bridgeEndpoint: () => mux.path,
+    writable: true,
+  })
   const identity: HostIdentity = {
     hostname: hostname(),
     stateDir: opts.stateDir,
@@ -276,8 +317,6 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
     platform: process.platform,
   }
   const handlers = makeHandlers(localHost, identity)
-  const log = opts.log ?? (line => process.stderr.write(line))
-  const mux = new LocalBridgeMux(opts.stateDir, log)
   const initialBackoff = opts.initialBackoffMs ?? INITIAL_BACKOFF_MS
   const maxBackoff = opts.maxBackoffMs ?? MAX_BACKOFF_MS
 

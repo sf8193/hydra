@@ -89,11 +89,16 @@ describe('check-owners: raw tmux liveness and exec only in owners', () => {
     expect(made('app/zz.ts', "import { killSessionTool } from './kill-session-tool.js'")).toEqual([])
   })
 
-  test('a worktree question is asked only through the host: a stray call or an aliased import is caught; the manager and the host pass', () => {
-    const asked = (path: string, line: string) => hits(path, line).filter(v => v.includes('worktree-manager read/audit functions'))
+  test('a worktree operation runs only through the host: a stray call or an aliased import is caught; the manager and the host pass', () => {
+    const asked = (path: string, line: string) => hits(path, line).filter(v => v.includes('worktree-manager functions'))
     expect(asked('app/zz.ts', 'await processCwds()')).toHaveLength(1)
+    expect(asked('app/zz.ts', 'await createWorktree(cfg)')).toHaveLength(1)
+    expect(asked('app/zz.ts', 'await destroyWorktree(r, p, b)')).toHaveLength(1)
+    expect(asked('app/zz.ts', 'await removeAdoptedWorktree(w, [])')).toHaveLength(1)
+    expect(asked('app/zz.ts', 'await cleanScratchWorktrees([])')).toHaveLength(1)
     expect(asked('app/zz.ts', "import { reattachWorktree as r } from '../infra/worktree-manager.js'")).toHaveLength(1)
     expect(asked('infra/host/local-host.ts', 'reattachWorktree(a, b, c)')).toEqual([])
+    expect(asked('infra/host/local-host.ts', 'createWorktree(cfg)')).toEqual([])
     expect(asked('infra/worktree-manager.ts', 'processCwds()')).toEqual([])
   })
 

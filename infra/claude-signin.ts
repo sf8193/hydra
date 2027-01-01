@@ -75,9 +75,9 @@ export async function noteLoginLapsed(configDir: string, now: number = nowMs()):
   lapsedLogin = (await readStatus(configDir, now))?.loginExpiresAt ?? null
 }
 
-/** This launch's sign-in, or null when no fallback token is set (the launch is unchanged). */
-export async function claudeSignIn(configDir: string, now: number = nowMs()): Promise<ClaudeSignIn | null> {
-  if (!fallbackToken()) return null
+/** This launch's sign-in, or null when no fallback token is available (the launch is unchanged). */
+export async function claudeSignIn(configDir: string, now: number = nowMs(), externalFallback?: string): Promise<ClaudeSignIn | null> {
+  if (!fallbackToken() && !externalFallback?.trim()) return null
   const fresh = cached && cached.configDir === configDir && now - cached.at < STATUS_TTL_MS
   return decideSignIn(fresh ? cached!.status : await readStatus(configDir, now), now, lapsedLogin)
 }
@@ -92,10 +92,10 @@ export function claudeSignInSync(configDir: string, now: number = nowMs()): Clau
  * A launch line's sign-in steps: on the login, the unset of a token the pane may have inherited; on the fallback, the step that
  * exports the token from the file `stage` writes. `stage` gets the value and returns that step; only the fallback calls it.
  */
-export function signInSteps(signIn: ClaudeSignIn, stage: (token: string) => string): string[] {
+export function signInSteps(signIn: ClaudeSignIn, stage: (token: string) => string, externalFallback?: string): string[] {
   if (signIn.via === 'login') return [`unset ${CLAUDE_OAUTH_TOKEN_VAR}`]
-  // The fallback is chosen only when a token is set (claudeSignIn), and a captured value is never taken back (spawn-env.ts).
-  return [stage(fallbackToken()!)]
+  // The fallback is chosen only when a local or external token is set (claudeSignIn).
+  return [stage(fallbackToken() ?? externalFallback!.trim())]
 }
 
 /** The same choice for a process hydra starts directly, not in a pane (an ask_predecessor fork): its environment. */

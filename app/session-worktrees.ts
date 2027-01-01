@@ -3,8 +3,8 @@
 import { occupancy } from '../sessions/session-reachability.js'
 import { registry, type SessionInfo, type SessionWorktree } from '../sessions/registry.js'
 import { hosts } from '../infra/host/pool.js'
-import { real, staleReason } from '../infra/worktree-manager.js'
-import type { AuditItem, HostName } from '../shared/host-protocol.js'
+import { claimUsesWorktree, real } from '../infra/worktree-manager.js'
+import type { AuditItem, HostName, WorktreeClaim } from '../shared/host-protocol.js'
 import { confinedToWorkdir } from '../sessions/tool-surface.js'
 
 /** adopt_worktree: record the folder against the calling session. git, not the caller, says what the folder is (the host's `adopt`), so a wrong path is refused. */
@@ -35,15 +35,14 @@ export async function adoptWorktree(sessionId: string | undefined, path: string)
  * Only sessions on `host` count: the same path string on another machine is another folder.
  */
 export function sessionsUsing(host: HostName, path: string, self: SessionInfo | undefined, { liveOnly }: { liveOnly?: boolean } = {}): SessionInfo[] {
-  const root = real(path)
-  const inside = (dir: string | undefined) => !!dir && (real(dir) === root || real(dir).startsWith(root + '/'))
   return [...registry.values()].filter(s => {
     if (s === self || hosts.nameOf(s) !== host) return false
     const live = occupancy(s) !== 'dead'
-    return (live || !liveOnly) && (
-      (s.worktree && real(s.worktree.path) === root) // its own: the session may have switched branches in it, which is its right
-      || s.adoptedWorktrees?.some(w => real(w.path) === root && !staleReason(w))
-      || (live && inside(s.sessionMetadata?.cwd)))
+    return (live || !liveOnly) && claimUsesWorktree({
+      ownPath: s.worktree?.path,
+      cwd: live ? s.sessionMetadata?.cwd : undefined,
+      adopted: s.adoptedWorktrees,
+    }, path)
   })
 }
 
@@ -65,10 +64,26 @@ export function worktreeSuccession(wt: SessionWorktree, self: SessionInfo): { ke
   return { kept: workingIn(users), heir: users.find(mayHold) }
 }
 
-/** Why a folder must stay for the live sessions working in it ("<names> is working in it"), or null when none is. A spawn asks this before it clears a worktree left at its name (a spawn is on `local` until sessions start on other machines). */
+/** Why a folder must stay for the live sessions working in it ("<names> is working in it"), or null when none is. */
 export function keptFor(path: string): string | null {
   const users = sessionsUsing(hosts.localName, path, undefined, { liveOnly: true })
   return users.length ? workingIn(users) : null
+}
+
+/** Live sessions' worktree claims on `host`, resolved against the owning host's disk (`real`, `staleReason`) during `create`. */
+export function worktreeClaimsFor(host: HostName): WorktreeClaim[] {
+  const claims: WorktreeClaim[] = []
+  for (const s of registry.values()) {
+    if (hosts.nameOf(s) !== host || occupancy(s) === 'dead') continue
+    if (!s.worktree && !s.sessionMetadata?.cwd && !s.adoptedWorktrees?.length) continue
+    claims.push({
+      sessionName: s.tmuxName,
+      ...(s.worktree ? { ownPath: s.worktree.path } : {}),
+      ...(s.sessionMetadata?.cwd ? { cwd: s.sessionMetadata.cwd } : {}),
+      ...(s.adoptedWorktrees?.length ? { adopted: s.adoptedWorktrees } : {}),
+    })
+  }
+  return claims
 }
 
 const workingIn = (users: readonly SessionInfo[]): string => `${users.map(s => s.tmuxName).join(', ')} ${users.length > 1 ? 'are' : 'is'} working in it`

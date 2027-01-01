@@ -8,7 +8,8 @@ import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
 import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
 import type { BlockingState, LoginFallback, SessionChat, LogRecord, RunningModelRecord } from './engine-adapter.js'
-import { notKnownDead, type SessionLiveness } from '../shared/host-protocol.js'
+import { notKnownDead, type ClaudeLaunchMode, type SessionLiveness } from '../shared/host-protocol.js'
+import { buildInnerLaunchCommand, buildUnconfinedClaudeArgs, buildUnconfinedClaudeEnv, spawnLogPaths } from '../infra/claude-launch-cmd.js'
 import { hosts } from '../infra/host/pool.js'
 import type {
   EngineAdapter, ForkPlan, LaunchInput, LaunchResult,
@@ -164,30 +165,30 @@ function requireBridgeEndpoint(input: LaunchInput): string {
 function buildSpawnEnv(input: LaunchInput): string[] {
   const forkedFromClaudeSessionId = input.continuation?.kind === 'fork-claude' ? input.continuation.claudeSessionId : undefined
   const dropped = isRestrictedPolicy(input.policy) || input.policy?.canOnlyWriteTo ? stateEnvUnsets() : []
-  return [
-    ...(dropped.length ? [`unset ${dropped.join(' ')}`] : []),
-    `export HYDRA_SESSION_ID=${shq(input.sessionId)}`,
-    `export HYDRA_SESSION_NAME=${shq(input.tmuxName)}`,
-    `export HYDRA_THREAD_ID=${shq(input.threadId ?? '')}`,
-    `export HYDRA_SESSION_TYPE=${shq(input.sessionType ?? '')}`,
-    // A restricted launch says so to its bridge, which declares it at registration (tool-surface noteDeclaredRestrictions).
-    ...(isRestricted(input) ? ['export HYDRA_RESTRICTED=1'] : []),
-    // A write-confined launch says so to its bridge, which declares it at registration (tool-surface noteDeclaredRestrictions): a record that is gone must not widen it.
-    ...(input.policy?.canOnlyWriteTo ? ['export HYDRA_WRITE_CONFINED=1'] : []),
-    // The bridge cannot read hydra.toml: the daemon says at launch whether decisions are on, and the bridge's instructions follow it.
-    ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []),
-    ...(forkedFromClaudeSessionId ? [`export HYDRA_FORKED_FROM_CLAUDE_SESSION_ID=${shq(forkedFromClaudeSessionId)}`] : []),
-    // Transition, with OLD_TIMERS in shared/session-instructions.ts: a continued conversation may still have a cron from before its timers were blocked.
-    ...(input.continuation ? ['export HYDRA_CONTINUED=1'] : []),
-    ...(input.ownTimers ? ['export HYDRA_OWN_TIMERS=1'] : []),
-    `export DAEMON_SOCK=${shq(requireBridgeEndpoint(input))}`,   // the machine's own endpoint
-    `export CLAUDE_CONFIG_DIR=${shq(CLAUDE_CONFIG)}`,
-    `export CHAT_PLATFORM=${shq(PLATFORM)}`,
-    modsExport(STATE_DIR, isRestricted(input) ? RESTRICTED_MODS : undefined),
-    // Servers the policy does not give a confined session, which the confinement check would refuse the start for (plugin-manifest.ts CLAUDE_OWN_SERVERS_OFF).
-    ...(isRestricted(input) || input.policy?.canOnlyWriteTo ? ownServersOffExports() : []),
-    `unset HYDRA_ROLE`,
-  ]
+  return buildUnconfinedClaudeEnv(
+    {
+      sessionId: input.sessionId,
+      tmuxName: input.tmuxName,
+      threadId: input.threadId,
+      sessionType: input.sessionType,
+      decisionsEnabled: decisionsEnabled(),
+      continued: !!input.continuation,
+      ownTimers: input.ownTimers,
+      platform: PLATFORM,
+      forkFromClaudeSessionId: forkedFromClaudeSessionId,
+    },
+    {
+      bridgeEndpoint: requireBridgeEndpoint(input),
+      configDir: CLAUDE_CONFIG,
+      modsLine: modsExport(STATE_DIR, isRestricted(input) ? RESTRICTED_MODS : undefined),
+      extraBefore: dropped.length ? [`unset ${dropped.join(' ')}`] : undefined,
+      afterType: [
+        ...(isRestricted(input) ? ['export HYDRA_RESTRICTED=1'] : []),
+        ...(input.policy?.canOnlyWriteTo ? ['export HYDRA_WRITE_CONFINED=1'] : []),
+      ],
+      beforeUnsetRole: isRestricted(input) || input.policy?.canOnlyWriteTo ? ownServersOffExports() : undefined,
+    },
+  )
 }
 
 /**
@@ -349,11 +350,12 @@ export class ClaudeEngine implements EngineAdapter {
     try {
       return await this.launchSession(input)
     } catch (err) {
-      // A restricted or write-confined launch writes a file holding token values before it starts anything; one that fails then has no session record
-      // whose kill or death would remove it, so it is removed here.
-      removeSpawnPrompt(input)
-      removeTokenFiles(input)
-      if (isRestricted(input) || input.policy?.canOnlyWriteTo) removeRestrictedFiles({ tmuxName: input.tmuxName, sessionId: input.sessionId })
+      // A local restricted or write-confined launch writes files holding token values before starting anything; a remote host cleans its own files on failure.
+      if (hosts.of(input) === hosts.local) {
+        removeSpawnPrompt(input)
+        removeTokenFiles(input)
+        if (isRestricted(input) || input.policy?.canOnlyWriteTo) removeRestrictedFiles({ tmuxName: input.tmuxName, sessionId: input.sessionId })
+      }
       throw err
     }
   }
@@ -387,6 +389,52 @@ export class ClaudeEngine implements EngineAdapter {
     const worktreeAppend = buildWorktreePromptAppend(isFork, worktreePath)
     if (worktreeAppend) prompt += worktreeAppend
 
+    const denied = [...new Set([...(input.ownTimers ? [] : TIMER_CREATING_TOOLS), ...input.disallowedTools ?? []])]
+    // A write-confined session's built-in tools are its policy's `tools`, narrowed (never widened) by a caller's own list; absent from the policy, the caller's list rules as it always has.
+    const effectiveTools = writes?.tools ? (input.tools?.length ? writes.tools.filter(t => input.tools!.includes(t)) : writes.tools) : input.tools
+    if (writes?.tools && effectiveTools!.length === 0) throw new PolicyRefusal(`specialist ${input.policy!.specialist}: the tools asked for (${input.tools!.join(', ')}) leave none of the tools its policy lists (${writes.tools.join(', ')}), so no session starts. ${remedy(tmuxName)}`)
+
+    // Remote launch: structured Host.launch RPC (no raw shell strings over the wire, confined specialists stay local).
+    if (hosts.of(input) !== hosts.local) {
+      if (restricted || writes) {
+        throw new PolicyRefusal(`specialist ${input.policy!.specialist}: confined sessions run only on local (remote launch refused). ${remedy(tmuxName)}`)
+      }
+      requireBridgeEndpoint(input)
+      const assignedClaudeSessionId = !isFork && !isResume ? randomUUID() : undefined
+      const mode: ClaudeLaunchMode = isFork
+        ? { kind: 'fork', forkFromClaudeSessionId: forkId!, prompt }
+        : isResume
+          ? { kind: 'resume', resumeClaudeSessionId: resumeId! }
+          : { kind: 'fresh', assignedClaudeSessionId, prompt }
+      const spawnCd = resolveForkSpawnCwd(isFork, !!worktreeTarget, spawnCwd, effectiveCwd)
+      const fallback = takesFallback(input.policy) ? fallbackToken() : undefined
+      const res = await hosts.of(input).launch({
+        tmuxName, sessionId, model, platform: PLATFORM, mode,
+        ...(input.threadId ? { threadId: input.threadId } : {}),
+        ...(input.sessionType ? { sessionType: input.sessionType } : {}),
+        cwd: spawnCd,
+        ...(worktreePath ? { worktreePath } : {}),
+        ...(input.sessionToken ? { sessionToken: input.sessionToken } : {}),
+        ...(fallback ? { fallbackOAuthToken: fallback } : {}),
+        ...(decisionsEnabled() ? { decisionsEnabled: true } : {}),
+        ...(input.continuation ? { continued: true } : {}),
+        ...(input.ownTimers ? { ownTimers: true } : {}),
+        ...(denied.length ? { disallowedTools: denied } : {}),
+        ...(effectiveTools?.length ? { tools: effectiveTools } : {}),
+      })
+      if (!res.ok) throw new Error(`failed to launch on ${hosts.nameOf(input)}: ${res.reason}`)
+      return {
+        provider: 'claude', model,
+        identity: (res.claudeSessionId ?? assignedClaudeSessionId ?? resumeId) ? { claudeSessionId: res.claudeSessionId ?? assignedClaudeSessionId ?? resumeId } : {},
+        ...(res.signInVia ? { signInVia: res.signInVia } : {}),
+        spawnLogPath: res.spawnLogPath,
+        exitFilePath: res.exitFilePath,
+        stderrLogPath: res.stderrLogPath,
+        debugLogPath: res.debugLogPath,
+        ...(res.channelNote ? { channelNote: res.channelNote } : {}),
+      }
+    }
+
     // The prompt is handed to the pane by file (launch-files.ts), so no part of it is on a command line. A resume takes none.
     const promptFile = isResume ? null : writeSpawnPrompt(tmuxName, sessionId, prompt)
     // Its token, by file too: what the daemon checks when the session's shell runs the hydra CLI (cli-caller.ts).
@@ -397,13 +445,7 @@ export class ClaudeEngine implements EngineAdapter {
     const signInSteps = signIn ? signInStepsFor(signIn, token => writeClaudeOAuthToken(tmuxName, sessionId, token).load) : []
     if (signIn) process.stderr.write(`daemon: spawn ${tmuxName}: signs in with ${describeSignIn(signIn)}\n`)
     const channelFlag = BRIDGE_CHANNEL_FLAG
-    let claudeArgs: string
-    let assignedClaudeSessionId: string | undefined
-    const denied = [...new Set([...(input.ownTimers ? [] : TIMER_CREATING_TOOLS), ...input.disallowedTools ?? []])]
     const disallowed = denied.length ? ` --disallowedTools ${shq(denied.join(','))}` : ''
-    // A write-confined session's built-in tools are its policy's `tools`, narrowed (never widened) by a caller's own list; absent from the policy, the caller's list rules as it always has.
-    const effectiveTools = writes?.tools ? (input.tools?.length ? writes.tools.filter(t => input.tools!.includes(t)) : writes.tools) : input.tools
-    if (writes?.tools && effectiveTools!.length === 0) throw new PolicyRefusal(`specialist ${input.policy!.specialist}: the tools asked for (${input.tools!.join(', ')}) leave none of the tools its policy lists (${writes.tools.join(', ')}), so no session starts. ${remedy(tmuxName)}`)
     const toolsFlag = effectiveTools?.length ? ` --tools ${shq(effectiveTools.join(','))}` : ''
     // After the prompt and the other flags, as `disallowed` is: the settings that confine writes, and the servers that get their own browser folders.
     let confinementFlags = ''
@@ -412,6 +454,9 @@ export class ClaudeEngine implements EngineAdapter {
       confinementFlags = ` --settings ${shq(files.settings)}${writes.servers.length ? ` --mcp-config ${shq(files.mcp)}` : ''}`
       process.stderr.write(`${confinementLogLine(tmuxName, { specialist: input.policy!.specialist, ...writes })}\n`)
     }
+    const logs = spawnLogPaths(SPAWN_LOGS_DIR, tmuxName, sessionId)
+    let claudeArgs: string
+    let assignedClaudeSessionId: string | undefined
     if (restricted) {
       // A specialist with restricted = true: no --dangerously-skip-permissions (--permission-mode dontAsk instead), the
       // prompt positional before the variadic flags, and the generated settings and MCP config (see restrictedConfig).
@@ -425,60 +470,37 @@ export class ClaudeEngine implements EngineAdapter {
         assignedClaudeSessionId = randomUUID()
         claudeArgs = `claude --session-id ${shq(assignedClaudeSessionId)} --model ${shq(model)} ${promptFile!.ref} --channels ${shq(channelFlag)}${restrictedFlags}${disallowed}`
       }
-    } else if (forkId) {
-      claudeArgs = [
-        `claude`,
-        `--resume ${shq(forkId)}`,
-        `--fork-session`,
-        `--model ${shq(model)}`,
-        `--channels ${shq(channelFlag)}`,
-        `--dangerously-skip-permissions`,
-        promptFile!.ref,
-      ].join(' ') + disallowed + toolsFlag + confinementFlags
-    } else if (resumeId) {
-      claudeArgs = [
-        `claude`,
-        `--resume ${shq(resumeId)}`,
-        `--model ${shq(model)}`,
-        `--channels ${shq(channelFlag)}`,
-        `--dangerously-skip-permissions`,
-      ].join(' ') + disallowed + toolsFlag + confinementFlags
+      claudeArgs += ` --debug-file ${shq(logs.debugLog)}`
     } else {
-      assignedClaudeSessionId = randomUUID()
-      claudeArgs = `claude --session-id ${shq(assignedClaudeSessionId)} --model ${shq(model)} --channels ${shq(channelFlag)} --dangerously-skip-permissions ${promptFile!.ref}${disallowed}${toolsFlag}${confinementFlags}`
+      const mode: ClaudeLaunchMode = forkId
+        ? { kind: 'fork', forkFromClaudeSessionId: forkId, prompt }
+        : resumeId
+          ? { kind: 'resume', resumeClaudeSessionId: resumeId }
+          : { kind: 'fresh', prompt }
+      const built = buildUnconfinedClaudeArgs(mode, model, { promptRef: promptFile?.ref, disallowed, toolsFlag, confinementFlags, debugLog: logs.debugLog })
+      claudeArgs = built.claudeArgs
+      assignedClaudeSessionId = built.assignedClaudeSessionId
     }
     if (input.disallowedTools?.length) process.stderr.write(`daemon: disallowedTools flag: ${disallowed}\n`)
     if (restricted) process.stderr.write(`daemon: restricted launch ${tmuxName}: specialist ${restricted.specialist}, tools ${restricted.tools.join(',')}, servers ${restricted.servers.map(x => x.name).join(',') || 'none'}\n`)
     if (toolsFlag && !restricted) process.stderr.write(`daemon: tools whitelist active (${effectiveTools!.length} tools${writes ? '' : ', Edit/Write blocked'})\n`)
 
-    const stderrLog = join(SPAWN_LOGS_DIR, `stderr-${tmuxName}-${sessionId}.log`)
-    const debugLog = join(SPAWN_LOGS_DIR, `debug-${tmuxName}-${sessionId}.log`)
-    const exitFile = join(SPAWN_LOGS_DIR, `exit-${tmuxName}-${sessionId}.log`)
-    const writeExitMarker = [
-      `_HYDRA_EXIT_CODE=$?`,
-      `_HYDRA_EXIT_TS=$(date +%s)`,
-      `{ echo "exit_code=$_HYDRA_EXIT_CODE"`,
-      `echo "wall_clock=\${SECONDS}s"`,
-      `echo "exit_ts=$_HYDRA_EXIT_TS"`,
-      `echo "session_id=${sessionId}"`,
-      `echo "tmux_name=${tmuxName}"`,
-      `if [ $_HYDRA_EXIT_CODE -gt 128 ]; then echo "signal=$(( $_HYDRA_EXIT_CODE - 128 ))"; fi`,
-      `} > ${shq(exitFile)}`,
-    ].join('; ')
-    claudeArgs += ` --debug-file ${shq(debugLog)}`
     const spawnCd = resolveForkSpawnCwd(isFork, !!worktreeTarget, spawnCwd, effectiveCwd)
     if (isFork && worktreeTarget) {
       process.stderr.write(`daemon: spawn ${tmuxName}: fork+worktree — using PM CWD ${spawnCwd} for fork (worktree ${effectiveCwd} in prompt)\n`)
     }
-    const inner = [
-      `_hydra_write_exit() { ${writeExitMarker}; }; trap _hydra_write_exit EXIT`,
-      `cd ${shq(spawnCd)}`,
-      ...buildSpawnEnv(input),
-      ...(tokenFile ? [tokenFile.load] : []),
-      ...signInSteps,
-      ...(promptFile ? [promptFile.load] : []),
-      `${claudeArgs} 2>>${shq(stderrLog)}`,
-    ].join(' && ')
+    const inner = buildInnerLaunchCommand({
+      sessionId,
+      tmuxName,
+      exitFile: logs.exitFile,
+      launchCwd: spawnCd,
+      envLines: buildSpawnEnv(input),
+      tokenLoad: tokenFile?.load,
+      signInSteps,
+      promptLoad: promptFile?.load,
+      claudeArgs,
+      stderrLog: logs.stderrLog,
+    })
 
     // Claude Code may have added or refilled a plugin version dir since boot (auto-update): link its server.ts,
     // and wait for its dependency install, before the session that loads it starts.
@@ -517,10 +539,9 @@ export class ClaudeEngine implements EngineAdapter {
     if (tmuxConfirmedAlive) {
       try {
         mkdirSync(SPAWN_LOGS_DIR, { recursive: true, mode: 0o700 })
-        const logPath = join(SPAWN_LOGS_DIR, `${tmuxName}-${sessionId}.log`)
-        tmuxSync(['pipe-pane', '-o', '-t', tmuxName, `cat >> ${shq(logPath)}`])
-        spawnLogPath = logPath
-        process.stderr.write(`daemon: spawn ${tmuxName}: pane capture -> ${logPath}\n`)
+        tmuxSync(['pipe-pane', '-o', '-t', tmuxName, `cat >> ${shq(logs.spawnLog)}`])
+        spawnLogPath = logs.spawnLog
+        process.stderr.write(`daemon: spawn ${tmuxName}: pane capture -> ${logs.spawnLog}\n`)
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         process.stderr.write(`daemon: spawn ${tmuxName}: pipe-pane capture setup FAILED (non-fatal): ${msg}\n`)
@@ -532,7 +553,7 @@ export class ClaudeEngine implements EngineAdapter {
       // A resume keeps its conversation's id; a fork's is known only once its bridge registers.
       identity: assignedClaudeSessionId ?? resumeId ? { claudeSessionId: assignedClaudeSessionId ?? resumeId } : {},
       ...(signIn ? { signInVia: signIn.via } : {}),
-      spawnLogPath, exitFilePath: exitFile, stderrLogPath: stderrLog, debugLogPath: debugLog,
+      spawnLogPath, exitFilePath: logs.exitFile, stderrLogPath: logs.stderrLog, debugLogPath: logs.debugLog,
       ...(cleared ? { channelNote: NEEDS_AUTH_CLEARED_NOTE } : {}),
     }
   }

@@ -1014,10 +1014,6 @@
     ],
     [
       "app_lifecycle_kill",
-      "infra_worktree-manager"
-    ],
-    [
-      "app_lifecycle_kill",
       "infra_hooks"
     ],
     [

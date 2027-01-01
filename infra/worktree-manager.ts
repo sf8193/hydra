@@ -5,6 +5,7 @@ import { execFile, spawn } from 'child_process'
 import { promisify } from 'util'
 import { basename, dirname, isAbsolute, join, resolve } from 'path'
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'fs'
+import { nowMs } from '../shared/clock.js'
 import type { AdoptedWorktree, LinkedWorktree, ReattachResult, SessionWorktree } from '../shared/host-protocol.js'
 export type { LinkedWorktree, ReattachResult }
 
@@ -231,7 +232,12 @@ export async function reattachWorktree(repoDir: string, worktreePath: string, br
 
 // A hook stops and removes a docker database stack, which takes seconds; destroyWorktree holds the
 // repo lock meanwhile, so this bounds how long one kill can stall other spawns on the same repo.
-const CLEANUP_HOOK_TIMEOUT_MS = 60_000
+export const CLEANUP_HOOK_TIMEOUT_MS = 60_000
+/** Far-side wall-clock budgets for worktree RPCs; `WsHost` adds `TRANSPORT_MARGIN_MS` so the owning host times out first. */
+export const DESTROY_WORKTREE_BUDGET_MS = CLEANUP_HOOK_TIMEOUT_MS + 90_000
+export const CREATE_WORKTREE_BUDGET_MS = CLEANUP_HOOK_TIMEOUT_MS + 100_000
+export const REMOVE_ADOPTED_BUDGET_MS = DESTROY_WORKTREE_BUDGET_MS + 55_000
+export const CLEAN_SCRATCH_BUDGET_MS = 120_000
 /** A repo's own teardown script, run before its worktree is removed. A lock whose reason names it is lifted only when the hook is trusted and executable (`--force --force` runs only when `hook.kind === 'run'`); missing/skipped hooks keep the lock. */
 const CLEANUP_HOOK = 'bin/dev/on-worktree-remove.sh'
 
@@ -507,12 +513,22 @@ export function worktreesIn(dir: string): string[] {
  * commit on HEAD is on a remote. Anything else is kept and reported. Branches are left
  * alone. Gitignored files (node_modules, build output) are treated as disposable. `skip`: folders another path removes.
  */
-export async function cleanScratchWorktrees(dirs: string[], force?: boolean, skip: readonly string[] = []): Promise<{ removed: string[]; kept: Array<{ path: string; reason: string }> }> {
+export async function cleanScratchWorktrees(
+  dirs: string[],
+  force?: boolean,
+  skip: readonly string[] = [],
+  budgetMs = CLEAN_SCRATCH_BUDGET_MS,
+): Promise<{ removed: string[]; kept: Array<{ path: string; reason: string }> }> {
   const removed: string[] = []
   const kept: Array<{ path: string; reason: string }> = []
   const skipped = new Set(skip.map(real))
+  const deadline = nowMs() + budgetMs
   for (const wt of dirs.flatMap(worktreesIn)) {
     if (skipped.has(real(wt))) continue // a worktree the session adopted goes through removeAdoptedWorktree, which checks who uses it
+    if (nowMs() >= deadline) {
+      kept.push({ path: wt, reason: 'deferred: clean_scratch deadline exceeded' })
+      continue
+    }
     try {
       const risk = force ? null : await workAtRisk(wt, wt)
       if (risk) { if (existsSync(wt)) kept.push({ path: wt, reason: risk }); continue } // gone meanwhile: another kill got it
@@ -582,6 +598,20 @@ export function inUseReason(roots: readonly string[], usedBy: readonly string[],
 
 /** A path with symlinks resolved (what git and lsof report), or as written when it does not exist. */
 export const real = (p: string): string => { try { return realpathSync(p) } catch { return p } }
+
+/** True when a session's worktree claim refers to `path` on this disk (symlink-resolved; stale adopted entries ignored). */
+export function claimUsesWorktree(
+  claim: { ownPath?: string; cwd?: string; adopted?: readonly AdoptedWorktree[] },
+  path: string,
+  resolvePath: (p: string) => string = real,
+  isStale: (w: AdoptedWorktree) => string | null = staleReason,
+): boolean {
+  const root = resolvePath(path)
+  const inside = (dir: string | undefined) => !!dir && (resolvePath(dir) === root || resolvePath(dir).startsWith(root + '/'))
+  return (!!claim.ownPath && resolvePath(claim.ownPath) === root)
+    || !!claim.adopted?.some(w => resolvePath(w.path) === root && !isStale(w))
+    || inside(claim.cwd)
+}
 
 /** How long a process still exiting is waited for: `tries` reads of lsof, `delayMs` apart. A plain process dies on SIGHUP; a nohup'd one stays and keeps the folder. */
 export type Wait = { tries: number; delayMs: number }

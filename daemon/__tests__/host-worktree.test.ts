@@ -1,10 +1,11 @@
 // A host answers worktree questions from its own disk. Git is real, in a temp repo; the manager's own behavior is pinned in
 // adopted-worktrees.test.ts and revive-worktree.test.ts, which now reach it through the host. This pins what the host adds.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync } from 'fs'
+import { existsSync, mkdirSync, symlinkSync } from 'fs'
 import { join } from 'path'
 import { LocalHost } from '../../infra/host/local-host.js'
 import { hosts } from '../../infra/host/pool.js'
+import { cleanScratchWorktrees } from '../../infra/worktree-manager.js'
 import { sessionsUsing } from '../../app/session-worktrees.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { fixtureRoot, git, gitCommit, gitInit } from './git-fixture.js'
@@ -48,6 +49,52 @@ describe('worktree', () => {
       { kind: 'own', repo: '/nope', path: '/nope/wt', branch: 'b', keptBy: 'whale is working in it' },
     ] })
     expect(reasons).toEqual(['pixel is working in it', 'whale is working in it'])
+  })
+
+  // Regression: create resolves claim symlinks and ignores stale adopted entries on the owning host's disk.
+  test('create steps aside for a symlinked live claim and ignores a stale adopted claim', async () => {
+    const cwd = join(root, 'claim-cwd')
+    const origin = join(root, 'claim-origin.git')
+    const repo = join(cwd, 'r')
+    mkdirSync(cwd, { recursive: true })
+    git(root, 'init', '--bare', origin)
+    gitInit(repo, '-b', 'main')
+    gitCommit(repo, 'init', '--allow-empty')
+    git(repo, 'remote', 'add', 'origin', origin)
+    git(repo, 'push', '-u', 'origin', 'main')
+    const aliasCwd = join(root, 'claim-alias')
+    symlinkSync(cwd, aliasCwd)
+    const first = await host.worktree({ kind: 'create', repoName: 'r', spawnCwd: cwd, branchName: 'wt/cl', dirSuffix: 'r-cl' })
+    if (!first.ok) throw new Error(first.reason)
+    const viaAlias = await host.worktree({
+      kind: 'create', repoName: 'r', spawnCwd: cwd, branchName: 'wt/cl', dirSuffix: 'r-cl',
+      claims: [{ sessionName: 'live-alias', ownPath: join(aliasCwd, '.worktrees', 'r-cl') }],
+    })
+    if (!viaAlias.ok) throw new Error(viaAlias.reason)
+    expect(viaAlias.worktree.path).not.toBe(first.worktree.path)
+    // A stale adopted entry (wrong birthtimeMs) must NOT block reusing first.worktree.path.
+    const reused = await host.worktree({
+      kind: 'create', repoName: 'r', spawnCwd: cwd, branchName: 'wt/cl', dirSuffix: 'r-cl',
+      claims: [{ sessionName: 'stale-owner', adopted: [{ ...first.worktree, birthtimeMs: 1 }] }],
+    })
+    if (!reused.ok) throw new Error(reused.reason)
+    expect(reused.worktree.path).toBe(first.worktree.path)
+  })
+
+  // Regression: clean_scratch stops mutating past its aggregate deadline and reports deferred worktrees in kept.
+  test('cleanScratchWorktrees returns deferred entries once its deadline is exceeded', async () => {
+    const scratch = join(root, 'scratch-deadline')
+    const repo = join(root, 'scratch-deadline-repo')
+    const wt = join(scratch, 'wt')
+    mkdirSync(scratch, { recursive: true })
+    gitInit(repo, '-b', 'main')
+    gitCommit(repo, 'init', '--allow-empty')
+    git(repo, 'worktree', 'add', '-q', '--detach', wt, 'main')
+    const res = await cleanScratchWorktrees([scratch], true, [], 0)
+    expect(res.removed).toEqual([])
+    expect(res.kept).toHaveLength(1)
+    expect(res.kept[0]!.reason).toContain('deadline')
+    expect(existsSync(wt)).toBe(true)
   })
 })
 

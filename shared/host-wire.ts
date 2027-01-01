@@ -2,7 +2,7 @@
 // Pure Tier-0 module: data types, validation tables, and non-throwing JSON encode/decode only (zero I/O).
 
 import type {
-  HostTask, HostTaskAnswer, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, Refused, ScreenOpts, SessionLiveness, StartSpec, StopOutcome,
+  ClaudeLaunchAnswer, ClaudeLaunchSpec, HostTask, HostTaskAnswer, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, Refused, ScreenOpts, SessionLiveness, StartSpec, StopOutcome,
   WorktreeAnswer, WorktreeOp,
 } from './host-protocol.js'
 import { MAX_ATTACHMENT_BYTES } from './constants.js'
@@ -48,7 +48,9 @@ export const snapshotToWire = (s: VitalsSnapshot, who: HostIdentity): WireSnapsh
 export type WireArgs = {
   snapshot: Record<string, never>
   start: StartSpec
+  launch: ClaudeLaunchSpec
   stop: { tmuxName: string }
+  clean_launch_files: { tmuxName: string; sessionId: string }
   screen: { target: PaneTarget; opts: ScreenOpts }
   interact: { target: PaneTarget; action: InteractAction }
   worktree: WorktreeOp
@@ -59,11 +61,13 @@ export type WireArgs = {
 
 export type WireOp = keyof WireArgs
 
-/** The answer of each op, as the host method gives it. `interact` has none (null). */
+/** The answer of each op, as the host method gives it. `interact` and `clean_launch_files` have none (null). */
 export type WireValue = {
   snapshot: WireSnapshot
   start: SessionLiveness
+  launch: ClaudeLaunchAnswer
   stop: StopOutcome
+  clean_launch_files: null
   screen: string
   interact: null
   worktree: WorktreeAnswer[WorktreeOp['kind']]
@@ -73,7 +77,7 @@ export type WireValue = {
 }
 
 /** The closed set of ops: a name outside it is refused before anything runs. */
-const OPS: { [K in WireOp]: true } = { snapshot: true, start: true, stop: true, screen: true, interact: true, worktree: true, put: true, pull: true, task: true }
+const OPS: { [K in WireOp]: true } = { snapshot: true, start: true, launch: true, stop: true, clean_launch_files: true, screen: true, interact: true, worktree: true, put: true, pull: true, task: true }
 export const isWireOp = (s: string): s is WireOp => Object.hasOwn(OPS, s)
 
 export const encodeBytes = (b: Uint8Array): string => Buffer.from(b).toString('base64')
@@ -88,22 +92,22 @@ const identity = (v: unknown): unknown => v
 
 /** Converting between memory and JSON. Shape validation runs before these (`ARG_CHECKS`, `VALUE_CHECKS`). */
 const argsToJson: { [K in WireOp]: (a: WireArgs[K]) => unknown } = {
-  snapshot: identity, start: identity, stop: identity, screen: identity, interact: identity, worktree: identity, pull: identity, task: identity,
+  snapshot: identity, start: identity, launch: identity, stop: identity, clean_launch_files: identity, screen: identity, interact: identity, worktree: identity, pull: identity, task: identity,
   put: a => (a.kind === 'inbox_batch' ? { ...a, files: filesToWire(a.files) } : a),
 }
 const argsFromJson: { [K in WireOp]: (j: unknown) => WireArgs[K] } = {
-  snapshot: asIs(), start: asIs(), stop: asIs(), screen: asIs(), interact: asIs(), worktree: asIs(), pull: asIs(), task: asIs(),
+  snapshot: asIs(), start: asIs(), launch: asIs(), stop: asIs(), clean_launch_files: asIs(), screen: asIs(), interact: asIs(), worktree: asIs(), pull: asIs(), task: asIs(),
   put: j => {
     const a = j as { kind: PutRequest['kind'] } & Record<string, unknown>
     return (a.kind === 'inbox_batch' ? { ...a, files: filesFromWire(a.files as WireFile[]) } : a) as unknown as PutRequest
   },
 }
 const valueToJson: { [K in WireOp]: (v: WireValue[K]) => unknown } = {
-  snapshot: identity, start: identity, stop: identity, screen: identity, interact: identity, worktree: identity, put: identity, task: identity,
+  snapshot: identity, start: identity, launch: identity, stop: identity, clean_launch_files: identity, screen: identity, interact: identity, worktree: identity, put: identity, task: identity,
   pull: v => (v.ok ? { ...v, files: filesToWire(v.files) } : v),
 }
 const valueFromJson: { [K in WireOp]: (j: unknown) => WireValue[K] } = {
-  snapshot: asIs(), start: asIs(), stop: asIs(), screen: asIs(), interact: asIs(), worktree: asIs(), put: asIs(), task: asIs(),
+  snapshot: asIs(), start: asIs(), launch: asIs(), stop: asIs(), clean_launch_files: asIs(), screen: asIs(), interact: asIs(), worktree: asIs(), put: asIs(), task: asIs(),
   pull: j => {
     const v = j as { ok: true; files: WireFile[] } | Refused
     return v.ok ? { ...v, files: filesFromWire(v.files) } : v
@@ -195,14 +199,99 @@ const TASK = kinded({
   pre_handoff: { subject: 'object', 'letter?': 'string' },
 })
 
+const SAFE_FILE_PART_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/
+/** True when `s` is safe as a single filename segment (no path separators, `..`, NUL, or leading dot/dash). */
+export const isSafeFilePart = (s: unknown): s is string => typeof s === 'string' && SAFE_FILE_PART_RE.test(s) && !s.includes('..')
+
+const checkEach = (v: unknown, label: string, check: Check): string | undefined => {
+  if (v === undefined) return undefined
+  for (const item of v as unknown[]) {
+    const err = check(item)
+    if (err) return `${label} item ${err}`
+  }
+  return undefined
+}
+const SESSION_WORKTREE = fields({ repo: 'string', path: 'string', branch: 'string' })
+const ADOPTED_WORKTREE = fields({ repo: 'string', path: 'string', branch: 'string', birthtimeMs: 'number' })
+const WORKTREE_CLAIM: Check = v =>
+  fields({ sessionName: 'string', 'ownPath?': 'string', 'cwd?': 'string', 'adopted?': 'array' })(v)
+  ?? checkEach(field(v, 'adopted'), 'adopted', ADOPTED_WORKTREE)
+const stringOrNull: Check = v => (v === null || typeof v === 'string' ? undefined : 'is not text or null')
+const isKeptList = (v: unknown): boolean => Array.isArray(v) && v.every(e => isObject(e) && typeof e.path === 'string' && typeof e.reason === 'string')
+
+const WORKTREE_OP = kinded({
+  reattach: { repo: 'string', path: 'string', branch: 'string' },
+  adopt: { path: 'string' },
+  unpushed: { repo: 'string', branch: 'string' },
+  audit: { items: 'array' },
+  create: { repoName: 'string', 'spawnCwd?': 'string', branchName: 'string', dirSuffix: 'string', 'claims?': 'array' },
+  destroy: { repo: 'string', path: 'string', branch: 'string', 'force?': 'boolean', 'keepBranch?': 'boolean' },
+  remove_adopted: { worktree: 'object', usedBy: 'strings', 'force?': 'boolean' },
+  clean_scratch: { claudeSessionIds: 'strings', 'force?': 'boolean', 'skipAdopted?': 'array' },
+})
+const WORKTREE_CHECK: Check = v => {
+  const bad = WORKTREE_OP(v)
+  if (bad) return bad
+  const kind = field(v, 'kind')
+  if (kind === 'create') return checkEach(field(v, 'claims'), 'claims', WORKTREE_CLAIM)
+  if (kind === 'remove_adopted') return ADOPTED_WORKTREE(field(v, 'worktree'))
+  if (kind === 'clean_scratch') return checkEach(field(v, 'skipAdopted'), 'skipAdopted', ADOPTED_WORKTREE)
+  return undefined
+}
+
+const checkFileKey: Check = v =>
+  !isSafeFilePart(field(v, 'tmuxName')) ? 'tmuxName must be a safe filename segment'
+    : !isSafeFilePart(field(v, 'sessionId')) ? 'sessionId must be a safe filename segment'
+      : undefined
+
+const LAUNCH_MODE = kinded({
+  fresh: { 'assignedClaudeSessionId?': 'string', prompt: 'string' },
+  fork: { forkFromClaudeSessionId: 'string', prompt: 'string' },
+  resume: { resumeClaudeSessionId: 'string' },
+})
+
+const LAUNCH_SPEC: Check = v =>
+  fields({
+    tmuxName: 'string',
+    sessionId: 'string',
+    model: 'string',
+    platform: 'string',
+    mode: 'object',
+    'threadId?': 'string',
+    'sessionType?': 'string',
+    'cwd?': 'string',
+    'worktreePath?': 'string',
+    'sessionToken?': 'string',
+    'fallbackOAuthToken?': 'string',
+    'decisionsEnabled?': 'boolean',
+    'continued?': 'boolean',
+    'ownTimers?': 'boolean',
+    'disallowedTools?': 'strings',
+    'tools?': 'strings',
+  })(v) ?? checkFileKey(v) ?? LAUNCH_MODE(field(v, 'mode'))
+
+const LAUNCH_OK = okOrRefused({
+  liveness: 'string',
+  launchCwd: 'string',
+  'spawnLogPath?': 'string',
+  exitFilePath: 'string',
+  stderrLogPath: 'string',
+  debugLogPath: 'string',
+  'claudeSessionId?': 'string',
+  'signInVia?': 'string',
+  'channelNote?': 'string',
+})
+
 /** Per op, why a request's args are refused, or undefined. Outside input crosses here before anything runs. */
 const ARG_CHECKS: { [K in WireOp]: Check } = {
   snapshot: () => undefined,
   start: fields({ tmuxName: 'string', command: 'string' }),
+  launch: LAUNCH_SPEC,
   stop: fields({ tmuxName: 'string' }),
+  clean_launch_files: v => fields({ tmuxName: 'string', sessionId: 'string' })(v) ?? checkFileKey(v),
   screen: nested({ target: 'object', opts: 'object' }, { target: TARGET, opts: SCREEN_OPTS }),
   interact: nested({ target: 'object', action: 'object' }, { target: TARGET, action: ACTION }),
-  worktree: kinded({ reattach: { repo: 'string', path: 'string', branch: 'string' }, adopt: { path: 'string' }, unpushed: { repo: 'string', branch: 'string' }, audit: { items: 'array' } }),
+  worktree: WORKTREE_CHECK,
   put: kinded({ inbox_batch: { target: 'object', files: 'files' }, text_file: { text: 'string', from: 'string', to: 'string' } }),
   pull: kinded({ confined: { policy: 'object', files: 'array', maxFiles: 'number' } }),
   task: v => TASK(v) ?? (field(v, 'kind') === 'pre_handoff' ? SUBJECT(field(v, 'subject')) : undefined),
@@ -212,7 +301,16 @@ const ARG_CHECKS: { [K in WireOp]: Check } = {
 const VALUE_CHECKS: { [K in WireOp]: Check } = {
   snapshot: SNAPSHOT_CHECK,
   start: oneOf('alive', 'dead', 'unreachable'),
+  launch: v => {
+    const bad = LAUNCH_OK(v)
+    if (bad || field(v, 'ok') !== true) return bad
+    const liv = oneOf('alive', 'dead', 'unreachable')(field(v, 'liveness'))
+    if (liv) return `liveness ${liv}`
+    const via = field(v, 'signInVia')
+    return via !== undefined ? oneOf('login', 'fallback', 'api-key')(via) : undefined
+  },
   stop: oneOf('stopped', 'unreachable', 'still running'),
+  clean_launch_files: v => (v === null ? undefined : 'is not null'),
   screen: v => (typeof v === 'string' ? undefined : 'is not text'),
   interact: v => (v === null ? undefined : 'is not null'),
   worktree: byKind({
@@ -220,6 +318,16 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
     adopt: okOrRefused({ worktree: 'object' }),
     unpushed: v => (typeof v === 'number' && Number.isFinite(v) ? undefined : 'is not a number'),
     audit: v => (Array.isArray(v) && v.every(x => x === null || typeof x === 'string') ? undefined : 'is not a list of text or null'),
+    create: v => {
+      const bad = okOrRefused({ worktree: 'object' })(v)
+      return bad || field(v, 'ok') !== true ? bad : SESSION_WORKTREE(field(v, 'worktree'))
+    },
+    destroy: stringOrNull,
+    remove_adopted: stringOrNull,
+    clean_scratch: v => {
+      const bad = fields({ removed: 'strings', kept: 'array' }, 'open')(v)
+      return bad ?? (!isKeptList(field(v, 'kept')) ? 'kept must be {path, reason} entries' : undefined)
+    },
   }),
   put: byKind({ inbox_batch: okOrRefused({ paths: 'strings' }), text_file: okOrRefused({ text: 'string', 'path?': 'string' }) }),
   pull: byKind({ confined: okOrRefused({ files: 'files' }) }),

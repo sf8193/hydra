@@ -10,7 +10,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ClosingTurn } from '../shared/closing-turn.js'
 import type { Activity, ChatResponse, StopError } from '../shared/web-api.js'
 import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
-import type { HostName, SessionLiveness } from '../shared/host-protocol.js'
+import type { HostName, LaunchSignInVia, SessionLiveness } from '../shared/host-protocol.js'
 import type { EngineName } from '../shared/engines/index.js'
 import { metered } from '../shared/loop-watch.js'
 /**
@@ -57,8 +57,8 @@ export type LoginFallback = {
   loginBack(): Promise<boolean>
 }
 
-/** The sign-in a launch took, where its engine chose one (Claude: a fallback token is set and the launch is not confined). */
-export type SignInVia = 'login' | 'fallback'
+/** The sign-in a launch took, where its engine chose one (Claude: login, fallback token, or far API key). */
+export type SignInVia = LaunchSignInVia
 
 export type BlockingKind = 'plan_mode' | 'login_required' | 'resume_prompt' | 'usage_limit' | 'unknown_dialog'
 
