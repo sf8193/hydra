@@ -123,17 +123,18 @@ export function tmuxLiveness(name: string, opts: { ignoreHold?: boolean } = {}):
   return state === 'not responding' ? 'unreachable' : state
 }
 
+/** Worst-case time for tmuxCreateSession with default opts: env sweep, new-session, and timeout probe + kill. */
+export const CREATE_SESSION_TIMEOUT_MS = 2 * NEW_SESSION_TIMEOUT_MS + 2 * TMUX_TIMEOUT_MS
+
 /**
  * A new tmux session, for the daemon, and its state just after: tmuxNewSession, then a has-session asked past
  * the hold (the server has just answered). new-session's bound (NEW_SESSION_TIMEOUT_MS unless `opts` names one)
  * may kill it after the server made the session, so on a timeout the session counts as created only if tmux
  * made it since this call began: during a hold the name check misses tmux's own names, and a session left
  * under the name is not ours. Anything else is killed, best effort, so no pane outlives its failed spawn, and
- * the timeout is thrown.
+ * the timeout is thrown. A sweep timeout throws TmuxEnvSweepError without probing or killing, and does not
+ * start the hold (matching new-session timeouts above TMUX_TIMEOUT_MS).
  */
-/** Worst-case time for tmuxCreateSession: env sweep, new-session, and timeout probe + kill. */
-export const CREATE_SESSION_TIMEOUT_MS = 2 * NEW_SESSION_TIMEOUT_MS + 2 * TMUX_TIMEOUT_MS
-
 export function tmuxCreateSession(name: string, args: string[], opts?: Parameters<typeof tmuxNewSession>[1]): SessionLiveness {
   const since = Math.floor(tmuxNow() / 1000)
   try {

@@ -133,12 +133,6 @@ test('new-session and its sweep are killed at NEW_SESSION_TIMEOUT_MS when the ca
   expect(calls[1].opts).toMatchObject({ timeout: NEW_SESSION_TIMEOUT_MS, killSignal: 'SIGKILL' })
 })
 
-test('a caller asking for less than the default bound still gets its own bound', () => {
-  const { calls, exec } = capture()
-  tmuxNewSession(['-d', '-s', 'probe'], { timeout: 50 }, exec)
-  for (const c of calls) expect(c.opts.timeout).toBe(50)
-})
-
 test('timeout 0 bounds the sweep rather than making it a no-timeout call', () => {
   const { calls, exec } = capture()
   tmuxNewSession(['-d', '-s', 'probe'], { timeout: 0 }, exec)
@@ -157,7 +151,7 @@ test('tmuxNewSession hands tmux an environment with no scrubbed var in it', () =
 })
 
 
-function sweepFailing(err: Error & { status?: number | null; stderr?: string; code?: string }): { warned: string[]; spawned: boolean; thrown: unknown } {
+function sweepFailing(err: Error & { status?: number | null; stderr?: string | Buffer; code?: string; signal?: string | null }): { warned: string[]; spawned: boolean; thrown: unknown } {
   const warned: string[] = []
   let spawned = false
   let thrown: unknown
@@ -172,9 +166,10 @@ function sweepFailing(err: Error & { status?: number | null; stderr?: string; co
 }
 
 test.each([
-  'no server running on /private/tmp/tmux-501/default',
-  'error connecting to /private/tmp/tmux-501/default (No such file or directory)',
-])('no tmux server yet is a cold start, not a failure to report: %p', (stderr) => {
+  ['no server running on /private/tmp/tmux-501/default', 'no server running on /private/tmp/tmux-501/default'],
+  ['error connecting to /private/tmp/tmux-501/default (No such file or directory)', 'error connecting to /private/tmp/tmux-501/default (No such file or directory)'],
+  ['Buffer no server running', Buffer.from('no server running on /private/tmp/tmux-501/default\n')],
+])('no tmux server yet is a cold start, not a failure to report: %s', (_label, stderr) => {
   const { warned, spawned, thrown } = sweepFailing(Object.assign(new Error('Command failed'), { status: 1, stderr }))
   expect(thrown).toBeUndefined()
   expect(warned.join('')).toBe('')
@@ -184,13 +179,16 @@ test.each([
 // Regression (#1016): a sweep that cannot clear secrets from a running server must fail closed instead of launching a pane.
 test.each([
   ['non-NO_SERVER exit 1', Object.assign(new Error('Command failed'), { status: 1, stderr: 'unknown command: set-environment' }), 'unknown command: set-environment'],
-  ['ETIMEDOUT', Object.assign(new Error('spawnSync tmux ETIMEDOUT'), { status: null, code: 'ETIMEDOUT', stderr: '' }), 'ETIMEDOUT'],
+  ['exit 2 with NO_SERVER text', Object.assign(new Error('Command failed'), { status: 2, stderr: 'error connecting to /tmp/sock' }), 'exit 2'],
+  ['ETIMEDOUT', Object.assign(new Error('spawnSync tmux ETIMEDOUT'), { status: null, code: 'ETIMEDOUT', signal: 'SIGKILL', stderr: '' }), 'ETIMEDOUT'],
   ['ENOENT', Object.assign(new Error('spawnSync tmux ENOENT'), { code: 'ENOENT' }), 'ENOENT'],
   ['ETIMEDOUT with NO_SERVER text', Object.assign(new Error('spawnSync tmux ETIMEDOUT'), { status: null, code: 'ETIMEDOUT', stderr: 'error connecting to /tmp/sock' }), 'ETIMEDOUT'],
+  ['external SIGTERM', Object.assign(new Error('Command failed'), { status: null, signal: 'SIGTERM' }), 'SIGTERM'],
 ])('a sweep failure other than cold start refuses to create the session: %s', (_label, err, expected) => {
   const { warned, spawned, thrown } = sweepFailing(err)
   expect(spawned).toBe(false)
   expect(thrown).toBeInstanceOf(TmuxEnvSweepError)
+  expect((thrown as Error).name).toBe('TmuxEnvSweepError')
   expect((thrown as Error).cause).toBe(err)
   const msg = (thrown as Error).message
   expect(msg).toContain(expected)

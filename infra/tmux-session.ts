@@ -22,7 +22,9 @@ type ExecFn = typeof childProcess.execFileSync
 type TmuxOpts = Omit<childProcess.ExecFileSyncOptions, 'env'> & { env?: NodeJS.ProcessEnv }
 
 /** Thrown when the secret env sweep fails before `new-session` runs, so no session was created. */
-export class TmuxEnvSweepError extends Error {}
+export class TmuxEnvSweepError extends Error {
+  override name = 'TmuxEnvSweepError'
+}
 
 export function tmuxNewSession(
   args: string[],
@@ -38,10 +40,10 @@ export function tmuxNewSession(
       timeout: run.timeout || NEW_SESSION_TIMEOUT_MS,
     }))
   } catch (err) {
-    const e = err as { stderr?: unknown; message?: string; status?: number | null; code?: string }
+    const e = err as { stderr?: unknown; message?: string; status?: number | null; code?: string; signal?: string | null }
     const stderr = String(e.stderr ?? '').trim()
     if (!(e.status === 1 && NO_SERVER.test(stderr))) {
-      const cause = [stderr, e.code, e.status == null ? '' : `exit ${e.status}`, e.message]
+      const cause = [stderr, e.code, e.signal, e.status == null ? '' : `exit ${e.status}`, e.message]
         .filter(Boolean).join(' ')
       const msg = `hydra: tmux env sweep failed (${cause}) — refusing to create session; a pane may inherit ${scrubbedSpawnVars().join(', ')}`
       process.stderr.write(`${msg}\n`)
