@@ -76,7 +76,7 @@ export function Asked({ deck, children }: { deck: Deck; children?: ComponentChil
 }
 
 /** What else waits in the chat, folded to a line so it is not taken for the card's question. */
-export const Others = ({ asks, open }: { asks: string[]; open?: boolean }) => asks.length > 0 &&
+export const Others = ({ asks, open }: { asks: ComponentChildren[]; open?: boolean }) => asks.length > 0 &&
   <details class="others sm" open={open}><summary>+ {asks.length} other item{asks.length > 1 && 's'}</summary><ul>{asks.map(a => <li>{a}</li>)}</ul></details>
 
 /** The card's buttons; its question is over them (Asked). */

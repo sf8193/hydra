@@ -14,15 +14,15 @@ import type { VNode } from 'preact'
 import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-board.js'
 import { buildPage } from '../build.js'
 import { nextWaitDelay, waitCountdown } from '../chat.js'
-import { PrLinks, prsOf } from '../links.js'
+import { ContextLinks, PrLinks, prsOf, type Pr } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { newestOf, previewsIn } from '../preview.js'
 import { firstNew } from '../seen.js'
-import { answeredCards, apply, askedBy, atWork, whyStopped, finishLoad, kept, prependChat, settle, startLoad, timeline, unanswered, unshown, wholeChat, finishUnchanged } from '../store.js'
+import { answeredCards, apply, askedBy, atWork, latestFromSession, whyStopped, finishLoad, kept, prependChat, settle, startLoad, timeline, unanswered, unshown, wholeChat, finishUnchanged } from '../store.js'
 import { boardOf } from '../board.js'
 import type { Act, BoardResponse } from '../../shared/web-api.js'
-import { grouped, rows, waiting } from '../tree.js'
+import { grouped, linesFor, rows, waiting } from '../tree.js'
 import { cardAt } from '../cards.js'
 import { zoomed } from '../zoom.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
@@ -55,7 +55,7 @@ describe('page', () => {
   // Guards: a link on a row running script, or a PR someone only mentioned to a session passing for its own.
   it('links only a session\'s own pull requests, on the web', () => {
     const links = ['javascript:alert(1)//pull/1', 'https://x.test/a/pull/2'].map(url => ({ kind: 'watch', url })).concat({ kind: 'context', url: 'https://x.test/a/pull/100' })
-    expect(elements(PrLinks({ s: { links } as unknown as BoardSession })).filter(e => e.startsWith('a '))).toEqual(['a https://x.test/a/pull/2'])
+    expect(elements(PrLinks({ prs: prsOf({ links } as unknown as BoardSession) })).filter(e => e.startsWith('a '))).toEqual(['a https://x.test/a/pull/2'])
   })
 
   // Guards: a fold-out of bare numbers, the oldest of them, a PR listed twice, or a long list with no word that there is more.
@@ -69,8 +69,25 @@ describe('page', () => {
     expect(prsOf(s).map(p => [p.number, p.title, p.repo, p.check])).toEqual([
       ['1', 'Watched one', 'hydra', 'success'], ['5', 'Newest one', 'hydra', undefined], ['4', undefined, 'hydra', undefined], ['3', undefined, 'hydra', undefined], ['2', undefined, 'hydra', undefined],
     ])
-    expect(textOf(PrLinks({ s }))).toBe('PRWatched one (hydra #1) · checks passedNewest one (hydra #5)hydra #4+2 more')
-    expect(PrLinks({ s, but: prsOf(s).map(p => p.url) })).toBeNull()
+    expect(textOf(PrLinks({ prs: prsOf(s) }))).toBe('PRWatched one (hydra #1) · checks passedNewest one (hydra #5)hydra #4+2 more')
+    expect(PrLinks({ prs: [] })).toBeNull()
+    // A merge asked for by the PR's /files page is that PR.
+    const [row] = ContextLinks({ s, urls: [], merges: [at(5) + '/files'] }).props.children as unknown as [VNode<{ prs: Pr[] }>]
+    expect(row.props.prs.map(p => p.number)).toEqual(['1', '4', '3', '2'])
+    // Where its asks are done: the PR there is no room to list, one page once as first spelled, and two that differ only by their query told apart.
+    const urls = [at(1), at(3), `${at(3)}/files`, 'https://x.test/a?id=1', 'https://x.test/a?to=https://y.test/']
+    const gotos = (of: BoardSession | undefined) => elements(ContextLinks({ s: of, urls })).filter(e => e.startsWith('a '))
+    expect(gotos(s)).toEqual([at(3), ...urls.slice(3)].map(u => `a ${u}`))
+    expect(gotos(undefined)).toEqual([at(1), at(3), ...urls.slice(3)].map(u => `a ${u}`))
+    // A comment in a PR is a page of its own, beside that PR or its merge; the PR is still one.
+    const notes = [`${at(5)}#discussion_r1`, `${at(5)}#discussion_r2`]
+    const linked = (merges: string[]) => elements(ContextLinks({ s: undefined, urls: [at(5), `${at(5)}/files`, ...notes], merges })).filter(e => e.startsWith('a '))
+    expect([linked([]), linked([at(5)]), linked([notes[0]!])]).toEqual([[at(5), ...notes], notes, notes].map(all => all.map(u => `a ${u}`)))
+    expect(prsOf({ links: [], progress: { prs: [at(5), ...notes] } } as unknown as BoardSession).map(p => p.url)).toEqual([at(5)])
+    // Listed by a comment in it, the PR is still listed.
+    const noted = { links: [], progress: { prs: [notes[0]] } } as unknown as BoardSession
+    expect(elements(ContextLinks({ s: noted, urls: [at(5), notes[1]!] })).filter(e => e.startsWith('a '))).toEqual([`a ${notes[1]}`])
+    expect(textOf(ContextLinks({ s: undefined, urls: urls.slice(3) }))).toBe('Linkx.test/a?id=1↗x.test/a?to=https://y.test/↗')
   })
 
   // Guards: one pasted message freezing the box a reader types in.
@@ -218,6 +235,16 @@ describe('page', () => {
     expect(got.map(w => [w.id, w.asks])).toEqual([['ended', ['old']], ['kid', ['new', 'older']], ['lead', ['mid']], ['stuck', ['Blocked']], ['said', ['Needs you']]])
   })
 
+  // Guards: an ask drawn with another's verb or link: a stuck session's status word, or two asks with the same words.
+  it('pairs each ask with its own line', () => {
+    const need = (text: string, key: string) => ({ session: { name: 'kid', url: '', sessionId: 'kid' }, text, key, since: 5 })
+    const [w] = waiting(board([s('kid', 'blocked')], { needs: [need('Blocked', 'a'), need('Go', 'b'), need('Go', 'c')], more: 0, pastDay: 0 }))
+    expect([w!.asks, linesFor(w!).map(n => n.line?.key)]).toEqual([['Blocked', 'Blocked', 'Go', 'Go'], [undefined, 'a', 'b', 'c']])
+    // Nor does the word, or hydra's own line in the same words, which no reply asked, hide the one that did.
+    const b = boardOf({ board: board([s('kid', 'blocked')], { needs: [need('Blocked', 'a'), { ...need('Blocked', 's'), state: true as const }], more: 0, pastDay: 0 }), threads: { kid: 't' }, own: ['kid'], starting: [], crashed: [], mainThread: 'm', askedIn: { kid: { 'item\na\nblocked': 'm1' } } } as unknown as BoardResponse)
+    expect(b.askedWith(b.waiting[0]!)).toStrictEqual([{ id: 'm1' }])
+  })
+
   // Guards: a line hydra has no reply for shown with whatever was said near it, a card filed under an item left standing once it is tapped, and
   // a merge's tap answering the session's other questions.
   it('knows which reply asked a question, and which questions a tap answers', () => {
@@ -228,6 +255,12 @@ describe('page', () => {
     expect(withOf(b({ kid: { 'item\nK\nwhich?': 'm2' } }, need('Which?', { key: 'K' })))).toEqual([{ id: 'm2' }])
     expect(withOf(b({ kid: { 'another?': 'm1' } }, need('Which?')))).toEqual([undefined])
     expect(withOf(b({}, need('Which?', { decision: 'c1' })))).toEqual([{ near: 5 }])
+    // With one card of several on screen, only what came with it.
+    const two = b({ kid: { 'item\nK\none': 'm1' } }, need('One', { key: 'K', cards: ['c1'] }), need('Two', { decision: 'c2', since: 9 }))
+    expect(['c1', 'c2'].map(c => two.askedWith(two.waiting[0]!, c))).toEqual([[{ id: 'm1' }], [{ near: 9 }]])
+    // A reminder in a card's words is still its own.
+    const alike = boardOf({ board: board([s('kid', 'working')], { needs: [need('Go?', { decision: 'c1' }), need('Go?')], more: 0, pastDay: 0 }), threads: { kid: 't' }, own: ['kid'], starting: [], crashed: [], mainThread: 'm', cards: { t: [{ id: 'c1', question: 'Go?', options: [] }] } } as unknown as BoardResponse)
+    expect(alike.besideCards(alike.waiting[0]!).map(b => [b.ask, b.line?.decision])).toEqual([['Go?', undefined]])
     const tap = (id: string) => ({ kind: 'answer' as const, id, choice: 'a' })
     const both = b({}, need('One', { key: 'K', cards: ['c1'] }), need('Two', { key: 'L', cards: ['c2', 'c3'] }))
     expect([both.answeredBy('t', tap('c1')), both.answeredBy('t', tap('c2'))]).toEqual([['One'], []])
@@ -360,6 +393,11 @@ test('finds the message a question came with, or none', () => {
   expect(askedBy([{ near: at }, { id: 'card' }], chat)?.id).toBe('card')
   // The last: two questions, each with a message of its own.
   expect([[], [undefined], [{ id: 'gone' }], [{ near: at + 600_000 }], [{ id: 'before' }, { near: at }], [{ id: 'before' }, undefined]].map(asked => askedBy(asked, chat))).toEqual(Array(6).fill(undefined))
+  expect([latestFromSession(chat, 'me'), latestFromSession({ ...chat, entries: chat.entries.slice(0, 4) }, 'me'), latestFromSession(undefined, 'me')].map(m => m?.id)).toEqual(['later', 'card', undefined])
+  // After a handoff the chat's last words are the session's before; one that crashed still has its own.
+  const ended = (id: string) => ({ notice: true as const, id: `end-${id}`, ended: id, at: new Date(at + 50_000).toISOString(), text: 'ended' })
+  const after = (who: string, ...more: ReturnType<typeof said>[]) => latestFromSession({ ...chat, entries: [...chat.entries, ended('before'), ...more] }, who)?.id
+  expect([after('me'), after('me', said('mine', 60)), after('before')]).toEqual([undefined, 'mine', 'later'])
 })
 
 // Guards: a question answered in words that never comes back though its session still asks it, and one shown again while its answer is on its way.

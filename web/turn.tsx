@@ -10,22 +10,22 @@ import { Files } from './files.js'
 import { asksQuestions, commandOf } from './finder.js'
 import { Held } from './held.js'
 import { elsewhere } from './letters.js'
-import { PrLinks } from './links.js'
+import { ContextLinks } from './links.js'
 import type { useLive } from './live.js'
 import type { useOutbox } from './outbox.js'
 import { Over } from './preview.js'
-import { Eyebrow } from './question.js'
+import { Eyebrow, needUrl, needVerb } from './question.js'
 import { useHasDraft, type ReaderHandle } from './reader.js'
-import { answeredCards, askedBy, unanswered, type Outgoing } from './store.js'
+import { answeredCards, askedBy, latestFromSession, unanswered, type Outgoing } from './store.js'
 import { useSwipe } from './swipe.js'
 import { OpenPreview } from './to-preview.js'
-import type { Waiting } from './tree.js'
+import { linesFor, type AskLine, type Waiting } from './tree.js'
 
 /** A session with the questions it has now: a new one makes it another, so a skipped session comes back with it. */
 const questionsKey = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
 
-/** The words a question came with, cut to a few lines until asked for, and its files. */
-function Said({ thread, message }: { thread: string; message: ChatMessage }) {
+/** The words a question came with (`label` says whose they are, and when), cut to a few lines until asked for, and its files. */
+function Said({ thread, message, label }: { thread: string; message: ChatMessage; label: string }) {
   const [full, setFull] = useState(false), [long, setLong] = useState(false)
   const words = useRef<HTMLDivElement>(null)
   /** The file open in Preview, by its place in the message. */
@@ -36,8 +36,8 @@ function Said({ thread, message }: { thread: string; message: ChatMessage }) {
     seen.observe(words.current!)
     return () => seen.disconnect()
   }, [full])
-  return <section class="reason" aria-label="What it said when it asked">
-    <span class="sm mute">What it said when it asked</span>
+  return <section class="reason" aria-label={label}>
+    <span class="sm mute">{label}</span>
     <div ref={words} class={full ? 'words' : long ? 'words few cut' : 'words few'}><Text text={message.text} /></div>
     {(long || full) && <button aria-expanded={full} onClick={() => setFull(!full)}>{full ? 'Show less' : 'Show all of it'}</button>}
     <OpenPreview.Provider value={(_, i) => setOver(i)}><Files thread={thread} message={message} /></OpenPreview.Provider>
@@ -100,10 +100,13 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   if (waiting) had.current = new Map(waiting.map(w => [w.id, [...new Set([...had.current.get(w.id) ?? [], ...w.asks.filter(a => w.answers.includes(a))])]]))
   const all = (q && had.current.get(q.id)) ?? []
 
-  const said = q && askedBy(live.board!.askedWith(q), live.chats[chatOf!])
+  const stack = q && !closed ? deckOf(q) : undefined
+  const exact = q && askedBy(live.board!.askedWith(q, stack?.card.id), live.chats[chatOf!])
+  // Not for a guest: the chat's last words are its host's.
+  const said = exact ?? (q && live.board!.owns(q.id) ? latestFromSession(live.chats[chatOf!], q.id) : undefined)
 
   // A second press of a letter or a tap must not answer the question that has just come.
-  const stack = q && !closed ? deckOf(q) : undefined, cards = stack?.open.map(c => c.id).join()
+  const cards = stack?.open.map(c => c.id).join()
   const [early, setEarly] = useState(false), [moved, setMoved] = useState(0), opened = useRef(false)
   useLayoutEffect(() => {
     if (!opened.current) return void (opened.current = true)
@@ -120,16 +123,11 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     return () => sized.disconnect()
   }, [key])
 
-  // The chat on screen and the next one's are read, once a question, and no other.
-  const read = useRef(new Set<string>())
-  useEffect(() => {
-    for (const w of [q, after]) {
-      const to = w && threadOf(w)
-      if (!to || live.board!.askedWith(w).every(a => !a) || read.current.has(questionsKey(w))) continue
-      read.current.add(questionsKey(w))
-      live.loadChat(to)
-    }
-  }, [key, after && questionsKey(after)])
+  // The chat on screen is kept read, as an open one is, and the next one's is read ahead of it; no other.
+  const chatToRead = (w: Waiting | undefined) => w && live.board!.owns(w.id) ? threadOf(w) : undefined
+  const now = chatToRead(q), next = chatToRead(after)
+  useEffect(() => { live.look(now); return () => live.look(undefined) }, [now])
+  useEffect(() => { if (next) live.prefetch(next) }, [key, next, after && questionsKey(after)])
 
   const nth = (ask: string | undefined) => all.length > 1 && ask !== undefined && all.includes(ask) && <span class="nth sm mute">{all.indexOf(ask) + 1} of {all.length}</span>
   /** The board's words for the card on screen, where it is counted among `all`. */
@@ -196,6 +194,11 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   }
   // Not a guest's: no merge is drawn under it, so its links stay.
   const merges = q && live.board!.owns(q.id) ? live.data?.merges?.filter(m => m.thread === chatOf).map(m => m.url) : undefined
+  /** What is asked apart from the card on screen. */
+  const beside = !q ? [] : stack ? live.board!.besideCards(q) : linesFor(q)
+  const worded = ({ ask, line }: AskLine) => { const verb = needVerb(line); return <>{verb && <><span class="act">{verb}</span> </>}{ask}</> }
+  // Not where another card's is done.
+  const urls = [...stack ? live.board!.linesOf(q!, stack.card.id) : [], ...beside].flatMap(({ line }) => line && !line.state ? needUrl(line) ?? [] : [])
   return <div class="turn" ref={box} onTouchStart={e => { e.stopPropagation(); onTouchStart(e) }}>
     <header class="bar">
       <button class="back" aria-label="All sessions" onClick={home}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3.5L5.5 9l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
@@ -208,11 +211,11 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
         {/* Nor the second tap of one that closed a viewer. */}
         <div class="qa" key={key} onCloseCapture={() => setMoved(n => n + 1)}>
           <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="on sm mute">{q.work}</span><span class="mute sm">{q.row?.s.age}</span></div>
-          <section class="ask" data-s={q.mark}>{stack ? <><Asked deck={stack}>{eyebrow}{stack.open.length === 1 && nth(cardAsk)}</Asked><Others asks={live.board!.besideCards(q)} open={q.mark === 'stuck'} /></>
-            : <>{eyebrow}{q.asks.map(a => <>{nth(a)}<h2>{a}</h2></>)}</>}</section>
+          <section class="ask" data-s={q.mark}>{stack ? <><Asked deck={stack}>{eyebrow}{stack.open.length === 1 && nth(cardAsk)}</Asked><Others asks={beside.map(worded)} open={q.mark === 'stuck'} /></>
+            : <>{eyebrow}{beside.map(a => <>{nth(a.ask)}<h2>{worded(a)}</h2></>)}</>}</section>
           {/* By the message: a viewer left open, or scripts let run, must not pass to another's file. */}
-          {said && <Said key={said.id} thread={chatOf!} message={said} />}
-          {q.row && <dl class="ctx"><PrLinks s={q.row.s} but={merges} /></dl>}
+          {said && <Said key={said.id} thread={chatOf!} message={said} label={exact ? 'What it said when it asked' : `Latest from ${q.name}`} />}
+          <ContextLinks s={q.row?.s} urls={urls} merges={merges} />
         </div>
         {/* Not by its questions: a new one must not take the box from under the typing. */}
         <div class="ans" onFocusOut={() => redraw(n => n + 1)}

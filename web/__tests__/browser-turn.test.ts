@@ -1,16 +1,21 @@
 import { expect, test } from 'bun:test'
-import { describeBrowser } from './browser-harness.js'
+import { describeBrowser, type BrowserHarness } from './browser-harness.js'
 
-describeBrowser('the question screen in a browser', (h) => {
-  const { cdp, js, until, settledRect, make, click, press, hit, fresh, type, flick: swipe } = h
-  const who = `document.querySelector('.qa .who span:nth-child(2)')?.textContent`
-  const asks = `[...document.querySelectorAll('.qa .ask h2')].map(e => e.textContent).join('|')`
-  const ready = `!!document.querySelector('.picks') && !document.querySelector('.picks').inert`
+const who = `document.querySelector('.qa .who span:nth-child(2)')?.textContent`
+const asks = `[...document.querySelectorAll('.qa .ask h2')].map(e => e.textContent).join('|')`
+const askingOn = ({ js, until, make, click, hit }: BrowserHarness) => {
   const ask = (id: string, text: string, more = '') => make(`ask?id=${id}&text=${encodeURIComponent(text)}${more}`)
   /** Skips by the key until this session is up, round again where the page heard of it late. */
   const skipTo = async (name: string) => {
     for (let was; (was = await js(who)) !== name;) { if (was) await hit('s'); else await click('.clear .btn'); await until(`${who} !== ${JSON.stringify(was)}`) }
   }
+  return { ask, skipTo }
+}
+
+describeBrowser('the question screen in a browser', (h) => {
+  const { cdp, js, until, settledRect, make, click, press, hit, fresh, type, flick: swipe } = h
+  const { ask, skipTo } = askingOn(h)
+  const ready = `!!document.querySelector('.picks') && !document.querySelector('.picks').inert`
   const jump = async (key: 'b' | 'j' = 'j') => {
     const k = { key, code: `Key${key.toUpperCase()}`, modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
@@ -147,11 +152,12 @@ describeBrowser('the question screen in a browser', (h) => {
     h.fake.reads.length = 0
     await cdp('Page.navigate', { url: `${h.fake.url}/?${Math.random()}#/turn` })
     await until(`${who} === 'pixel'`)
-    while (!chats().length) await Bun.sleep(20)
-    expect(chats()).toEqual(['/api/chats/web-lead'])
-    expect(await js(`!!document.querySelector('.reason')`)).toBe(false)
+    await h.waitFor(() => chats().length > 1, 'both chats read')
+    await h.frames()
+    expect(chats().sort()).toEqual(['/api/chats/web-lead', '/api/chats/web-pixel'])
     await skipTo('lead')
     await until(`document.querySelector('.reason .words b, .reason .words strong')?.textContent === 'open' && !!document.querySelector('.reason > button')`)
+    expect(await js(`document.querySelector('.reason').getAttribute('aria-label')`)).toBe('What it said when it asked')
     const tall = `document.querySelector('.reason .words').clientHeight`
     const few = await js(tall)
     await click('.reason > button')
@@ -340,5 +346,91 @@ describeBrowser('the question screen in a browser', (h) => {
     await until(`!document.querySelector('.peek .done')`)
     expect(await js(`posts`)).toEqual(quieted('pixel'))
     for (const id of ['lead', 'pixel', 'otter']) await make(`answered?id=${id}`)
+  }, 20_000)
+})
+
+// On a hydra of its own: a merge asked for above is never taken back.
+describeBrowser('what an ask carries on the question screen', (h) => {
+  const { cdp, js, until, make, fresh, click } = h
+  const { ask, skipTo } = askingOn(h)
+
+  // Guards: an ask with its act or its link dropped, a PR linked twice, no context where hydra knows no reply for the ask, that context
+  // passed off as the ask's own message, and a host's words shown, or its chat read, for its guest.
+  test('says what to do and where, and the latest words when the ask has none of its own', async () => {
+    for (const id of ['otter', 'pixel']) await make(`answered?id=${id}`)
+    await make('file?thread=web-lead&name=trips.csv&text=Six+trips+are+ready')
+    await make('file?thread=web-quiet&name=host.csv&text=Words+of+the+host')
+    await make('guest')
+    await ask('lead', 'Whitewater, Alps', `&since=-400&act=approve/thread&move=${encodeURIComponent('https://thefelders.com/')}`)
+    // The same words again, for another act, at the same page spelled without its slash.
+    await ask('lead', 'Whitewater, Alps', `&since=-400&act=check/page&move=${encodeURIComponent('https://thefelders.com')}`)
+    await ask('otter', 'the relaunch fix', `&since=-399&act=review/pr&move=${encodeURIComponent('https://github.com/o/r/pull/212/files')}`)
+    h.fake.reads.length = 0
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+    try {
+      await fresh('#/turn')
+      await until(`${who} === 'lead' && !!document.querySelector('.reason')`)
+      expect(await js(`[${asks}, document.querySelector('.reason').getAttribute('aria-label'), document.querySelector('.reason .words').textContent.trim()]`)).toEqual(['Approve Whitewater, Alps|Check Whitewater, Alps', 'Latest from lead', 'Six trips are ready'])
+      expect(await js(`[...document.querySelectorAll('.qa .goto')].map(a => [a.href, a.target, a.rel, a.firstElementChild.textContent, a.offsetHeight >= 44])`)).toEqual([['https://thefelders.com/', '_blank', 'noreferrer noopener', 'thefelders.com', true]])
+      expect(await js(`document.documentElement.scrollWidth - document.documentElement.clientWidth`)).toBe(0)
+      // Once as the PR it watches, then once as the merge it asks for.
+      await skipTo('otter')
+      const prs = `document.querySelectorAll('.turn a[href*="/pull/"]').length`
+      expect(await js(`[${asks}, ${prs}]`)).toEqual(['Review PR the relaunch fix', 1])
+      await make('merge')
+      await until(`!!document.querySelector('.merge .btn.pri')`)
+      expect(await js(prs)).toBe(1)
+      await skipTo('moth')
+      await h.frames()
+      expect(await js(`[${asks}, !!document.querySelector('.reason')]`)).toEqual(['May I?', false])
+      expect(h.fake.reads).not.toContain('/api/chats/web-quiet')
+    } finally {
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+  }, 20_000)
+
+  // Guards: a session's latest words left as first read while it says more, and a read that failed never tried again.
+  test('keeps the latest words up to date, and reads again what could not be read', async () => {
+    const words = `document.querySelector('.reason .words')?.textContent.trim()`
+    for (const id of ['lead', 'otter']) await make(`answered?id=${id}`)
+    await make('file?thread=web-lead&name=a.csv&text=First+words')
+    await ask('lead', 'Check the site', '&since=-500')
+    await ask('otter', 'Check the logs', '&since=-499')
+    await fresh('#/turn')
+    await until(`${who} === 'lead' && ${words} === 'First words'`)
+    await make('reread?thread=web-lead')
+    await until(`${words} === 'Only the log had this.'`)
+    await make('drop?thread=web-lead')
+    await until(`${words} === 'Sent while you were disconnected.'`)
+    // The next chat can be read neither ahead nor when shown, until the signal is back.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = fetch; window.refuse = true; window.fetch = (u, o) => window.refuse && String(u).includes('/api/chats/web-otter') ? Promise.reject(new TypeError('offline')) : real(u, o) }` })
+    try {
+      await fresh('#/turn')
+      await until(`${who} === 'lead' && !!${words}`)
+      await skipTo('otter')
+      await h.frames(3)
+      expect(await js(`!!document.querySelector('.reason')`)).toBe(false)
+      await js(`window.refuse = false`)
+      await skipTo('lead')
+      await skipTo('otter')
+      await until(`!!${words}`)
+    } finally { await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }) }
+  }, 20_000)
+
+  // Guards: one card's message, or its link, shown under another, and what else waits losing its verb beside a card.
+  test('shows what came with the card on screen, and the verb of what waits beside it', async () => {
+    const words = `document.querySelector('.reason .words')?.textContent.trim()`
+    const label = `document.querySelector('.reason')?.getAttribute('aria-label')`
+    const links = `[...document.querySelectorAll('.qa .goto')].map(a => a.href).join()`
+    await make('answered?id=lead')
+    await ask('lead', 'Which door?', `&since=-600&card&said=The+left+one&move=${encodeURIComponent('https://x.test/door')}`)
+    await ask('lead', 'Which gate?', `&since=-599&card&said=The+green+one&move=${encodeURIComponent('https://x.test/gate')}`)
+    await ask('lead', 'the refund', '&since=-598&act=approve/thread')
+    await fresh('#/turn')
+    await until(`${who} === 'lead' && ${asks} === 'Which door?' && ${words} === 'The left one'`)
+    expect(await js(`[${label}, ${links}, document.querySelector('.qa .others li').textContent]`)).toEqual(['What it said when it asked', 'https://x.test/door', 'Approve the refund'])
+    await click('[aria-label="Next decision"]')
+    await until(`${asks} === 'Which gate?' && ${words} === 'The green one'`)
+    expect(await js(`[${label}, ${links}]`)).toEqual(['What it said when it asked', 'https://x.test/gate'])
   }, 20_000)
 })

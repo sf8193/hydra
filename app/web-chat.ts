@@ -156,13 +156,13 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   const visiting = new Map<string, string>()   // message id to the visitor who said it
   const supplied = new Set<string>()   // ids an earlier record already holds: a fork repeats its parent's
   const notices: ChatResponse['notices'] = []
-  const notice = (id: string, at: number, text: string) => notices.push({ id, at: new Date(at).toISOString(), text })
+  const notice = (id: string, at: number, text: string, ended?: string) => notices.push({ id, at: new Date(at).toISOString(), text, ...(ended && { ended }) })
   const activity = new Map<string, ChatResponse['activity'][number]>()
   const here = (r: ChatRecord) => r.endedAt == null && !r.past
   // Only a conversation a session is in now can be at work: a crashed or left one reads as mid-turn for good.
   const live = new Set(records.filter(here).map(r => conversationOf(r) ?? r.sessionId))
   const toRead = new Set(oncePerConversation(records))
-  for (const r of records) {
+  for (const [i, r] of records.entries()) {
     if (toRead.has(r)) {
       const engine = engineOf(r.engine)
       const chat = engine.chat?.(r, thread, aliases)
@@ -183,8 +183,10 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       }
     }
     if (r.endedAt != null) {
+      const conversation = conversationOf(r)
+      const resumed = !!conversation && records.some((o, j) => j > i && !o.visitor && conversationOf(o) === conversation)
       const words = endWords(records, { ...r, endedAt: r.endedAt })
-      notice(`end-${r.sessionId}`, r.endedAt, words === ENDED_BY_HYDRA ? `hydra ended ${r.tmuxName}` : `${r.tmuxName} ${words}`)
+      notice(`end-${r.sessionId}`, r.endedAt, words === ENDED_BY_HYDRA ? `hydra ended ${r.tmuxName}` : `${r.tmuxName} ${words}`, resumed ? undefined : r.sessionId)
     }
   }
   // Only the word of a session that is in the chat now: its engine's on when the turn ended, its engine's or its log's on why.

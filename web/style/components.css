@@ -98,6 +98,7 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .pin h2{font-size:calc(var(--text-size)*1.15)}
 .app .back{align-items:center;gap:4px;min-width:44px;height:44px;padding:0 8px;border-radius:calc(var(--radius)*.85);color:var(--text-muted)}.app .back:hover{background:var(--surface-sunken)}
 .app .unfold{text-align:center}
+.ask .act{color:var(--_edge)}
 .ctx dt{font-size:calc(var(--text-size)*.867);color:var(--text-muted)}.ctx dd{margin:0}
 .app .rest button{height:auto;min-height:44px;padding:0 10px;border:0;background:none;font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);color:var(--link)}
 .app .rest .later .btn.pri{border:1px solid var(--action);padding:0 16px}

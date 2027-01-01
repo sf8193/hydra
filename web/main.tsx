@@ -270,7 +270,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   /** Home's open row: what waits, then `links`, then its controls. */
   const details = (w: Waiting, links?: ComponentChildren) => {
     // No card is drawn under a guest's, so its questions stay.
-    const deck = deckFor(w), beside = board!.owns(w.id) ? board!.besideCards(w) : w.asks
+    const deck = deckFor(w), beside = board!.owns(w.id) ? board!.besideCards(w).map(b => b.ask) : w.asks
     return <>
       {deck ? <><Asked deck={deck} /><Others asks={beside} open={w.mark === 'stuck'} /></> : beside.map(a => <p>{a}</p>)}
       {links}

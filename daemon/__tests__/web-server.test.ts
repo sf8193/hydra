@@ -241,6 +241,12 @@ test('a chat says which history it cannot show, and how its sessions ended', () 
   // Guards: an ended session whose log was read called gone.
   const read = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new')], () => ({ ...quiet, chat: () => ({ messages: [], edits: [], deletes: [] }) }))
   expect(read.notices.map(n => n.text)).toEqual(['acorn handed off'])
+  // And whose end it was, by which the page tells its words from the next session's.
+  expect(read.notices.map(n => n.ended)).toEqual([record('acorn').sessionId])
+  // Not where a restart took up its conversation: those words are still the session's.
+  const endedBefore = (conversation: string | undefined, next: object) => chatOf(thread, [{ ...record('acorn'), claudeSessionId: conversation, endedAt: at(2) }, { ...record('new'), claudeSessionId: conversation, ...next }], () => ({ ...quiet, chat: () => ({ messages: [], edits: [], deletes: [] }) })).notices.map(n => n.ended)
+  // A visitor in that conversation took nothing up, and two with none known share none.
+  expect([endedBefore('c', {}), endedBefore('c', { visitor: true }), endedBefore(undefined, {})]).toEqual([[undefined], [record('acorn').sessionId], [record('acorn').sessionId]])
   // Guards: "killed by hydra" shown to a person, or a session that was only restarted said to have ended.
   const hydras = { ...record('acorn'), endedAt: at(2), endedAs: 'killed by hydra' as const }
   const ends = (...after: Parameters<typeof chatOf>[1][number][]) => chatOf(thread, [hydras, ...after], () => ({ ...quiet, chat: () => ({ messages: [], edits: [], deletes: [] }) })).notices.map(n => n.text)

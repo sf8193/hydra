@@ -10,8 +10,11 @@ export type CheckStatusType = 'pending' | 'success' | 'failure' | 'unknown'
 /** A watched PR's checks in words. */
 export const CHECK_WORDS: Record<CheckStatusType, string | undefined> = { success: 'checks passed', failure: 'checks failed', pending: 'checks running', unknown: undefined }
 
-/** Whether two URLs are one link: as linkKey, a trailing slash apart. */
-export const sameLink = (a: string, b: string): boolean => linkKey(a).replace(/\/+$/, '') === linkKey(b).replace(/\/+$/, '')
+/** As linkKey, a trailing slash apart. */
+export const slashlessKey = (url: string): string => linkKey(url).replace(/\/+$/, '')
+
+/** Whether two URLs are one link. */
+export const sameLink = (a: string, b: string): boolean => slashlessKey(a) === slashlessKey(b)
 
 /** The links of a line without a repeat: none equal to a URL the line already draws (`seen`: its key's, its move's, its chip's), none twice. The one filter every line drawer uses. */
 export const dropRepeats = (links: readonly string[], seen: readonly (string | undefined)[]): string[] => links.filter((l, n, all) => !seen.some(s => s && sameLink(l, s)) && all.findIndex(o => sameLink(o, l)) === n)

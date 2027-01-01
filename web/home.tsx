@@ -10,7 +10,7 @@ import { SinceYouLeft, type useAway } from './away.js'
 import { NEW_CHAT } from '../shared/web-files.js'
 import { Attach, HeldFiles, takePasted, useDrop, useHeld } from './files.js'
 import { KEYS_HINT } from './finder.js'
-import { PrLinks } from './links.js'
+import { PrLinks, prsOf } from './links.js'
 import { appendWords, Mic } from './mic.js'
 import { useIntent } from './peek.js'
 import { useSearch, type Ended } from './search.js'
@@ -98,7 +98,7 @@ export function Home({ away, alerts, unsent, rows, every, groups, shut, toggleGr
         {chevron(s.sessionId, s.name)}
       </div>
       {peek === s.sessionId && <div class="peek"><div class="pk">
-        {details(waitingOf(r), <dl><PrLinks s={s} /></dl>)}
+        {details(waitingOf(r), <dl><PrLinks prs={prsOf(s)} /></dl>)}
       </div></div>}
     </div>
   }
