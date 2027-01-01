@@ -4,7 +4,7 @@ import { bylineLine, partyLink, type Party } from '../infra/quiet-send.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { DEFAULT_SESSION_CHANNEL, gateway } from '../infra/config.js'
 import { conversationsOf, noteVisitor } from '../infra/conversations.js'
-import { conversationIdOf } from '../sessions/engine-instances.js'
+import { conversationIdOf } from '../sessions/conversation-id.js'
 import type { ChatAuthor } from '../shared/chat-entry.js'
 import { registry } from '../sessions/registry.js'
 

@@ -28,14 +28,3 @@ export function withOneReadPerEngine<T>(fn: () => T): T {
 export function resolveEngine(provider: ProviderId | undefined): EngineAdapter {
   return engines[provider ?? 'claude']
 }
-
-/** One conversation-id lookup across engine live/hook state (wins) and persisted record fields. */
-export function conversationIdOf(
-  rec: { sessionId: string; engine: ProviderId; claudeSessionId?: string; codexThreadId?: string },
-  live?: Pick<SessionInfo, 'tmuxName' | 'host'>,
-): string | undefined {
-  const adapter = resolveEngine(rec.engine)
-  return adapter.conversationOfSession?.(rec.sessionId)
-    ?? (live ? adapter.conversationNow?.(live) : undefined)
-    ?? rec.claudeSessionId ?? rec.codexThreadId
-}
