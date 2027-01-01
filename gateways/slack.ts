@@ -138,7 +138,7 @@ export class SlackGateway implements ChatGateway {
   private _botUserId: string | null = null
   private _teamDomain: string | null = null
   private messageHandler: ((msg: InboundMessage) => Promise<void>) | null = null
-  private threadDeleteHandler: ((threadId: string) => void) | null = null
+  private threadDeleteHandler: ((threadId: string, opts?: { speculative?: boolean }) => void) | null = null
   private messageDeleteHandler: ((messageId: string, threadId: string) => void) | null = null
   private buttonClickHandler: ((click: ButtonClick) => void) | null = null
   private reactionHandler: ((event: ReactionEvent) => Promise<void>) | null = null
@@ -217,7 +217,7 @@ export class SlackGateway implements ChatGateway {
     this.app.message(async ({ message, client }) => {
       this.touchHeartbeat()
       // Any new message in a thread moves its tail, another app's too, before the filters below; an edit or a delete is not one.
-      if (handleSlackMessageDeleted(message, this.messageDeleteHandler, id => this.emitThreadDelete(id))) return
+      if (handleSlackMessageDeleted(message, this.messageDeleteHandler, (id, opts) => this.emitThreadDelete(id, opts))) return
       const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string; user?: string }
       if (ev.channel && ev.ts && NEW_MESSAGE_SUBTYPES.includes(ev.subtype)) this.saw(ev.thread_ts ? `${ev.channel}:${ev.thread_ts}` : ev.channel, ev.ts, ev.user)
       if (!this.messageHandler) return
@@ -388,13 +388,13 @@ export class SlackGateway implements ChatGateway {
   onMessageSeen(handler: (threadId: string, messageId: string, authorId?: string) => void): void { (this.seenHandlers ??= []).push(handler) }
   private saw(threadId: string, messageId: string, authorId?: string): void { this.seenHandlers?.forEach(h => h(threadId, messageId, authorId)) }
 
-  onThreadDelete(handler: (threadId: string) => void): void {
+  onThreadDelete(handler: (threadId: string, opts?: { speculative?: boolean }) => void): void {
     this.threadDeleteHandler = handler
   }
 
-  private emitThreadDelete(threadId: string): void {
+  private emitThreadDelete(threadId: string, opts?: { speculative?: boolean }): void {
     try {
-      this.threadDeleteHandler?.(threadId)
+      this.threadDeleteHandler?.(threadId, opts)
     } catch (e) {
       process.stderr.write(`slack gateway: thread delete handler error: ${e}\n`)
     }
@@ -526,7 +526,7 @@ export class SlackGateway implements ChatGateway {
 
   async delete(channelId: string, messageId: string): Promise<void> {
     if (!this.app) throw new Error('not connected')
-    await deleteSlackMessage(this.app, this.parseChannelId(channelId), messageId, this.messageDeleteHandler)
+    await deleteSlackMessage(this.app, this.parseChannelId(channelId), messageId, this.messageDeleteHandler, (id, opts) => this.emitThreadDelete(id, opts))
   }
 
   async react(_channelId: string, _messageId: string, _emoji: string): Promise<void> {

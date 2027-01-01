@@ -257,12 +257,13 @@ function endSessionOfDeletedThread(threadId: string): void {
  *  edit or post to the deleted thread, and its held notices dropped. A session in it, live or dead (a crashed or idle one keeps its record
  *  mapped to the thread), is then ended by the one kill (its PR watches, worktrees, registry entries and launch files), told the thread is
  *  gone so it posts nothing there; and the thread's own watches and entry go as `destroy` clears them. */
-export function onThreadDeleted(threadId: string): void {
+export function onThreadDeleted(threadId: string, opts?: { speculative?: boolean }): void {
   if (!decisionsEnabled()) return endSessionOfDeletedThread(threadId)
   if (destroyEchoes.delete(threadId)) return // the echo of a delete `destroyThread` made: it cleans up (once) as it goes
   const sessionId = registry.getByThread(threadId)
   const info = sessionId ? registry.get(sessionId) : undefined
   const thread = threadRegistry.get(threadId)
+  if (opts?.speculative && !info && !thread) return
   const droppedHolds = thread?.holds?.length ? [...thread.holds] : undefined
   const lastSession = info?.tmuxName ?? thread?.sessionHistory.at(-1)?.tmuxName
   // The parent channel is told what was withdrawn: the thread's own record of it, else its session's anchor channel.

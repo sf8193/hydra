@@ -116,12 +116,13 @@ describe('latest-reply writers', () => {
     // Bare non-DM Slack channel delete waits for message_deleted instead of emitting bare channel id.
     await slack.delete('C0ABC', '123.456')
     await slack.delete('D0ABC', '123.111')
-    const deletedThreads: string[] = []
-    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '123.789', previous_message: { thread_ts: '123.456' } }, (id, tid) => seen.push([id, tid]), tid => deletedThreads.push(tid))).toBe(true)
-    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '123.456', previous_message: { thread_ts: '123.456' } }, (id, tid) => seen.push([id, tid]), tid => deletedThreads.push(tid))).toBe(true)
-    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '123.999' }, (id, tid) => seen.push([id, tid]), tid => deletedThreads.push(tid))).toBe(true)
-    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'D0ABC', deleted_ts: '123.222' }, (id, tid) => seen.push([id, tid]), tid => deletedThreads.push(tid))).toBe(true)
-    expect(handleSlackMessageDeleted({ channel: 'C0ABC', ts: '1' }, (id, tid) => seen.push([id, tid]), tid => deletedThreads.push(tid))).toBe(false)
+    const deletedThreads: Array<[string, { speculative?: boolean } | undefined]> = []
+    const onThread = (tid: string, opts?: { speculative?: boolean }) => { deletedThreads.push([tid, opts]) }
+    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '123.789', previous_message: { thread_ts: '123.456' } }, (id, tid) => seen.push([id, tid]), onThread)).toBe(true)
+    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '123.456', previous_message: { thread_ts: '123.456' } }, (id, tid) => seen.push([id, tid]), onThread)).toBe(true)
+    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '123.999' }, (id, tid) => seen.push([id, tid]), onThread)).toBe(true)
+    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'D0ABC', deleted_ts: '123.222' }, (id, tid) => seen.push([id, tid]), onThread)).toBe(true)
+    expect(handleSlackMessageDeleted({ channel: 'C0ABC', ts: '1' }, (id, tid) => seen.push([id, tid]), onThread)).toBe(false)
     // Exercise Discord delete() on an in-thread message (hasThread=false, channel.isThread()=true) and an anchor message.
     const discord = new DiscordGateway()
     discord.onMessageDelete((id, tid) => seen.push([id, tid]))
@@ -138,6 +139,10 @@ describe('latest-reply writers', () => {
       ['dm1', 'd-thread-1'],
       ['da1', 'd-thread-2'],
     ])
-    expect(deletedThreads).toEqual(['C0ABC:123.456', 'C0ABC:123.999', 'D0ABC:123.222'])
+    expect(deletedThreads).toEqual([
+      ['C0ABC:123.456', undefined],
+      ['C0ABC:123.999', { speculative: true }],
+      ['D0ABC:123.222', { speculative: true }],
+    ])
   })
 })

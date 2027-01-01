@@ -676,8 +676,7 @@ export class ThreadRegistry {
   }
 
   delete(threadId: string): void {
-    this.threads.delete(threadId)
-    this.persist()
+    if (this.threads.delete(threadId)) this.persist()
   }
 
   values(): IterableIterator<ThreadMetadata> {

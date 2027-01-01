@@ -295,7 +295,8 @@ export interface ChatGateway {
 
   // Event registration
   onMessage(handler: (msg: InboundMessage) => Promise<InboundOutcome>): void
-  onThreadDelete(handler: (threadId: string) => void): void
+  /** Told when a thread is deleted. Platforms without a typed thread-delete event (Slack) may pass `{ speculative: true }` for top-level message deletes lacking thread metadata; callers skip unknown IDs cheaply. */
+  onThreadDelete(handler: (threadId: string, opts?: { speculative?: boolean }) => void): void
   /** Optional: told of every new message that appears in a thread, one the gateway sends, one it hears (live, or fetched again after a gap), by anyone (`authorId` when a person wrote it): the daemon keeps which is the newest, and whether the operator wrote after the note. Never an edit or a delete. */
   onMessageSeen?(handler: (threadId: string, messageId: string, authorId?: string) => void): void
   /** Told when a message in a thread (or a thread's anchor message) is deleted: via `delete()` when the thread id is known, or via a platform delete event. Always passes that thread's id (never a bare non-thread channel id); handlers are idempotent (a `delete()` call and its platform echo may both fire). On Discord, deletes in uncached threads (e.g. after restart) are dropped by discord.js. */

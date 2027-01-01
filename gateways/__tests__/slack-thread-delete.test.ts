@@ -23,10 +23,10 @@ const { SlackGateway } = await import('../slack.js')
 
 async function started() {
   const gw = new SlackGateway('xapp-test')
-  const deletedThreads: string[] = []
+  const deletedThreads: Array<[string, { speculative?: boolean } | undefined]> = []
   const deletedMessages: Array<[string, string]> = []
   const seen: Array<[string, string]> = []
-  gw.onThreadDelete(tid => deletedThreads.push(tid))
+  gw.onThreadDelete((tid, opts) => deletedThreads.push([tid, opts]))
   gw.onMessageDelete((mid, tid) => deletedMessages.push([mid, tid]))
   gw.onMessageSeen((tid, mid) => seen.push([tid, mid]))
   await gw.start('xoxb-test')
@@ -35,7 +35,7 @@ async function started() {
 }
 
 describe('SlackGateway onThreadDelete (#1123)', () => {
-  // Guards: deleted thread root (with thread_ts === deleted_ts, or absent previous_message.thread_ts) not firing onThreadDelete, or also firing onMessageDelete.
+  // Guards: deleted thread root (with thread_ts === deleted_ts, or absent previous_message.thread_ts) not firing onThreadDelete, missing speculative flag on untyped top-level deletes, or also firing onMessageDelete.
   test('message_deleted for a thread root or top-level message fires onThreadDelete without onMessageDelete (and fires onMessageDelete for DMs without thread_ts)', async () => {
     const { gw, deletedThreads, deletedMessages, seen, msg } = await started()
     try {
@@ -43,7 +43,12 @@ describe('SlackGateway onThreadDelete (#1123)', () => {
       await msg({ type: 'message', subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '100.2' })
       await msg({ type: 'message', subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '100.3', previous_message: { ts: '100.3', subtype: 'bot_message', bot_id: 'B9', thread_ts: '100.3' } })
       await msg({ type: 'message', subtype: 'message_deleted', channel: 'D0ABC', deleted_ts: '100.4' })
-      expect(deletedThreads).toEqual(['C0ABC:100.1', 'C0ABC:100.2', 'C0ABC:100.3', 'D0ABC:100.4'])
+      expect(deletedThreads).toEqual([
+        ['C0ABC:100.1', undefined],
+        ['C0ABC:100.2', { speculative: true }],
+        ['C0ABC:100.3', undefined],
+        ['D0ABC:100.4', { speculative: true }],
+      ])
       expect(deletedMessages).toEqual([['100.4', 'D0ABC']])
       expect(seen).toEqual([])
     } finally { await gw.stop() }
@@ -56,19 +61,22 @@ describe('SlackGateway onThreadDelete (#1123)', () => {
       await msg({ type: 'message', subtype: 'message_changed', channel: 'C0ABC', ts: '200.9', message: { subtype: 'tombstone', ts: '200.1', thread_ts: '200.1' } })
       await msg({ type: 'message', subtype: 'message_changed', channel: 'C0ABC', ts: '200.9', message: { subtype: 'tombstone', ts: '200.2', thread_ts: '200.1' } })
       await msg({ type: 'message', subtype: 'message_changed', channel: 'C0ABC', ts: '200.9', message: { ts: '200.1', thread_ts: '200.1', text: 'edited' } })
-      expect(deletedThreads).toEqual(['C0ABC:200.1'])
+      expect(deletedThreads).toEqual([['C0ABC:200.1', undefined]])
       expect(deletedMessages).toEqual([])
       expect(seen).toEqual([])
     } finally { await gw.stop() }
   })
 
-  // Guards: deleting a single thread reply falsely destroying the whole thread session.
-  test('message_deleted for a thread reply fires onMessageDelete, not onThreadDelete', async () => {
+  // Guards: deleting a single thread reply falsely destroying the whole thread session, or outbound delete() disagreeing with inbound on thread roots.
+  test('replies fire onMessageDelete while outbound delete() of a thread root fires onThreadDelete', async () => {
     const { gw, deletedThreads, deletedMessages, msg } = await started()
+    ;(FakeApp.last.client as any).chat = { delete: async () => ({}) }
     try {
       await msg({ type: 'message', subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '300.2', previous_message: { ts: '300.2', thread_ts: '300.1' } })
-      expect(deletedThreads).toEqual([])
-      expect(deletedMessages).toEqual([['300.2', 'C0ABC:300.1']])
+      await gw.delete('C0ABC:300.1', '300.1')
+      await gw.delete('C0ABC:300.1', '300.3')
+      expect(deletedThreads).toEqual([['C0ABC:300.1', undefined]])
+      expect(deletedMessages).toEqual([['300.2', 'C0ABC:300.1'], ['300.3', 'C0ABC:300.1']])
     } finally { await gw.stop() }
   })
 
