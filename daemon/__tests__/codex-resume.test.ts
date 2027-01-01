@@ -325,6 +325,21 @@ describe('handleResumeIntercept — Codex', () => {
     expect(announced()).toContain('resumed — full context restored')
     expect(registry.reservedNames.has(home)).toBe(false)
   })
+
+  test('resuming a Codex specialist whose name equals its codexHomeName does not reject itself via reservedNames', async () => {
+    const home = 'r16spec'
+    const dead = seedDead('codex', { tmuxName: home, codexHomeName: home })
+    // Simulate a specialist claim: identity.name equals codexHomeName.
+    const { reviveThread } = await import('../../app/recovery.js')
+    await reviveThread({
+      thread: threadRegistry.get(THREAD)!,
+      dead,
+      name: home,
+    } as any)
+    expect(launches).toHaveLength(1)
+    expect(launches[0].input.continuation).toEqual({ kind: 'resume-session', fromSessionId: dead.sessionId })
+    expect(registry.reservedNames.has(home)).toBe(false)
+  })
 })
 
 describe('handleResumeIntercept — omp', () => {

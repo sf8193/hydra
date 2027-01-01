@@ -147,6 +147,29 @@ describe('codex-session.ts', () => {
     writeState('turn-steered', { threadId: 'th-2', transcriptPath: steered, live: 'idle' }, tDone + 1000)
     expect(codexTurn('turn-steered', tSteer)).toMatchObject({ complete: true, text: 'steered-answer' })
 
+    // A turn larger than 64 KB still finds task_started by widening the read.
+    const big = join(dir, 'r2-big.jsonl')
+    writeFileSync(big, [
+      JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
+      JSON.stringify({ timestamp: new Date(tAsk + 500).toISOString(), type: 'response_item', payload: { type: 'tool_output', pad: 'x'.repeat(120 * 1024) } }),
+      JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'big-answer' } }),
+    ].join('\n') + '\n')
+    writeState('turn-big', { threadId: 'th-2', transcriptPath: big, live: 'idle' }, tDone + 1000)
+    expect(codexTurn('turn-big', tAsk)).toMatchObject({ complete: true, text: 'big-answer' })
+    // 5 ms clock skew within the same second still matches (matching agy's whole-second floor).
+    expect(codexTurn('turn-big', tAsk + 5)).toMatchObject({ complete: true, text: 'big-answer' })
+
+    // Injected <subagent_notification> and <turn_aborted> role="user" items must not count as a user message.
+    const injected = join(dir, 'r2-injected.jsonl')
+    const tSub = Date.parse('2027-01-01T12:00:02.000Z')
+    writeFileSync(injected, [
+      JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
+      JSON.stringify({ timestamp: new Date(tSub).toISOString(), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<subagent_notification>done</subagent_notification>' }] } }),
+      JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'answer-to-a' } }),
+    ].join('\n') + '\n')
+    writeState('turn-inj', { threadId: 'th-2', transcriptPath: injected, live: 'idle' }, tDone + 1000)
+    expect(codexTurn('turn-inj', tSub)).toMatchObject({ complete: false, text: null })
+
     // Still working (even with an older closed rollout boundary): not complete.
     writeState('turn-working', { threadId: 'th-2', transcriptPath: rollout, live: 'working' }, tDone + 2000)
     expect(codexTurn('turn-working', tAsk)).toMatchObject({ state: { live: 'working' }, complete: false, text: null })

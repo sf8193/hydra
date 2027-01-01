@@ -60,4 +60,12 @@ describe('a Codex rollout as a chat', () => {
     expect(chat.activity![0]!.did).toEqual(['TOKEN=… make test, failed'])
     expect(chat.said!.map(s => s.doing)).toEqual(['fixing'])
   })
+
+  test('recognises a wait wake-up inside the bare <hydra-message> paste wrapper', () => {
+    const chat = codexChatFrom(turn(
+      sent('w', '<hydra-message>\n[hydra] A wait of this thread is due:\ncheck CI\n</hydra-message>'),
+      item('AgentMessage', 'z', { content: [{ text: 'Checked.' }] }),
+    ), 'web-1')
+    expect(chat.closing?.timer).toBe(true)
+  })
 })

@@ -289,7 +289,9 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         const locks = [...new Set([cont.kind === 'resume-session' ? cont.fromSessionId : undefined, homeKey ? `${engine}:${homeKey}` : undefined].filter((k): k is string => !!k))]
         if (locks.some(k => activeResumeLocks.has(k))) { busy = true; return undefined }
         for (const k of locks) activeResumeLocks.add(k)
-        const reservedHome = !!homeKey && !registry.reservedNames.has(homeKey)
+        // Skip a name the revive itself claims (identity.name): reserving it makes claimSessionName reject the
+        // specialist's own name and lose its conversation; activeResumeLocks already blocks a concurrent resume.
+        const reservedHome = !!homeKey && homeKey !== identity.name && !registry.reservedNames.has(homeKey)
         if (reservedHome) registry.reservedNames.add(homeKey!)
         const what = 'resumeCodex' in r ? `codex resume of ${r.resumeCodex.threadId} in home ${r.resumeCodex.homeName}` : `${engine} resume of session ${r.resumeSession.fromSessionId}`
         try {

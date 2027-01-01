@@ -71,7 +71,7 @@ export function codexTurn(sessionId: string, sinceMs: number): { state: CodexSta
     return { state, complete: false, text: null }
   }
   const turnBeganAt = Math.max(last.startedAt ?? -Infinity, last.userAt ?? -Infinity)
-  if (sinceMs > 0 && turnBeganAt < sinceMs) {
+  if (sinceMs > 0 && turnBeganAt < Math.floor(sinceMs / 1000) * 1000) {
     return { state, complete: false, text: null }
   }
   return { state, complete: true, text: last.answer }
