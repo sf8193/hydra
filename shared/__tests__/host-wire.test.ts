@@ -17,6 +17,11 @@ test('bytes round trip through rpc put args and pull value', () => {
   const answer = decodeRpcValue('pull', valJson, 'confined')
   if (!answer.ok || !answer.value.ok || !('files' in answer.value)) throw new Error('not decoded')
   expect(answer.value.files[0]!.data).toEqual(everyByte)
+
+  const fileValJson = encodeRpcValue('pull', { ok: true, file: { name: 'a.bin', data: everyByte } }, 'file')
+  const fileAnswer = decodeRpcValue('pull', fileValJson, 'file')
+  if (!fileAnswer.ok || !fileAnswer.value.ok || !('file' in fileAnswer.value)) throw new Error('not decoded')
+  expect(fileAnswer.value.file.data).toEqual(everyByte)
 })
 
 // Regression: malformed JSON, wrong version, unknown types, prototype keys, and bad daemonId must never throw or pass validation.
@@ -76,6 +81,11 @@ test('decodeRpcRequest refuses invalid shapes, extra keys, and prototype ops', (
     ['clean_launch_files', { tmuxName: 's', sessionId: 'a/b' }],
     ['put', { kind: 'nope' }],
     ['pull', { kind: 'confined' }],
+    ['pull', { kind: 'file', path: '', maxBytes: 10 }],
+    ['pull', { kind: 'file', path: '/a', maxBytes: 0 }],
+    ['pull', { kind: 'cited_resolve', folders: { worktrees: [], launches: [] }, paths: Array(201).fill('a.ts') }],
+    ['pull', { kind: 'cited_resolve', folders: { worktrees: [1], launches: [] }, paths: [] }],
+    ['pull', { kind: 'cited_read', folders: { worktrees: [] }, path: 'a.ts' }],
     ['task', { kind: 'shell', cwd: '/' }],
     ['task', { kind: 'pre_handoff', subject: {} }],
   ]
@@ -84,6 +94,9 @@ test('decodeRpcRequest refuses invalid shapes, extra keys, and prototype ops', (
   expect(decodeRpcRequest('interact', { target: t, action: { kind: 'literal', text: 'hi', trailingKey: 'C-m' } }).ok).toBe(true)
   expect(decodeRpcRequest('stop', { tmuxName: 's' }).ok).toBe(true)
   expect(decodeRpcRequest('clean_launch_files', { tmuxName: 's', sessionId: 'id-1' }).ok).toBe(true)
+  expect(decodeRpcRequest('pull', { kind: 'file', path: '/tmp/a.txt', maxBytes: 1024 }).ok).toBe(true)
+  expect(decodeRpcRequest('pull', { kind: 'cited_resolve', folders: { worktrees: ['/w'], launches: ['/l'] }, paths: ['a.ts'] }).ok).toBe(true)
+  expect(decodeRpcRequest('pull', { kind: 'cited_read', folders: { worktrees: ['/w'], launches: ['/l'] }, path: 'a.ts' }).ok).toBe(true)
   expect(decodeRpcRequest('worktree', { kind: 'create', repoName: 'repo', branchName: 'wt/a', dirSuffix: 'repo-a', claims: [{ sessionName: 'x', ownPath: '/wt' }] }).ok).toBe(true)
   expect(decodeRpcRequest('worktree', { kind: 'destroy', repo: '/r', path: '/p', branch: 'b', force: true, keepBranch: false }).ok).toBe(true)
   expect(decodeRpcRequest('worktree', { kind: 'remove_adopted', worktree: { repo: '/r', path: '/p', branch: 'b', birthtimeMs: 1 }, usedBy: ['a'] }).ok).toBe(true)
@@ -104,6 +117,9 @@ test('decodeRpcValue refuses wrong shapes per op and kind', () => {
     ['put', { ok: true }, 'inbox_batch'],
     ['put', { ok: true, paths: [1] }, 'inbox_batch'],
     ['pull', { ok: true }, 'confined'],
+    ['pull', { ok: true, file: { name: 'a' } }, 'file'],
+    ['pull', { ok: true, resolved: [1] }, 'cited_resolve'],
+    ['pull', { ok: true, name: 'a', text: 'b' }, 'cited_read'],
     ['task', { ok: true }, 'ask_fork'],
     ['task', { ok: false, kind: 'hook' }, 'pre_handoff'],
     ['worktree', 'gone', 'reattach'],
@@ -125,6 +141,9 @@ test('decodeRpcValue refuses wrong shapes per op and kind', () => {
   expect(decodeRpcValue('worktree', { removed: ['/a'], kept: [{ path: '/b', reason: 'dirty' }] }, 'clean_scratch').ok).toBe(true)
   expect(decodeRpcValue('launch', { ok: true, liveness: 'alive', launchCwd: '/w', exitFilePath: 'e', stderrLogPath: 's', debugLogPath: 'd', signInVia: 'api-key' }).ok).toBe(true)
   expect(decodeRpcValue('launch', { ok: false, reason: 'no claude' }).ok).toBe(true)
+  expect(decodeRpcValue('pull', { ok: true, resolved: ['/a.ts', null] }, 'cited_resolve').ok).toBe(true)
+  expect(decodeRpcValue('pull', { ok: true, name: 'app/a.ts', text: 'hi', path: '/r/a.ts' }, 'cited_read').ok).toBe(true)
+  expect(decodeRpcValue('pull', { ok: false, reason: 'nope' }, 'file').ok).toBe(true)
 })
 
 // Regression: RPC frames exceeding MAX_WS_PAYLOAD_BYTES split into ordered rpc_chunk frames and reassemble cleanly, rejecting bad/oversized sequences.

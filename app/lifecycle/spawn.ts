@@ -19,8 +19,9 @@ import { resolveEngine } from '../../sessions/engine-instances.js'
 import { engineProgramRefusal } from '../../engines/engine-program.js'
 import { engineProfile } from '../../shared/engines/index.js'
 import { isResumeContinuation, launchContinuationFrom, type EngineAdapter, type ResumeContinuation } from '../../engines/engine-adapter.js'
+import { INBOX_LIMITS } from '../../config/write-confinement.js'
 import type { HostName } from '../../shared/host-protocol.js'
-import { hosts } from '../../infra/host/pool.js'
+import { hosts, putFilesToHost } from '../../infra/host/pool.js'
 import { LOCAL_HOST } from '../../shared/host-protocol.js'
 import { hostForSpawn } from '../placement.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
@@ -28,10 +29,11 @@ import { formatThreadName } from '../../gateways/discord-thread-name.js'
 import { hasWaits } from '../../sessions/tool-surface.js'
 import { flushEarlyBridge, resolveListenState, spawnToolNames } from './channel.js'
 import {
-  buildInitialPrompt, continuesThread, prepareSpawnWorkspace, recordAndAnnounceSpawn,
+  buildInitialPrompt, continuesThread, recordAndAnnounceSpawn,
   replaceDeadOccupant, resolveOrCreateThread, resolveSpawnPolicy, tellThread, verifyPolicyLaunch,
   type SpawnCarry, type SpawnOriginType,
 } from './spawn-stages.js'
+import { prepareSpawnWorkspace, validatePolicyWorkspace } from './spawn-workspace.js'
 import { nowMs } from '../../shared/clock.js'
 import { guessGroup } from '../chat-group.js'
 
@@ -190,21 +192,40 @@ async function spawnOnHost(host: HostName, args: {
   } = args
   const { policy, restrictedPolicy, writeConfinedPolicy, kickoffHash, sessionName } = policyState
 
-  // Defer replacing a dead occupant until Stage 2, placement, and local preconditions have passed.
-  if (thread.pendingReplace) await replaceDeadOccupant(thread.pendingReplace)
-
-  // Stage 3: validate policy workdirs and prepare effectiveCwd / git worktree.
-  const { spawnCwd, effectiveCwd, launchCwd, worktree } = await prepareSpawnWorkspace({
+  // Stage 3a (read-only): validate policy/workdir checks before uploading attachments or mutating workspace.
+  const workspaceParams = {
     threadId: thread.threadId, tmuxName, sessionName, continuing, worktreeTarget,
     reuseWorktree: carry.reuseWorktree, initialLaunchCwd: carry.launchCwd,
     host, restrictedPolicy, writeConfinedPolicy, opts,
-  })
+  }
+  const checked = await validatePolicyWorkspace(workspaceParams)
+
+  // Stage Start-box uploads after read-only checks, before replacing a dead occupant or creating a worktree.
+  let attachmentPaths: string[] = []
+  if (opts?.attachments?.length) {
+    try {
+      attachmentPaths = await putFilesToHost(hosts.of({ host }), writeConfinedPolicy
+        ? { mode: 'confined', workdir: writeConfinedPolicy.canOnlyWriteTo.workdir, limits: INBOX_LIMITS }
+        : { mode: 'shared' }, opts.attachments)
+    } catch (err) {
+      await discardMadeThread(thread)
+      throw err
+    }
+  }
+
+  // Defer replacing a dead occupant until Stage 2, placement, read-only checks, and attachment uploads have passed.
+  if (thread.pendingReplace) await replaceDeadOccupant(thread.pendingReplace)
+
+  // Stage 3b (mutating): trust pre-approval and git worktree creation.
+  const { spawnCwd, effectiveCwd, launchCwd, worktree } = await prepareSpawnWorkspace(workspaceParams, checked)
 
   // Stage 4: build initial prompt and resolve model.
+  const promptPrefix = [opts?.promptPrefix, attachmentPaths.length && `[attachments: ${attachmentPaths.join('; ')}] Attached to the request below: read them first.`].filter(Boolean).join('\n\n')
+  const promptOpts = promptPrefix ? { ...opts, promptPrefix } : opts
   const spawnType: SessionType = restrictedPolicy ? 'thread_owner' : opts?.sessionType ?? (isJoin ? 'thread_guest' : 'thread_owner')
   const { prompt, armFirstReply } = buildInitialPrompt({
     sessionId, tmuxName, threadId: thread.threadId, topic, engine, effectiveCwd, worktree,
-    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, continuesThread: continuesThread(opts, thread), sessionType: spawnType, opts,
+    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, continuesThread: continuesThread(opts, thread), sessionType: spawnType, opts: promptOpts,
   })
   // --- Launch via engine adapter ---
   // Private protocol children use this hook to install their fail-closed policy

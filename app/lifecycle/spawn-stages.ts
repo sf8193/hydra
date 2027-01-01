@@ -3,20 +3,16 @@ import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { keepRunLine } from '../../sessions/protocol-registry.js'
 import { basename, dirname, join } from 'path'
 import { oneLine } from '../../shared/untrusted-text.js'
-import { DEFAULT_SESSION_CHANNEL, drawsChats, ENV_FILE, gateway, PLATFORM } from '../../infra/config.js'
+import { DEFAULT_SESSION_CHANNEL, drawsChats, gateway, PLATFORM } from '../../infra/config.js'
 import { formatSpawnLine, safeSend } from '../../infra/util.js'
 import { emit } from '../../infra/event-bus.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { occupied } from '../../sessions/occupancy.js'
-import { browserProfileProblem, managedMcpNameClashes, unreadableWorkdir } from '../../config/write-confinement.js'
-import { confinementRefusal, describePolicy, endVerifying, macosRefusal, missingTokenRefusal, resolvePolicy, verifyBackoff, verifyRefusal } from '../restricted.js'
+import { confinementRefusal, describePolicy, endVerifying, macosRefusal, resolvePolicy, verifyBackoff, verifyRefusal } from '../restricted.js'
 import { PolicyRefusal, remedy, type LaunchPolicy } from '../../shared/launch-policy.js'
 import { refusalNoticeKey, threadNotices } from '../../shared/notice-limit.js'
 import { notifyOperator } from '../../sessions/access.js'
-import { currentHydraConfig, hydraLoadEnv } from '../../infra/hydra-config.js'
 import { answeredAt } from '../../infra/home-status.js'
-import { workdirRestrictionIssues } from '../../config/restricted-workdir.js'
-import { capturedSpawnVars } from '../../shared/spawn-env.js'
 import { authorityId, ownerHoldsOf, ownerWaitsOf, registry, threadRegistry } from '../../sessions/registry.js'
 import type { AdoptedWorktree, Predecessor, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
 import type { SessionType } from '../../shared/constants.js'
@@ -37,12 +33,9 @@ import { withPlanNotice } from '../../shared/plan.js'
 import { withWaitsNotice } from '../../shared/waits.js'
 import { hydraPrompt } from '../../shared/prompts/request.js'
 import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/anchor-state.js'
-import { hosts } from '../../infra/host/pool.js'
-import type { HostName } from '../../shared/host-protocol.js'
 import { real } from '../../infra/worktree-manager.js'
 import { hasEarlyBridgeRegistered } from '../../sessions/cli-caller.js'
-import { pathResolverFor, worktreeClaimsFor } from '../session-worktrees.js'
-import { buildWorktreePromptAppend, carryOver, flushEarlyBridge, handoffArrival, nextResumeCount, preApproveClaudeTrust, resolveForkSpawnCwd, resolveSpawnChannel } from './channel.js'
+import { buildWorktreePromptAppend, carryOver, flushEarlyBridge, handoffArrival, nextResumeCount, resolveForkSpawnCwd, resolveSpawnChannel } from './channel.js'
 import { killSession, restoreIfNotStarted } from './kill.js'
 
 /** Tells a thread why a start was refused, at most once a minute per cause (threadNotices): a revive tries three tiers, each refused for the same cause. */
@@ -52,7 +45,7 @@ export async function tellThread(threadId: string, why: string): Promise<void> {
 }
 
 /** A start that must not happen: the thread is told why (once a minute per cause) and the start throws a PolicyRefusal, which no revive counts as a failure. */
-async function refuseStart(threadId: string | undefined, why: string): Promise<never> {
+export async function refuseStart(threadId: string | undefined, why: string): Promise<never> {
   if (threadId) await tellThread(threadId, why)
   throw new PolicyRefusal(why)
 }
@@ -61,6 +54,7 @@ async function refuseStart(threadId: string | undefined, why: string): Promise<n
 const verifyRefused = new Map<string, { at: number; why: string }>()
 /** The back-off is per thread (one refused conversation does not block the specialist's others). */
 const verifyKey = (specialist: string, threadId: string | undefined, sessionName: string): string => `${specialist}\n${threadId ?? sessionName}`
+export const lastVerifyRefusal = (specialist: string, threadId: string | undefined, sessionName: string) => verifyRefused.get(verifyKey(specialist, threadId, sessionName))
 /** A verified start clears the specialist's refusals in every thread: health reports a refusal per specialist. */
 function clearRefusals(specialist: string): void { for (const k of [...verifyRefused.keys()]) if (k.startsWith(`${specialist}\n`)) verifyRefused.delete(k) }
 /** How long a refused launch stays on record for `hydra health`. Older ones go when the next is kept, so the map holds at most a day's refusals. */
@@ -446,114 +440,6 @@ export async function resolveSpawnPolicy(params: {
 /** Executes a deferred Stage-1 replacement kill after Stage 2, placement, and local preconditions pass. */
 export async function replaceDeadOccupant(pending: NonNullable<ResolvedThread['pendingReplace']>): Promise<void> {
   await killSession(pending.existing, 'replaced by new spawn', { ...pending.opts, keepWatches: true })
-}
-
-/** Stage 3 of doSpawnSession: enforce restricted/write-confined workdir checks and resolve effectiveCwd, launchCwd, and git worktree. */
-export async function prepareSpawnWorkspace(params: {
-  threadId: string
-  tmuxName: string
-  sessionName: string
-  continuing: boolean
-  worktreeTarget?: string
-  reuseWorktree?: SessionWorktree
-  initialLaunchCwd?: string
-  host?: HostName
-  restrictedPolicy?: RestrictedPolicy
-  writeConfinedPolicy?: WriteConfinedPolicy
-  opts: SpawnOpts | undefined
-}): Promise<{ spawnCwd: string; effectiveCwd: string; launchCwd?: string; worktree?: SessionWorktree }> {
-  const { threadId, tmuxName, sessionName, continuing, worktreeTarget, reuseWorktree, restrictedPolicy, writeConfinedPolicy, opts } = params
-  const host = params.host ?? hosts.localName
-  const isLocal = host === hosts.localName
-  const spawnCwd = process.env.SPAWN_CWD ?? ''
-  if (isLocal && !spawnCwd) throw new Error('SPAWN_CWD env var is required -- set it to the working directory for spawned sessions')
-
-  let worktree: SessionWorktree | undefined
-  let effectiveCwd = spawnCwd
-  // Only a fork or a resume continues a transcript filed under launchCwd. A fresh launch
-  // (respawn) starts as usual — the dir may be a worktree that died with its session.
-  let launchCwd = continuing ? params.initialLaunchCwd : undefined
-
-  // A restricted session runs in its policy's workdir and nowhere else, whatever the caller passed or left out: its file tools reach
-  // exactly the folder it starts in, so any other start (the operator's spawn dir, a worktree) would widen them. launch() holds
-  // the same line; this keeps the record and the metadata telling the truth.
-  if (restrictedPolicy) {
-    const refuse = (why: string): Promise<never> => refuseStart(threadId, why)
-    // A start whose verification stopped it a minute ago is not repeated per message: each would launch a session and wait to verify it.
-    const lastStop = verifyRefused.get(verifyKey(restrictedPolicy.specialist, threadId, sessionName))
-    if (lastStop && verifyBackoff.now() - lastStop.at < verifyBackoff.ms) await refuse(`specialist ${restrictedPolicy.specialist}: its last start was stopped ${Math.round((verifyBackoff.now() - lastStop.at) / 1000)}s ago and hydra waits ${verifyBackoff.ms / 1000}s before starting it again, so one message does not relaunch it each time (${lastStop.why}). Send another message after that. If this repeats, the cause is in Claude Code's setup or its debug file, not in hydra.toml.`)
-    if (worktreeTarget || reuseWorktree) await refuse(`specialist ${restrictedPolicy.specialist} runs only in its workdir ${restrictedPolicy.workdir}: a restricted session never gets a git worktree: start it without one`)
-    if (!existsSync(restrictedPolicy.workdir)) await refuse(`specialist ${restrictedPolicy.specialist}: its workdir ${restrictedPolicy.workdir} does not exist, so no restricted session starts: create it (or change workdir in hydra.toml). ${remedy(sessionName)}`)
-    // The folder can change after hydra.toml loaded (a repository cloned into it, a symlink added): the load's checks run again.
-    const why = workdirRestrictionIssues(hydraLoadEnv(), restrictedPolicy.workdir, currentHydraConfig().offLimits ?? [])
-    if (why.length) await refuse(`specialist ${restrictedPolicy.specialist}: its workdir no longer passes the checks hydra.toml was loaded with, so no restricted session starts: ${why.join('; ')}. ${remedy(sessionName)}`)
-    // A listed server's token variable must be set: checked here, with the other refusals, so the thread hears it.
-    const noToken = missingTokenRefusal(restrictedPolicy, ENV_FILE, sessionName, process.env, capturedSpawnVars())
-    if (noToken) await refuse(noToken)
-    launchCwd = restrictedPolicy.workdir
-    // The operator declared this folder in hydra.toml; without this a first launch there waits on Claude's trust dialog (as for any specialist workdir).
-    preApproveClaudeTrust([restrictedPolicy.workdir], `workdir ${restrictedPolicy.workdir}`)
-  }
-  if (writeConfinedPolicy) {
-    const w = writeConfinedPolicy.canOnlyWriteTo
-    const refuse = (why: string): Promise<never> => refuseStart(threadId, why)
-    const lastStop = verifyRefused.get(verifyKey(writeConfinedPolicy.specialist, threadId, sessionName))
-    if (lastStop && verifyBackoff.now() - lastStop.at < verifyBackoff.ms) await refuse(`specialist ${writeConfinedPolicy.specialist}: its last start was stopped ${Math.round((verifyBackoff.now() - lastStop.at) / 1000)}s ago and hydra waits ${verifyBackoff.ms / 1000}s before starting it again (${lastStop.why}). Send another message after that.`)
-    // Its writes are confined to the folder it starts in: a worktree, or any other start, would be a different folder (launch() holds the same line).
-    if (worktreeTarget || reuseWorktree) await refuse(`specialist ${writeConfinedPolicy.specialist} can only write in its workdir ${w.workdir}: it never gets a git worktree: start it without one`)
-    if (!existsSync(w.workdir)) await refuse(`specialist ${writeConfinedPolicy.specialist}: its workdir ${w.workdir} does not exist, so no session starts: create it (or change workdir in hydra.toml). ${remedy(sessionName)}`)
-    // The folder can change after hydra.toml loaded (a link added into a place the layer denies): the load's check runs again, on resolved paths.
-    const inside = unreadableWorkdir(w.workdir, w.cannotRead, hydraLoadEnv().realpath)
-    if (inside) await refuse(`specialist ${writeConfinedPolicy.specialist}: its workdir ${w.workdir} is, or now holds, ${inside}, which the layer denies reading, so it could not read its own folder and no session starts. ${remedy(sessionName)}`)
-    // A managed MCP config (managed-mcp.json) is admitted without being listed and takes exclusive control, so a server of a listed name there would run in the listed one's place, and the start check sees names only. Checked again here because the file can change after the load. (The operator's own config is not admitted: its server has another command.)
-    const probe = managedMcpNameClashes(hydraLoadEnv(), w.servers.map(x => x.name))
-    if (probe.clashes.length) await refuse(`specialist ${writeConfinedPolicy.specialist}: ${probe.clashes.map(c => `${c.file} already declares an MCP server named ${c.name}`).join('; ')}; Claude Code's own text says a managed MCP config's servers are admitted without listing them (not shown live), so that one could run in place of the server hydra starts, and no session starts: rename it in hydra.toml. ${remedy(sessionName)}`)
-    // A file that cannot be read is not "no clash": the start fails closed.
-    if (probe.unreadable.length) await refuse(`specialist ${writeConfinedPolicy.specialist}: ${probe.unreadable.map(u => u.why).join('; ')}, so hydra cannot tell whether it declares an MCP server named like a listed one (Claude Code's own text says a managed MCP config's servers are admitted without listing them (not shown live)), and no session starts: fix or remove the file. ${remedy(sessionName)}`)
-    // A named browser profile must still resolve inside the workdir (a link added after the load could lead out of it).
-    const profileWhy = w.browserProfile === undefined ? undefined : browserProfileProblem(w.workdir, w.browserProfile, hydraLoadEnv().realpath, w.cannotRead)
-    if (profileWhy) await refuse(`specialist ${writeConfinedPolicy.specialist}: ${profileWhy}, so no session starts. ${remedy(sessionName)}`)
-    // A listed server's token variable must be set: checked here, with the other refusals, so the thread hears it.
-    const noToken = missingTokenRefusal({ specialist: writeConfinedPolicy.specialist, servers: w.servers }, ENV_FILE, sessionName, process.env, capturedSpawnVars())
-    if (noToken) await refuse(noToken)
-    launchCwd = w.workdir
-    preApproveClaudeTrust([w.workdir], `workdir ${w.workdir}`)
-  }
-  if (launchCwd) {
-    // A fork (and its resume) must start where its source started, or --resume can't find the transcript.
-    if (isLocal && !existsSync(launchCwd)) throw new Error(`cannot fork: the source's launch directory ${launchCwd} no longer exists`)
-    effectiveCwd = launchCwd
-    if (isLocal) preApproveClaudeTrust([launchCwd], 'launch dir')
-    // A resume holds the worktree it was handed, wherever its conversation was launched. A fork that took over its source's (kill.ts) launched inside it.
-    const resolvePath = pathResolverFor(host)
-    if (reuseWorktree && (opts?.resumeFrom || resolvePath(launchCwd) === resolvePath(reuseWorktree.path) || resolvePath(launchCwd).startsWith(resolvePath(reuseWorktree.path) + '/'))) worktree = reuseWorktree
-  } else if (reuseWorktree) {
-    if (isLocal && !existsSync(reuseWorktree.path)) {
-      throw new Error(`worktree ${reuseWorktree.path} unavailable at spawn (branch ${reuseWorktree.branch} preserved) — deferring recovery`)
-    }
-    worktree = reuseWorktree
-    effectiveCwd = reuseWorktree.path
-    process.stderr.write(`daemon: spawn ${tmuxName}: reusing worktree ${worktree.path} (branch ${worktree.branch})\n`)
-  } else if (worktreeTarget) {
-    const targetHost = params.host ?? hosts.localName
-    const wtRes = await hosts.of({ host: targetHost }).worktree({
-      kind: 'create',
-      repoName: worktreeTarget,
-      ...(targetHost === hosts.localName && { spawnCwd }),
-      branchName: opts?.worktreeBranchSuffix ? `wt/${tmuxName}-${opts.worktreeBranchSuffix}` : `wt/${tmuxName}`,
-      dirSuffix: `${worktreeTarget}-${tmuxName}`,
-      claims: worktreeClaimsFor(targetHost),
-    })
-    if (!wtRes.ok) throw new Error(wtRes.reason)
-    worktree = wtRes.worktree
-    effectiveCwd = wtRes.worktree.path
-  } else if (opts?.cwd) {
-    effectiveCwd = opts.cwd
-    launchCwd = opts.cwd
-    if (isLocal) preApproveClaudeTrust([opts.cwd], `workdir ${opts.cwd}`)
-  }
-
-  return { spawnCwd, effectiveCwd, launchCwd, worktree }
 }
 
 /** Stage 4 of doSpawnSession: build the initial prompt (handoff, fork, resurrect, custom, or fresh spawn) and determine armFirstReply. */

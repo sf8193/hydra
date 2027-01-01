@@ -1,9 +1,10 @@
 // Versioned multiplexed WSS wire protocol between the daemon's `WsHostHub` (infra/host/ws-host.ts) and a far-side worker (`hydra host connect`, cli/host-connect.ts).
 // Pure Tier-0 module: data types, validation tables, and non-throwing JSON encode/decode only (zero I/O).
 
-import type {
-  ClaudeLaunchAnswer, ClaudeLaunchSpec, HostTask, HostTaskAnswer, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, Refused, ScreenOpts, SessionLiveness, StartSpec, StopOutcome,
-  WorktreeAnswer, WorktreeOp,
+import {
+  MAX_CITED_RESOLVE_PATHS,
+  type ClaudeLaunchAnswer, type ClaudeLaunchSpec, type HostTask, type HostTaskAnswer, type InteractAction, type PaneTarget, type PullAnswer, type PullRequest, type PutAnswer, type PutRequest, type Refused, type ScreenOpts, type SessionLiveness, type StartSpec, type StopOutcome,
+  type WorktreeAnswer, type WorktreeOp,
 } from './host-protocol.js'
 import { MAX_ATTACHMENT_BYTES } from './constants.js'
 import type { ProcStat, RemoteClaudeStatus, SystemPressure, VitalsSnapshot } from './vitals-types.js'
@@ -96,8 +97,10 @@ export const encodeBytes = (b: Uint8Array): string => Buffer.from(b).toString('b
 export const decodeBytes = (s: string): Uint8Array => new Uint8Array(Buffer.from(s, 'base64'))
 
 type WireFile = { name: string; data: string }
-const filesToWire = (files: readonly { name: string; data: Uint8Array }[]): WireFile[] => files.map(f => ({ name: f.name, data: encodeBytes(f.data) }))
-const filesFromWire = (files: readonly WireFile[]) => files.map(f => ({ name: f.name, data: decodeBytes(f.data) }))
+const fileToWire = (f: { name: string; data: Uint8Array }): WireFile => ({ name: f.name, data: encodeBytes(f.data) })
+const fileFromWire = (f: WireFile) => ({ name: f.name, data: decodeBytes(f.data) })
+const filesToWire = (files: readonly { name: string; data: Uint8Array }[]): WireFile[] => files.map(fileToWire)
+const filesFromWire = (files: readonly WireFile[]) => files.map(fileFromWire)
 
 const asIs = <T>() => (j: unknown): T => j as T
 const identity = (v: unknown): unknown => v
@@ -119,6 +122,9 @@ const valueToJson: { [K in WireOp]: (v: WireValue[K], kind?: string) => unknown 
   pull: (v, kind) => {
     switch (kind) {
       case 'confined': return v.ok && 'files' in v ? { ...v, files: filesToWire(v.files) } : v
+      case 'file': return v.ok && 'file' in v ? { ...v, file: fileToWire(v.file) } : v
+      case 'cited_resolve':
+      case 'cited_read':
       case 'diagnostics': return v
       default: throw new Error(`unknown pull kind: ${String(kind)}`)
     }
@@ -132,6 +138,12 @@ const valueFromJson: { [K in WireOp]: (j: unknown, kind?: string) => WireValue[K
         const v = j as { ok: true; files: WireFile[] } | Refused
         return v.ok ? { ...v, files: filesFromWire(v.files) } : v
       }
+      case 'file': {
+        const v = j as { ok: true; file: WireFile } | Refused
+        return v.ok ? { ...v, file: fileFromWire(v.file) } : v
+      }
+      case 'cited_resolve': return j as PullAnswer['cited_resolve']
+      case 'cited_read': return j as PullAnswer['cited_read']
       case 'diagnostics': return j as PullAnswer['diagnostics']
       default: throw new Error(`unknown pull kind: ${String(kind)}`)
     }
@@ -271,7 +283,10 @@ const SAFE_FILE_PART_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/
 /** True when `s` is safe as a single filename segment (no path separators, `..`, NUL, or leading dot/dash). */
 export const isSafeFilePart = (s: unknown): s is string => typeof s === 'string' && SAFE_FILE_PART_RE.test(s) && !s.includes('..')
 
-const isPositivePid = (v: unknown): boolean => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
+const isPositiveInt = (v: unknown): boolean => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
+const CITED_FOLDERS = fields({ worktrees: 'strings', launches: 'strings' })
+const WIRE_FILE = fields({ name: 'string', data: 'string' })
+const isStringOrNullArray = (v: unknown): boolean => Array.isArray(v) && v.every(x => x === null || typeof x === 'string')
 const BRIDGE_LIFE_EVENT = kinded({
   start: { ts: 'number', pid: 'number', ppid: 'number', sessionId: 'string' },
   wake: { ts: 'number', gapMs: 'number' },
@@ -380,6 +395,9 @@ const ARG_CHECKS: { [K in WireOp]: Check } = {
   pull: v => {
     const bad = kinded({
       confined: { policy: 'object', files: 'array', maxFiles: 'number' },
+      file: { path: 'string', maxBytes: 'number' },
+      cited_resolve: { folders: 'object', paths: 'strings' },
+      cited_read: { folders: 'object', path: 'string' },
       diagnostics: {
         sessionId: 'string',
         'pid?': 'number',
@@ -391,9 +409,17 @@ const ARG_CHECKS: { [K in WireOp]: Check } = {
       },
     })(v)
     if (bad) return bad
-    const pid = field(v, 'pid')
-    if (field(v, 'kind') === 'diagnostics' && pid !== undefined && !isPositivePid(pid)) {
-      return 'pid must be a positive integer'
+    const kind = field(v, 'kind')
+    if (kind === 'file') {
+      if (!isNonEmptyStr(field(v, 'path'))) return 'path is empty'
+      if (!isPositiveInt(field(v, 'maxBytes'))) return 'maxBytes must be a positive integer'
+    } else if (kind === 'cited_resolve' || kind === 'cited_read') {
+      const folderErr = CITED_FOLDERS(field(v, 'folders'))
+      if (folderErr) return `folders: ${folderErr}`
+      if (kind === 'cited_resolve' && (field(v, 'paths') as string[]).length > MAX_CITED_RESOLVE_PATHS) return `paths exceeds ${MAX_CITED_RESOLVE_PATHS}`
+    } else if (kind === 'diagnostics') {
+      const pid = field(v, 'pid')
+      if (pid !== undefined && !isPositiveInt(pid)) return 'pid must be a positive integer'
     }
     return undefined
   },
@@ -420,7 +446,7 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
     reattach: oneOf('present', 'attached', 'branch-gone', 'failed'),
     adopt: okOrRefused({ worktree: 'object' }),
     unpushed: v => (typeof v === 'number' && Number.isFinite(v) ? undefined : 'is not a number'),
-    audit: v => (Array.isArray(v) && v.every(x => x === null || typeof x === 'string') ? undefined : 'is not a list of text or null'),
+    audit: v => (isStringOrNullArray(v) ? undefined : 'is not a list of text or null'),
     create: v => {
       const bad = okOrRefused({ worktree: 'object' })(v)
       return bad || field(v, 'ok') !== true ? bad : SESSION_WORKTREE(field(v, 'worktree'))
@@ -435,6 +461,15 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
   put: byKind({ inbox_batch: okOrRefused({ paths: 'strings' }), text_file: okOrRefused({ text: 'string', 'path?': 'string' }) }),
   pull: byKind({
     confined: okOrRefused({ files: 'files' }),
+    file: v => {
+      const bad = okOrRefused({ file: 'object' })(v)
+      return bad || field(v, 'ok') !== true ? bad : WIRE_FILE(field(v, 'file'))
+    },
+    cited_resolve: v => {
+      const bad = okOrRefused({ resolved: 'array' })(v)
+      return bad || field(v, 'ok') !== true ? bad : isStringOrNullArray(field(v, 'resolved')) ? undefined : 'resolved must be a list of text or null'
+    },
+    cited_read: okOrRefused({ name: 'string', text: 'string', path: 'string' }),
     diagnostics: v => {
       if (field(v, 'ok') === false) return fields({ ok: 'boolean', reason: 'string' })(v)
       if (field(v, 'ok') !== true) return 'ok is not a boolean'

@@ -1,6 +1,5 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { attach, waitingFiles } from '../infra/web-files.js'
-import { attachmentStore } from './attachment-target.js'
 import { taskId } from './web-sessions.js'
 import type { Picked } from './spawn-models.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -111,12 +110,11 @@ export async function runHomeSpawnAction(topic: string, userId: string, picked?:
     }
 
     const template = parsed ? buildTemplateSpawnOpts(parsed.templateName, parsed.template, modelOverride) : undefined
-    // In the first prompt, so it has them from its first turn; not in the topic, which names it.
-    const paths = files.length ? await attachmentStore(undefined)(waitingFiles(files)) : []
-    const promptPrefix = [template?.promptPrefix, paths.length && `[attachments: ${paths.join('; ')}] Attached to the request below: read them first.`].filter(Boolean).join('\n\n')
+    // Staged after `hostForSpawn` chooses the target host so remote sessions receive files in their own inbox.
+    const attachments = files.length ? waitingFiles(files) : undefined
     const spawnOpts = {
       ...template,
-      ...(promptPrefix && { promptPrefix }),
+      ...(attachments && { attachments }),
       ...(engine && { engine }),
       // A typed `spawn` form's, as chat passes them.
       ...(picked?.model && { model: picked.model }),

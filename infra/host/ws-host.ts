@@ -65,7 +65,7 @@ const TIMEOUT_MS: { [K in WireOp]: (args: WireArgs[K]) => number } = {
   clean_launch_files: () => 5_000,
   worktree: args => WORKTREE_TIMEOUT_MS[args.kind],
   put: () => 30_000,
-  pull: () => 30_000,
+  pull: args => (args.kind === 'cited_resolve' || args.kind === 'cited_read' ? 15_000 + TRANSPORT_MARGIN_MS : 30_000),
   task: args => (args.kind === 'ask_fork' ? args.timeoutMs + TRANSPORT_MARGIN_MS : args.kind === 'cut_fork' ? CUT_TIMEOUT_MS + TRANSPORT_MARGIN_MS : TASK_DEFAULT_MS),
 }
 
@@ -505,6 +505,9 @@ export class WsHost implements Host {
     const answer = await this.call('pull', req) as PullAnswer[R['kind']]
     if (req.kind === 'confined' && answer.ok && 'files' in answer && answer.files.length > req.maxFiles) {
       throw new HostProtocolError(this.name, 'pull', `${answer.files.length} files for a request of at most ${req.maxFiles}`)
+    }
+    if (req.kind === 'cited_resolve' && answer.ok && 'resolved' in answer && answer.resolved.length !== req.paths.length) {
+      throw new HostProtocolError(this.name, 'pull', `cited_resolve returned ${answer.resolved.length} entries for ${req.paths.length} paths`)
     }
     return answer
   }

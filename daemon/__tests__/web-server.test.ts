@@ -62,7 +62,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     endedTurns: () => [],
     grownLogs: () => [],
     logTargets: () => [],
-    folders: () => ({ worktrees: [], launches: [] }),
+    folders: () => [],
     alertsFile: '/unused',
     look: liveDeps.look,
     sentFile: '/unused',
@@ -919,23 +919,25 @@ test('a posted message is marked a command only when hydra answers it', async ()
 
 // Guards: a file sent at Start not reaching the first prompt or the topic's message, or a repeat of the start making a second session.
 test('a start with a file puts it in the first prompt and under the topic, once for two of one key', async () => {
-  const prompts: string[] = []
+  const received: Array<{ promptPrefix?: string; attachments?: ReadonlyArray<{ name: string; data: Uint8Array }> }> = []
   let let_go = () => {}
   const held = new Promise<void>(done => { let_go = done })
-  const spy = spyOn(lifecycle, 'doSpawnSession').mockImplementation((async (_topic: string, _chat: unknown, _message: unknown, opts: { promptPrefix: string }) => { prompts.push(opts.promptPrefix); await held; return { threadId: thread, sessionId: 'first', name: 'sage', url: '' } }) as any)
+  const spy = spyOn(lifecycle, 'doSpawnSession').mockImplementation((async (_topic: string, _chat: unknown, _message: unknown, opts: { promptPrefix?: string; attachments?: ReadonlyArray<{ name: string; data: Uint8Array }> }) => { received.push(opts); await held; return { threadId: thread, sessionId: 'first', name: 'sage', url: '' } }) as any)
   try {
     const { base, post } = serve(undefined, false, undefined, runHomeSpawnAction)
     const { id } = await (await fetch(`${base}/api/chats/new/files?name=a.txt`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'hello' })).json() as { id: string }
     const start = { key: 'with-file', topic: 'look at this', files: [id] }
     const first = post('/api/sessions', start)
-    while (!prompts.length) await Bun.sleep(5)
+    while (!received.length) await Bun.sleep(5)
     // Another start may not take the file while the first still runs.
     expect((await post('/api/sessions', { ...start, key: 'another' })).status).toBe(422)
     let_go()
     expect(await (await first).json()).toEqual({ threadId: thread })
     expect(await (await post('/api/sessions', start)).json()).toEqual({ threadId: thread })
-    expect(prompts).toHaveLength(1)
-    expect(readFileSync(/\[attachments: (.+?)\]/.exec(prompts[0]!)![1]!, 'utf8')).toBe('hello')
+    expect(received).toHaveLength(1)
+    expect(received[0]!.attachments).toHaveLength(1)
+    expect(received[0]!.attachments![0]!.name).toBe('a.txt')
+    expect(Buffer.from(received[0]!.attachments![0]!.data).toString('utf8')).toBe('hello')
     expect(filesOf(thread, 'task-first').map(f => f.name)).toEqual(['a.txt'])
     expect((await post('/api/sessions', { key: 'gone', topic: 'x', files: ['not-there'] })).status).toBe(422)
     expect((await post('/api/sessions', { key: 'bad', topic: 'x', files: [1] })).status).toBe(400)

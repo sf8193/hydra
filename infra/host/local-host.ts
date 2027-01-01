@@ -4,7 +4,7 @@ import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { basename } from 'path'
-import type { ClaudeLaunchAnswer, ClaudeLaunchSpec, Host, HostTask, HostTaskAnswer, HostView, LocalInteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
+import { MAX_CITED_RESOLVE_PATHS, type ClaudeLaunchAnswer, type ClaudeLaunchSpec, type Host, type HostTask, type HostTaskAnswer, type HostView, type LocalInteractAction, type PaneTarget, type PullAnswer, type PullRequest, type PutAnswer, type PutRequest, type ScreenOpts, type SessionLiveness, type StartSpec, type StopOutcome, type WorktreeAnswer, type WorktreeOp } from '../../shared/host-protocol.js'
 import { snapshotConfinedFiles } from '../../engines/write-confinement.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { askForkArgv, claudeLaunchCwd, cutConversation, dropCut, runFork } from '../claude-fork.js'
@@ -23,9 +23,11 @@ import {
 } from '../worktree-manager.js'
 import { vitalsSnapshot } from '../vitals-snapshot.js'
 import { mergeClaudeStatus, type VitalsSnapshot } from '../../shared/vitals-types.js'
+import { readCited, resolve as resolveCited } from '../cited-files.js'
 import { pullDiagnostics } from './diagnostics.js'
 import { launchClaudeOnHost } from './local-launch.js'
 import { PaneQueue, paneName } from './pane-queue.js'
+import { pullPlainFile } from './pull-file.js'
 import { collectClaudeStatus } from './remote-claude-status.js'
 
 /** A pane's text may be large (a long `-J` tail on a loaded machine): it keeps the 5 s the pane probe always gave it. */
@@ -278,6 +280,18 @@ const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { ki
     const snap = snapshotConfinedFiles(req.policy, req.files, inboxDir)
     if ('refusal' in snap) return { ok: false, reason: snap.refusal }
     try { return { ok: true, files: snap.files.map(path => ({ name: basename(path), data: readFileSync(path) })) } } finally { snap.cleanup() }
+  },
+  file: async (req, stateDir) => pullPlainFile(req.path, req.maxBytes, stateDir),
+  cited_resolve: async (req, stateDir) => {
+    if (req.paths.length > MAX_CITED_RESOLVE_PATHS) return { ok: false, reason: `at most ${MAX_CITED_RESOLVE_PATHS} cited paths per request` }
+    const found = await resolveCited(req.paths.map(path => ({ path, span: path })), req.folders, stateDir)
+    return { ok: true, resolved: found.map(f => f ?? null) }
+  },
+  cited_read: async (req, stateDir) => {
+    const [found] = await resolveCited([{ path: req.path, span: req.path }], req.folders, stateDir)
+    if (!found) return { ok: false, reason: 'it was not found, more than one file has that name, or hydra does not show it' }
+    const got = await readCited(found, [...req.folders.worktrees, ...req.folders.launches], stateDir)
+    return 'refused' in got ? { ok: false, reason: got.refused } : { ok: true, name: got.name, text: got.text, path: got.path }
   },
   diagnostics: async (req, stateDir, _inboxDir, bridgeEndpoint) => pullDiagnostics(req, stateDir, bridgeEndpoint),
 }

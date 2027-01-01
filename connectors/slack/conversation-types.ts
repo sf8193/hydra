@@ -214,7 +214,7 @@ export type ConversationDeps = {
    * copies the downloaded `src` into its inbox and returns the new path, which the delivery then carries instead. Returns undefined for any other specialist (the download's path stands);
    * rejects (or throws) when the inbox refuses the file (a link in its place, full), and the file is listed with why.
    */
-  placeFile?: (to: string, src: string, name: string) => string | undefined | Promise<string | undefined>
+  placeFile?: (to: string, src: string, name: string, conversation?: string) => string | undefined | Promise<string | undefined>
   /** Runs the guard. Defaults to the real subprocess; tests pass a fake. */
   guard?: (g: Guard, input: GuardInput) => Promise<GuardVerdict>
   /** A plain message to a person (not a session turn): how a drop is surfaced. `to`: the specialist it concerns, whose `home_place` should hear it. */

@@ -18,7 +18,7 @@ import type { OverviewHolder, OverviewItem, ProgressOverview } from '../shared/h
 import type { Wait } from '../shared/waits.js'
 import { dropMalformed } from './stored-thread.js'
 import type { ReplyMarks } from '../infra/home-status.js'
-import type { AdoptedWorktree, HostName, SessionWorktree } from '../shared/host-protocol.js'
+import type { AdoptedWorktree, HostName, InboxFile, SessionWorktree } from '../shared/host-protocol.js'
 import { cleanLaunchFilesOf, hosts } from '../infra/host/pool.js'
 import { nowMs } from '../shared/clock.js'
 export type { AdoptedWorktree, SessionWorktree }
@@ -298,6 +298,7 @@ export type SpawnOpts = {
   beforeInitialTurn?: (sessionId: string) => void                 // register dynamic capabilities before Codex snapshots MCP tools
   quiet?: boolean                                                // suppress spawn announcements (private protocol helpers)
   promptPrefix?: string                                        // prepended to the generated prompt (used by templates)
+  attachments?: ReadonlyArray<InboxFile>                       // staged onto the chosen host after placement (Start-box uploads)
   topicIsRequest?: boolean                                    // false when promptPrefix carries the <request> instead
   memberLabel?: string   // label for thread member (e.g. 'critic', 'judge')
   initiator?: string
