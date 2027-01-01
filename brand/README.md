@@ -18,7 +18,7 @@ Minimal is the default. Picking Engraved or Sculptural in the web app's settings
 
 The addresses the web app serves them at are in [web/build.ts](../web/build.ts).
 
-**`tab-icon` is not from the original kit.** At 16 px the kit's favicons close up: the necks and the knot run together. `tab-icon` is a closer crop on the three heads, with the gaps between them widened, the ivory a shade lighter and the fine lines left out. Most of the knot is outside it, at this one size only. Minimal's and Engraved's are drawn from their vectors (`tab-icon.svg`); Sculptural has no vector, so its is a crop of the master.
+**`tab-icon` is not from the original kit.** It is the whole mark, as large as its rounded tile allows, so it reads beside a tab's name as it does in the sidebar. The ivory is a shade lighter and the fine lines that muddy at 16 px are left out. In Minimal the gaps around the knot are a little wider; in Engraved the lines that part the necks and the knot are dark instead of grey. Both are drawn from their vectors (`tab-icon.svg`). Sculptural has no vector, so its is the master's mark, brightened.
 
 **The maskable and Apple icons are redrawn too** (`maskable-192.png`, `maskable-512.png`, `apple-touch-icon.png`). The kit's put its rounded tile on a square of a slightly different black, which showed as a faint second tile once a phone or the Dock cut its own shape. These are the mark on one flat obsidian.
 
