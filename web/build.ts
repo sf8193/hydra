@@ -22,7 +22,7 @@ const file = (path: string) => Bun.file(join(import.meta.dir, path))
 
 /** Each address an icon is asked for at, and the brand's file made for that place. */
 const ICON_FILES: Readonly<Record<string, string>> = {
-  // The tab's: a closer crop on the three heads than the rest, to read at 16 px on a light tab and a dark one. Browsers ask for the .ico on their own.
+  // The tab's: the whole mark, larger in its tile than the rest and without the finest lines, to read at 16 px on a light tab and a dark one. Browsers ask for the .ico on their own.
   '/favicon.png': 'tab-icon.png', '/favicon.ico': 'tab-icon.png',
   '/icon.png': 'icon-512.png', '/icon-192.png': 'icon-192.png', '/icon-maskable.png': 'maskable-512.png', '/icon-maskable-192.png': 'maskable-192.png',
   '/apple-touch-icon.png': 'apple-touch-icon.png',
