@@ -139,7 +139,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
 
   // Stage 1: resolve/create thread and clean up any dead occupant.
   const thread = await resolveOrCreateThread(
-    { chatId, messageId, tmuxName, threadName, originType, originFrom, worktreeTarget, isJoin, resume },
+    { chatId, messageId, tmuxName, threadName, originType, originFrom, worktreeTarget, isJoin, resume, engine },
     carry,
     opts,
   )

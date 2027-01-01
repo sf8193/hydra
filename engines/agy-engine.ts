@@ -43,7 +43,6 @@ function agyApiKeyMode(): boolean {
   if (statSync(AGY_API_KEY_FILE).mode & 0o077) throw new Error(`${AGY_API_KEY_FILE} is readable by other users: chmod 600 it`)
   return true
 }
-// Used by agyApiKeyMode; ready-wait lives in PanePaster (engines/tmux-paste.ts).
 
 /** agy's model flags for hydra's id. With an API key agy does not know `gemini-helium-high`, and starts another model without a word. */
 const modelFlags = (model: string, apiKeyMode: boolean): string[] =>

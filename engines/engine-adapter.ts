@@ -360,10 +360,10 @@ export interface EngineAdapter {
   otherModel?(record: { sessionId: string; model?: string }): ChatResponse['otherModel']
   /** The id of the model its latest turn runs on when a mid-session /model switch changed it from `model`, the launch one; undefined: show the launch model. */
   runningModel?(record: RunningModelRecord): string | undefined
-  /** The id of the conversation a running session is in now, which a /clear changes. */
-  conversationNow?(info: Pick<SessionInfo, 'tmuxName' | 'host'>): string | undefined
-  /** The conversation id persisted by this engine's own session state (running or ended), when the registry record does not hold it. */
-  storedConversation?(sessionId: string): string | undefined
+  /** The id of the conversation a session is in (running or ended). Pass `sessionId` when known so engines keyed by it skip registry scans; `tmuxName`/`host` cover running sessions without one. */
+  conversationNow?(info: { sessionId?: string; tmuxName?: string; host?: HostName }): string | undefined
+  /** Shared home-directory lock key for a resume continuation (e.g., Codex's CODEX_HOME), checked before killing the replaced session and held across recovery. */
+  resumeHomeKey?(resume: ResumeContinuation): string | undefined
   /** Runs `fn` with one read of what this engine looks up for every session (Claude: its status folder), dropped when `fn` returns.
    *  For a pass that only reports; a check made before acting on a session reads afresh. Absent: every lookup reads afresh anyway. */
   withOneRead?<T>(fn: () => T): T

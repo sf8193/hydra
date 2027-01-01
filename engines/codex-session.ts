@@ -18,21 +18,31 @@ export type CodexState = {
   threadId: string
   transcriptPath: string
   live: 'working' | 'idle'
+  homeName?: string
   model?: string
   /** When the turn ended, ms: only on 'idle'. */
   endedAt?: number
 }
 
-function resolveSnapshot(sessionId: string): { state: CodexState; last: CodexLastTurn | null } | null {
-  let said: CodexState
-  let saidAt: number
+function readHookFile(sessionId: string): { said: CodexState; saidAt: number } | null {
   try {
     const file = codexStateFile(sessionId)
-    ;({ said, saidAt } = metered('codex state file', () => ({
+    return metered('codex state file', () => ({
       said: JSON.parse(readFileSync(file, 'utf8')) as CodexState,
       saidAt: statSync(file).mtimeMs,
-    })))
+    }))
   } catch { return null }
+}
+
+/** Hook file only (no rollout read): for threadId, homeName, transcriptPath, and readiness checks. */
+export function codexHookState(sessionId: string): CodexState | null {
+  return readHookFile(sessionId)?.said ?? null
+}
+
+function resolveSnapshot(sessionId: string): { state: CodexState; last: CodexLastTurn | null } | null {
+  const hook = readHookFile(sessionId)
+  if (!hook) return null
+  const { said, saidAt } = hook
   const last = codexLastTurnAtPath(said.transcriptPath)
   if (said.live === 'idle') {
     const endedAt = last?.boundary === 'closed' && last.at != null ? last.at : saidAt

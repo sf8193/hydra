@@ -59,7 +59,7 @@ import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { forkFrom } from './web-fork.js'
-import { boardThreads, chatState, crashedSessions, endedTurns, foldersOf, grownLogs, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withGroups, setChatGroup, withInFlight, logTargets } from './web-sessions.js'
+import { boardThreads, chatState, crashedSessions, endedTurns, foldersOf, grownLogs, noteConversations, ownThreads, runningChats, sessionConversation, sessionsOf, startingSessions, taskOf, withGroups, setChatGroup, withInFlight, logTargets } from './web-sessions.js'
 import { watchLogs } from './web-watch.js'
 
 /** The most sessions the board reads; the rest are counted. */
@@ -98,10 +98,12 @@ export const liveDeps = {
     const live = registry.get(session)
     const hist = threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)
     const engine = live?.engine ?? hist?.engine
-    return conversationOf(live ?? {}) ?? conversationOf(hist ?? {})
-      ?? (engine ? resolveEngine(engine).storedConversation?.(session) : undefined)
-      ?? (live ? resolveEngine(live.engine).conversationNow?.(live) : undefined)
-      ?? conversationsOf(session).at(-1)
+    const rec = {
+      sessionId: session,
+      claudeSessionId: live?.claudeSessionId ?? hist?.claudeSessionId,
+      codexThreadId: live?.codexThreadId ?? hist?.codexThreadId,
+    }
+    return (engine ? sessionConversation(engine, rec, live) : undefined) ?? conversationsOf(session).at(-1)
   },
   lastIn: (thread: string): string | undefined => threadRegistry.get(thread)?.sessionHistory.at(-1)?.sessionId,
   mainDownSince,

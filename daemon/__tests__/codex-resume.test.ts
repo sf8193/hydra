@@ -59,14 +59,15 @@ describe('CodexEngineAdapter.launch', () => {
     } finally { fake.restore() }
   })
 
-  test('resumeSession: reads threadId and homeName from prior hook state without writing codexThreadId to identity', async () => {
+  test('resumeSession: reads threadId and homeName from prior hook state (no path regex), exports HYDRA_CODEX_HOME_NAME, and refuses owned homes', async () => {
     const fake = withFakeTmux()
     const installer = fakeInstaller()
     const priorSid = 'prior-cx-s1'
     mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
     writeFileSync(codexStateFile(priorSid), JSON.stringify({
       threadId: 'T-hook-orig',
-      transcriptPath: join(codexHomeDir('oldhome'), 'sessions', '2027', '01', '01', 'rollout-1-T-hook-orig.jsonl'),
+      homeName: 'oldhome',
+      transcriptPath: '/symlinked/root/rollout-1-T-hook-orig.jsonl',
       live: 'idle',
     }))
     try {
@@ -75,9 +76,15 @@ describe('CodexEngineAdapter.launch', () => {
       const cmd = fake.calls().findLast(c => c.startsWith('new-session'))!
       expect(installer.calls).toEqual([`install ${codexHomeDir('oldhome')} new-sid`])
       expect(cmd).toContain(`export CODEX_HOME='${codexHomeDir('oldhome')}'`)
+      expect(cmd).toContain(`export HYDRA_CODEX_HOME_NAME='oldhome'`)
       expect(cmd).toContain(`codex resume 'T-hook-orig' -m 'gpt'`)
       expect(r.identity.codexThreadId).toBeUndefined()
       expect(r.identity.codexHomeName).toBe('oldhome')
+
+      const ownerRec = { sessionId: 'other-owner', engine: 'codex', tmuxName: 'oldhome' } as SessionInfo
+      const busyAdapter = new CodexEngineAdapter({} as any, {} as any, { values: () => [ownerRec].values(), get: () => undefined }, installer)
+      await expect(busyAdapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } }))
+        .rejects.toThrow('codex home oldhome is owned by oldhome')
     } finally {
       rmSync(codexStateFile(priorSid), { force: true })
       fake.restore()

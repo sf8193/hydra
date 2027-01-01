@@ -2,7 +2,7 @@ import { describe, expect, test, afterEach, setSystemTime } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { codexState, codexStateDir, codexStateFile, codexTurn } from '../../engines/codex-session.js'
+import { codexHookState, codexState, codexStateDir, codexStateFile, codexTurn } from '../../engines/codex-session.js'
 import { codexContextUsageAtPath } from '../../engines/codex-rollout.js'
 
 const HOOK = join(import.meta.dir, '..', '..', 'engines', 'codex-hook.ts')
@@ -19,12 +19,12 @@ afterEach(() => {
   while (stateIds.length) rmSync(codexStateFile(stateIds.pop()!), { force: true })
 })
 
-function runHook(stateFile: string, event: string, stdin: string): string {
+function runHook(stateFile: string, event: string, stdin: string, homeName?: string): string {
   const r = Bun.spawnSync(['bun', HOOK, event], {
     stdin: Buffer.from(stdin),
     stdout: 'pipe',
     stderr: 'pipe',
-    env: { ...process.env, HYDRA_CODEX_STATE: stateFile },
+    env: { ...process.env, HYDRA_CODEX_STATE: stateFile, ...(homeName ? { HYDRA_CODEX_HOME_NAME: homeName } : {}) },
   })
   expect(r.exitCode).toBe(0)
   return r.stdout.toString()
@@ -43,10 +43,11 @@ describe('codex-hook.ts', () => {
     const dir = tempDir()
     const file = join(dir, 'owner.json')
     const base = { session_id: 'th-1', transcript_path: join(dir, 'rollout.jsonl'), model: 'gpt-5.6-luna' }
-    // SessionStart must start idle and omit non-string/empty model.
-    expect(runHook(file, 'SessionStart', JSON.stringify({ ...base, model: '' }))).toBe('{}')
+    // SessionStart must start idle, record homeName, and omit non-string/empty model.
+    expect(runHook(file, 'SessionStart', JSON.stringify({ ...base, model: '' }), 'cx-home-1')).toBe('{}')
     const afterStart = JSON.parse(readFileSync(file, 'utf8'))
     expect(afterStart.live).toBe('idle')
+    expect(afterStart.homeName).toBe('cx-home-1')
     expect(afterStart.model).toBeUndefined()
     rmSync(file, { force: true })
 
@@ -128,6 +129,8 @@ describe('codex-session.ts', () => {
     // Still working (even with an older closed rollout boundary): not complete.
     writeState('turn-working', { threadId: 'th-2', transcriptPath: rollout, live: 'working' }, tDone + 2000)
     expect(codexTurn('turn-working', tAsk)).toMatchObject({ state: { live: 'working' }, complete: false, text: null })
+    // codexHookState returns raw hook state without checking the rollout tail.
+    expect(codexHookState('turn-working')).toMatchObject({ threadId: 'th-2', live: 'working' })
   })
 })
 

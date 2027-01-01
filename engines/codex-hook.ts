@@ -8,6 +8,7 @@ import { isCodexHookEvent } from './codex-events.js'
 
 const event = process.argv[2]
 const file = process.env.HYDRA_CODEX_STATE
+const homeName = process.env.HYDRA_CODEX_HOME_NAME
 process.stdout.write('{}')   // first: nothing below may leave codex unanswered
 if (!file || !isCodexHookEvent(event)) process.exit(0)
 
@@ -23,6 +24,7 @@ const state = {
   threadId: input.session_id,
   transcriptPath: input.transcript_path,
   live: event === 'Stop' || event === 'SessionStart' ? 'idle' : 'working',
+  ...(homeName ? { homeName } : {}),
   ...(typeof input.model === 'string' && input.model ? { model: input.model } : {}),
 }
 const temp = `${file}.${process.pid}.tmp`
