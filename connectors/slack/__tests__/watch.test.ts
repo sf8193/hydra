@@ -1313,7 +1313,7 @@ roles = ["guest"]
     w.handle(ev({ ts: '2.000001', user: 'UOWNER', text: mention })) // table-full
     for (let i = 0; i < 10_001; i++) w.handle(ev({ ts: `${100 + i}.000001`, user: 'USTRANGER', text: mention }))
     w.handle(ev({ ts: '2.000001', user: 'UOWNER', text: mention })) // the replay
-    expect(w.stats().dropped).toEqual({ 'table-full': 1, 'catch-up-gap': 10 }) // and the flood filled the list of heard messages, which is said
+    expect(w.stats().dropped).toEqual({ 'table-full': 1 })
   })
 })
 

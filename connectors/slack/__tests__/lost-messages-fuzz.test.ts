@@ -8,10 +8,10 @@ import { LANDED, refused } from './outcomes.js'
 
 /**
  * Generated runs of messages heard live, lost by the live stream, passes (deep or not, finished, failed part way or short of calls), failed
- * deliveries, binds and restarts. Every message that should be heard is delivered exactly once by the end, and no other is delivered.
+ * deliveries, binds and restarts, a channel named by #name while its name is not known, and a channel taken out of hydra.toml. Every message that should be heard is delivered exactly once by the end, and no other is delivered.
  * What should be heard is worked out from the order of the run alone, never from the table.
  *
- * Never tried: two apps, threads read as the operator, edits and reactions, bots, a crash before the store is written, a config change, tags
+ * Never tried: two apps, threads read as the operator, edits and reactions, bots, a crash before the store is written, any other config change (a channel put back in hydra.toml included), a pass or a tag while a name is not known, tags
  * past their cap, history more than 9 seconds behind the live feed, a tag lost in an unwatched thread seconds before the pass that reads it, a full table, more than HEARD_KEEP messages, more than five pages of anything, threads in a DM, a message that arrives while a pass reads, and a tag lost in a thread that is neither
  * watched nor new since the last pass (a pass cannot know of it, so the generator does not lose one).
  *
@@ -19,17 +19,19 @@ import { LANDED, refused } from './outcomes.js'
  */
 const OTHER = process.env.LOST_FUZZ_CODE
 const RUNS = Number(process.env.LOST_FUZZ_RUNS ?? 400)
-const TAGS = 'C0TAGS', ALL = 'C0ALL', DM = 'D0PERSON1', QUIET = 'C0QUIET'
-const TOML = `${oneListener(TAGS)}[[rules]]\nplace = "slack:${ALL}"\ntarget = "specialist:helper"\n[[rules]]\nplace = "slack:app-dm:default"\ntarget = "specialist:helper"\n[places."slack:${ALL}"]\nmessages = "all"\n`
+const TAGS = 'C0TAGS', ALL = 'C0ALL', DM = 'D0PERSON1', QUIET = 'C0QUIET', NAMED = 'C0NAMED', GONE = 'C0GONE'
+const toml = (gone: boolean) => `${oneListener(TAGS)}[[rules]]\nplace = "slack:${ALL}"\ntarget = "specialist:helper"\n[[rules]]\nplace = "slack:app-dm:default"\ntarget = "specialist:helper"\n[places."slack:${ALL}"]\nmessages = "all"\n${['#named', ...(gone ? [] : [GONE])].map(p => `[[rules]]\nplace = "slack:${p}"\ntarget = "specialist:helper"\n[places."slack:${p}"]\nmessages = "all"\n`).join('')}`
 const rng = (seed: number) => () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
 
 async function run(seed: number, dir: string, code: { ConversationTable: any; catchUp: any }, counts: Record<string, number>): Promise<string[]> {
   const r = rng(seed), pick = <T>(xs: T[]): T => xs[Math.floor(r() * xs.length)]
   const count = (k: string) => { counts[k] = (counts[k] ?? 0) + 1 }
-  const cfg = view(TOML, { coalesceMs: 100_000, maxMentionsPer10Min: 1e6, maxConversations: 1000 })
+  let gone = false, nameKnown = true
+  const views = [false, true].map(g => [false, true].map(names => view(toml(g), { coalesceMs: 100_000, maxMentionsPer10Min: 1e6, maxConversations: 1000, names: names ? { [NAMED]: 'named' } : {} })))
+  const cfg = () => views[Number(gone)][Number(nameKnown)]
   let clock = 1_793_000_000, down = false, budget = Infinity
   const sent: string[] = [], file = join(dir, `${seed}.json`)
-  const make = () => new code.ConversationTable({ now: () => clock * 1000, file, log: () => {}, config: () => cfg, deliver: async (_t: unknown, m: string) => { if (down) return refused('down'); sent.push(...[...m.matchAll(/#(\d+)#/g)].map(x => x[1])); return LANDED } })
+  const make = () => new code.ConversationTable({ now: () => clock * 1000, file, log: () => {}, config: () => cfg(), deliver: async (_t: unknown, m: string) => { if (down) return refused('down'); sent.push(...[...m.matchAll(/#(\d+)#/g)].map(x => x[1])); return LANDED } })
   let w = make()
   type Posted = RawMessage & { ts: string; channel: string; live: boolean; n: number; tagged: boolean }
   const slack: Posted[] = []
@@ -49,33 +51,37 @@ async function run(seed: number, dir: string, code: { ConversationTable: any; ca
   let fresh = new Set<string>()
   const post = (channel: string, root: string | undefined, tagged: boolean, live: boolean) => {
     clock += 1 + Math.floor(r() * 20)
+    if ((channel === NAMED && !nameKnown) || (channel === GONE && gone)) { tagged = false; if (live) count(`heard in a channel ${channel === NAMED ? 'whose name is not known' : 'taken out of hydra.toml'}`) }
     const n = slack.length + 1, ts = `${clock}.${String(n).padStart(6, '0')}`, key = `${channel}:${root ?? ts}`
     if (!live && root && !opened.has(key) && !fresh.has(key)) live = true   // no pass could find it
     const m: Posted = { ts, channel, user: 'UA', text: `${tagged ? `<@${BOT}> ` : ''}#${n}#`, live, n, tagged, ...(root && { thread_ts: root }) }
     slack.push(m)
     if (!root) fresh.add(key)
-    const heard = tagged || channel === ALL || channel === DM || opened.has(key)
+    const heard = tagged || channel === ALL || channel === NAMED || (channel === GONE && !gone) || channel === DM || opened.has(key)
     if (heard && !(channel === QUIET && !opened.has(key))) { should.add(String(n)); if (!opened.has(key) && !(channel === DM && !root)) opened.set(key, n) }
     count(live ? 'live' : 'lost'); if (!live && should.has(String(n))) count('lost that should be heard')
     if (live) w.handle({ channel, ts, user: 'UA', text: m.text, ...(root && { threadTs: root }) })
   }
   const pass = async (deep: boolean, behind = 0) => {
     lag = behind
+    nameKnown = true   // a pass reads the names first
     // A tag lost in a thread no one watched yet, and not shown yet when the thread is read: no later pass knows of it either.
     if (slack.some(m => !m.live && m.thread_ts && opened.get(`${m.channel}:${m.thread_ts}`) === m.n && Number(m.ts) > clock + 1 - lag)) lag = 0
     if (lag) count('passes behind the live feed')
     const before = new Set(slack.filter(m => !m.thread_ts).map(m => `${m.channel}:${m.ts}`))
-    const res = await code.catchUp(w, api, cfg, { deep, now: () => clock * 1000, log: () => {} })
+    const res = await code.catchUp(w, api, cfg(), { deep, now: () => clock * 1000, log: () => {} })
     fresh = new Set([...fresh].filter(k => !before.has(k)))
     count(res.complete ? deep ? 'deep passes' : 'passes, not deep' : 'passes cut short')
   }
   // Each place is heard from once, and read, before anything is lost in it: where reading starts is not what is tried here.
-  for (const c of [TAGS, ALL, DM]) post(c, undefined, false, true)
+  for (const c of [TAGS, ALL, DM, NAMED, GONE]) post(c, undefined, false, true)
   await pass(true)
-  for (let i = 0; i < 60; i++) {
+  const goneAt = Math.floor(r() * 90)
+  for (let i = 0; i < 70; i++) {
+    if (i === goneAt) { await pass(true); gone = true; count('channels taken out') }   // what was lost there before is found first
     const x = r()
     if (x < 0.7) {
-      const channel = pick([TAGS, TAGS, ALL, ALL, DM, QUIET])
+      const channel = pick([TAGS, TAGS, ALL, ALL, DM, QUIET, NAMED, GONE])
       const roots = slack.filter(m => m.channel === channel && !m.thread_ts && channel !== DM)
       const root = roots.length && r() < 0.6 ? pick(roots.slice(-6)).ts : undefined
       post(channel, root, channel !== QUIET && r() < 0.25, r() < 0.65)
@@ -88,6 +94,7 @@ async function run(seed: number, dir: string, code: { ConversationTable: any; ca
     } else if (x < 0.86) { budget = r() < 0.35 ? Math.floor(r() * 6) : Infinity; await pass(r() < 0.7, r() < 0.5 ? Math.floor(r() * 10) : 0); budget = Infinity }
     else if (x < 0.92) { down = r() < 0.4; await w.flush(); down = false; count('deliveries') }
     else if (x < 0.96) { await w.flush(); w.close(); w = make(); count('restarts') }
+    else if (x < 0.98) { nameKnown = false; count('names not known') }
     else { clock += 600 }
   }
   for (let i = 0; i < 3; i++) { await w.flush(); await pass(true) }

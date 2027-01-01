@@ -6,7 +6,7 @@ import { ConversationTable } from '../watch.js'
 import { HEARD_KEEP } from '../cursors.js'
 import { catchUp, MAX_CALLS_CAP, type RawMessage, type SlackApi } from '../catchup.js'
 import type { ConversationConfig } from '../conversation-types.js'
-import { BOT, oneListener, view } from './slack-config.js'
+import { BOT, SALES_BOT, oneListener, sharedChannel, view } from './slack-config.js'
 import { LANDED, refused } from './outcomes.js'
 
 // A message the live stream lost is found by the next complete pass, whatever was heard after it; one heard has no second effect when it is read again.
@@ -24,11 +24,11 @@ function setup(toml = oneListener(CH), over: Partial<ConversationConfig> = {}) {
   dirs.push(dir)
   const file = join(dir, 'w.json')
   const s = {
-    file, now: (T0 + 1000) * 1000, down: false, sent: [] as string[], logs: [] as string[], alerts: [] as string[], reactions: [] as string[],
+    file, now: (T0 + 1000) * 1000, down: false, sent: [] as string[], to: [] as string[], logs: [] as string[], alerts: [] as string[], reactions: [] as string[],
     slack: {} as Record<string, RawMessage[]>, calls: 0, refuseThreads: new Set<string>(), cfg: view(toml, { coalesceMs: 1, ...over }), w: undefined as unknown as ConversationTable,
   }
   const make = () => {
-    const w = new ConversationTable({ now: () => s.now, file, log: l => s.logs.push(l), config: () => s.cfg, alert: t => s.alerts.push(t), deliver: async (_t, m) => { if (s.down) return refused('down'); s.sent.push(m); return LANDED } })
+    const w = new ConversationTable({ now: () => s.now, file, log: l => s.logs.push(l), config: () => s.cfg, alert: t => s.alerts.push(t), deliver: async (t, m) => { if (s.down) return refused('down'); s.sent.push(m); s.to.push(t.to); return LANDED } })
     w.setSlackActions({ react: async (_c: string, ts: string, name: string) => { s.reactions.push(`${name} ${ts}`) } } as never)
     return w
   }
@@ -269,9 +269,10 @@ describe('what a pass costs, and what stays quiet', () => {
 
   test('a channel the bot cannot read says nothing when its list of heard messages is full, until it can be read', async () => {
     const s = setup(), c = 'C0ELSE'
+    const shut: SlackApi = { ...s.api, history: async a => { if (a.channel === c) throw new Error('not_in_channel'); return s.api.history(a) } }
     s.post(0, tag, { channel: c })
-    await s.pass(true, { ...s.api, history: async a => { if (a.channel === c) throw new Error('not_in_channel'); return s.api.history(a) } })
     for (let i = 0; i < HEARD_KEEP + 10; i++) s.w.handle({ channel: c, ts: at(10 + i), user: 'UA', text: 'busy' })
+    await s.pass(true, shut)
     expect(s.w.stats().dropped).toEqual({})
     await s.pass()   // the bot was invited: now there is something it will not find
     expect(s.w.stats().dropped).toEqual({ 'catch-up-gap': 1 })
@@ -351,7 +352,152 @@ test("with the operator's token too, a reply passed over after a lost tag is del
   expect([s.heard('tag lost'), s.heard('the follow-up')]).toEqual([1, 1])
 })
 
+describe('a message that came to nothing where catch-up does not read now is not taken as handled', () => {
+  const ALL = (place: string) => `${oneListener(place)}[places."slack:${place}"]\nmessages = "all"\n`
+  const named = (known: boolean) => view(ALL('#food'), { coalesceMs: 1, names: known ? { [CH]: 'food' } : {} })
+
+  for (const taggedBefore of [false, true]) test(`a channel named by #name, its name not read yet${taggedBefore ? ', where the bot was tagged before' : ''}`, async () => {
+    const s = setup()
+    s.cfg = named(true)
+    s.post(0, taggedBefore ? tag : 'first'); await s.w.flush(); await s.pass()
+    s.cfg = named(false)
+    expect(s.post(100, 'while the name was unread')).toBe('ignored')
+    s.cfg = named(true)
+    await s.pass(); await s.pass()
+    expect(s.heard('while the name was unread')).toBe(1)
+  })
+
+  test("the bot's own DM, while whose DM it is could not be read", async () => {
+    const toml = DMS.replace('bot_token_env', 'operator_token_env = "OP_TOKEN"\nbot_token_env'), s = setup()
+    const dms = (known: boolean) => view(toml, { coalesceMs: 1, dms: known ? { [DM]: 'bot' } : {} })
+    s.cfg = dms(true)
+    s.post(0, 'first dm', { channel: DM }); await s.pass()
+    s.w.unwatch(DM, s.w.list()[0].threadTs)
+    s.cfg = dms(false)
+    s.now += 600_000
+    expect(s.post(1100, 'dm meanwhile', { channel: DM })).toBe('ignored')
+    s.cfg = dms(true)
+    await s.pass(); await s.pass()
+    expect(s.heard('dm meanwhile')).toBe(1)
+  })
+
+  test('a channel taken out of hydra.toml: nothing there is kept, and nothing is said', async () => {
+    const s = setup(ALL(CH))
+    s.post(0, 'first'); await s.pass()
+    s.w.unwatch(CH, at(0))
+    s.cfg = view(ALL('C0OTHER'), { coalesceMs: 1 })
+    for (let i = 1; i <= HEARD_KEEP + 10; i++) s.w.handle({ channel: CH, ts: at(i), user: 'UA', text: 'chat' })
+    await s.pass(); await s.w.flush()
+    expect([s.w.stats().dropped, s.alerts]).toEqual([{}, []])
+    expect(JSON.parse(readFileSync(s.file, 'utf8')).heard[CH]?.ts ?? []).not.toContain(at(10))
+  })
+})
+
+describe('a tag found late, in a thread a session has bound since', () => {
+  const SESSION = '1234567890123456789'
+  const bound = async (before?: (s: ReturnType<typeof setup>) => void) => {
+    const s = setup()
+    s.post(0, 'first'); await s.pass()
+    s.post(10, `${tag} one`); s.post(20, `${tag} lost early`, { thread: 10, live: false }); await s.w.flush()
+    before?.(s)
+    s.now = (T0 + 1100) * 1000
+    s.w.bind(CH, at(10), SESSION, 'tool')
+    s.post(1200, 'later', { thread: 10 }); await s.w.flush()
+    return s
+  }
+  const holder = (s: ReturnType<typeof setup>) => s.w.get(CH, at(10))!.specialist
+
+  for (const restart of [false, true]) test(`posted before the bind: the session keeps the thread and gets the tag${restart ? ', across a restart' : ''}`, async () => {
+    const s = await bound()
+    if (restart) await s.restart()
+    await s.pass()
+    expect(holder(s)).toBe(SESSION)
+    expect(s.to[s.sent.findIndex(m => m.includes('lost early'))]).toBe(SESSION)
+    expect([s.heard('lost early'), s.alerts.length]).toEqual([1, 0])
+  })
+
+  test('the session binding again what it already holds counts from the later bind', async () => {
+    const s = await bound(s => { s.now = (T0 + 15) * 1000; s.w.bind(CH, at(10), SESSION, 'tool') })
+    await s.pass()
+    expect(holder(s)).toBe(SESSION)
+  })
+
+  test('posted after the bind: whoever answers there takes the thread, as with one heard live', async () => {
+    const s = await bound()
+    s.post(1300, `${tag} lost since`, { thread: 10, live: false })
+    await s.pass()
+    expect(holder(s)).not.toBe(SESSION)
+  })
+
+  test('a store that does not say when it was bound: a tag from after the conversation was opened still takes it', async () => {
+    const s = await bound()
+    await s.w.flush(); s.w.close()
+    const store = JSON.parse(readFileSync(s.file, 'utf8'))
+    for (const e of store.entries) { expect(e.boundAt).toBe((T0 + 1100) * 1000); delete e.boundAt; e.createdAt = (T0 + 10) * 1000 }
+    writeFileSync(s.file, JSON.stringify(store))
+    s.w = new ConversationTable({ now: () => s.now, file: s.file, log: () => {}, config: () => s.cfg, deliver: async () => LANDED })
+    await s.pass()
+    expect(holder(s)).not.toBe(SESSION)
+  })
+})
+
+describe('two apps in one channel', () => {
+  function two(ruled = CH) {
+    const s = setup(sharedChannel(ruled)), ids = { default: { botUserId: BOT }, sales: { botUserId: SALES_BOT } }, apps = ['default', 'sales']
+    const cfgs = Object.fromEntries(apps.map(app => [app, view(sharedChannel(ruled), { coalesceMs: 1, app, botUserId: ids[app as 'sales'].botUserId, identities: ids, heardBy: () => apps, connected: () => apps })]))
+    s.w = new ConversationTable({ now: () => s.now, file: s.file, log: () => {}, config: app => cfgs[app ?? 'default'], deliver: async (t, m) => { s.sent.push(m); s.to.push(t.to); return LANDED } })
+    return Object.assign(s, {
+      both(sec: number, text: string, o: { thread?: number; live?: boolean } = {}) {
+        s.post(sec, text, { ...o, live: false })
+        if (o.live !== false) { s.now = (T0 + sec) * 1000; for (const app of apps) s.w.handle({ app, channel: CH, ts: at(sec), user: 'UA', text, ...(o.thread !== undefined && { threadTs: at(o.thread) }) }) }
+      },
+      async passes() { s.now += 600_000; for (const app of apps) await catchUp(s.w.forApp(app), s.api, cfgs[app], { deep: true, now: () => s.now, log: () => {} }); await s.w.flush() },
+    })
+  }
+
+  test("the second app's tag lost, and a reply heard after it: both are delivered, to that app's specialist", async () => {
+    const s = two()
+    s.both(0, 'first'); await s.passes()
+    s.both(10, 'root'); s.both(11, `<@${SALES_BOT}> tag lost`, { thread: 10, live: false }); s.both(12, 'reply after it', { thread: 10 })
+    await s.passes(); await s.passes()
+    expect([s.heard('tag lost'), s.heard('reply after it')]).toEqual([1, 1])
+    expect(s.to[s.sent.findIndex(m => m.includes('reply after it'))]).toContain('deals')
+  })
+
+  test('a reply the first app already took is not delivered again through the second', async () => {
+    const s = two()
+    s.both(0, 'first'); await s.passes()
+    s.both(10, `<@${BOT}> for the first`); s.both(11, `<@${SALES_BOT}> tag lost`, { thread: 10, live: false }); s.both(12, 'reply after it', { thread: 10 })
+    await s.w.flush()
+    await s.passes(); await s.passes()
+    expect([s.heard('tag lost'), s.heard('reply after it')]).toEqual([1, 1])
+  })
+
+  test('nor in a thread both hold, in a channel no rule names, once the second is the more active there', async () => {
+    const s = two('C0ELSE')
+    s.now = T0 * 1000
+    s.post(0, 'root', { live: false })
+    s.w.bind(CH, at(0), 'crm', 'cli', 'default'); s.w.bind(CH, at(0), 'deals', 'cli', 'sales')
+    s.both(12, 'for the first', { thread: 0 }); s.both(15, `<@${SALES_BOT}> for the second`, { thread: 0 })
+    await s.w.flush()
+    await s.passes(); await s.passes()
+    expect([s.heard('for the first'), s.heard('for the second')]).toEqual([1, 1])
+  })
+})
+
 describe('when there is too much', () => {
+  test('a pass that reads more than the list of heard messages holds loses none of it', async () => {
+    const s = setup(), threads = 7, each = 900
+    for (let t = 0; t < threads; t++) s.post(t, tag)
+    await s.w.flush(); await s.pass()
+    for (let t = 0; t < threads; t++) for (let i = 0; i < each; i++) s.post(100 + i * threads + t, `r${t}-${i}.`, { thread: t, live: false })
+    for (let p = 0; p < 3; p++) expect((await s.pass()).complete).toBe(true)
+    const all = s.sent.join('\n')
+    let got = 0
+    for (let t = 0; t < threads; t++) for (let i = 0; i < each; i++) if (all.includes(`r${t}-${i}.`)) got++
+    expect([got, s.w.stats().dropped]).toEqual([threads * each, {}])
+  })
+
   test('a full list of heard messages delivers nothing twice, and says what is no longer looked for', async () => {
     const s = setup()
     s.post(0, 'first')
@@ -359,6 +505,7 @@ describe('when there is too much', () => {
     await s.w.flush()
     s.w.unwatch(CH, at(1))   // its own record of what was delivered goes with it
     for (let i = 0; i < HEARD_KEEP; i++) s.w.handle({ channel: CH, ts: at(10 + i), user: 'UA', text: 'busy' })
+    expect((await s.pass(true, { ...s.api, history: async () => { throw new Error('ratelimited') } })).complete).toBe(false)
     expect(s.w.stats().dropped['catch-up-gap']).toBe(1)
     expect(s.alerts.join()).toContain(`so much was heard in ${CH} since catch-up last read it`)
     await s.restart()

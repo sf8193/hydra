@@ -306,6 +306,7 @@ export class ConversationTable {
     const from = entry.specialist
     if (from !== to) delete entry.unansweredAt   // what the old specialist was sent is not the new one's to answer
     entry.specialist = to
+    if (from !== to) entry.boundAt = this.deps.now()
     if (hand) entry.boundBy = hand; else delete entry.boundBy
     delete entry.vacantSince   // a vacancy belongs to the thread the conversation was bound to; the next reconcile starts the new one's
     if (event && from !== to) this.recordBinding(entry, from, event)
@@ -354,7 +355,7 @@ export class ConversationTable {
     if (entry.specialist !== specialist) {
       this.deps.log(`daemon: slack connector: ${conversationId(entry)} moved from ${entry.specialist} to ${specialist}\n`)
       this.setBinding(entry, specialist, by, who)
-    } else entry.boundBy = by   // the latest binder holds it: a move by the operator is the operator's, not the session's it came from
+    } else { entry.boundBy = by; entry.boundAt = this.deps.now() }   // the latest binder holds it, from now: a move by the operator is the operator's, not the session's it came from
     if (opened) this.recordBinding(entry, undefined, who)
     this.persist()
     return entry
@@ -611,8 +612,11 @@ export class ConversationTable {
   }
   /** Slack refused to let catch-up read a channel. */
   channelUnreadable(channel: string, app?: string): void { this.cursors.noteUnreadable(channel, app) }
-  /** An app's pass is over: what it heard and no read will bring back is forgotten. Its own alone: another app's pass may be half way. */
-  passDone(app?: string): void { this.cursors.pruneHeard(this.deps.now(), appOfEntry({ app })) }
+  /** An app's pass is over: what it heard and no read will bring back is forgotten, and a list still too long is cut. Its own alone: another app's pass may be half way. */
+  passDone(app?: string): void {
+    this.cursors.pruneHeard(this.deps.now(), appOfEntry({ app }))
+    this.cursors.trimHeard(app)
+  }
 
   /** Catch-up read only the newest `read` messages since `cursor` and moved on: counted and alerted like a drop (notices.ts). */
   catchUpGap(channel: string, cursor: string, oldestRead: string | undefined, read: number, app?: string): void { this.notices.catchUpGap(channel, cursor, oldestRead, read, app) }

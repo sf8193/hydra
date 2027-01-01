@@ -5,7 +5,7 @@ import { hearsApp } from '../../config/hears.js'
 import { route, owningApp, isSessionThread, withoutFallbacks, routerOf, MAIN, identify, currentId, isLive, refusal } from '../../routing/route.js'
 import { spelledBare } from '../../shared/target-kind.js'
 import { ROUTED_REACTION, MENTION_WINDOW_MS, type BindingEvent, type ConversationConfig, type ConversationDeps, type ConversationEntry, type HandleOutcome, type ReactionOutcome, type SlackActions, type SlackMessageEvent, type SlackReactionEvent } from './conversation-types.js'
-import { placesOf, placeName, routedChannels, namedPlace, addressOf, placeOptions, listenerOf, isDm, mentionedApps, tagRe } from './places.js'
+import { placesOf, placeName, routedChannels, unresolvedPlaces, namedPlace, addressOf, placeOptions, listenerOf, isDm, mentionedApps, tagRe } from './places.js'
 import type { Item } from './items.js'
 import { TS_RE, clearWaitIfDone, dayBefore, openedByBind, cmpTs, hasDeliveredEdit, keyOf, markSeen, oneOff, scoped, watchKey } from './entries.js'
 import type { Cursors } from './cursors.js'
@@ -15,7 +15,7 @@ import type { Delivery } from './delivery.js'
 /** What intake needs of the table: its entries by lookup, the cursor state a heard message moves, the shared state it reads, and the table calls it makes. */
 export type IntakeHost = {
   deps: ConversationDeps
-  cursors: Pick<Cursors, 'noteTagged' | 'start' | 'noteHeard'>
+  cursors: Pick<Cursors, 'noteTagged' | 'start' | 'noteHeard' | 'taggedChannels'>
   botIds: ReadonlyMap<string, string>
   actions: ReadonlyMap<string, SlackActions>
   get(channel: string, threadTs: string, app?: string): ConversationEntry | undefined
@@ -78,8 +78,19 @@ export class Intake {
     // Hearing a message starts a cursor where there is none, and never moves one: what was lost before it is still unread.
     if (scanned) this.host.cursors.start(ev.channel, isDm(ev.channel) ? this.dmStart(ev) : ev.ts, ev.app)
     // A reply passed over only because no conversation is open had no effect to repeat, and is judged again if it is read again: the tag before it may have been lost, and found since.
-    if (judged !== 'no-conversation') this.host.cursors.noteHeard(ev.channel, ev.ts, ev.app, isDm(ev.channel) && placesOf(cfg, ev.channel).some(isDmPlace))
+    // Nor is one that came to nothing where catch-up does not read now: that may be only because the place is not known yet, or no longer asked for.
+    const botDm = isDm(ev.channel) && placesOf(cfg, ev.channel).some(isDmPlace)
+    if (judged !== 'no-conversation' && (outcome !== 'ignored' || botDm || this.readsNow(ev, cfg))) this.host.cursors.noteHeard(ev.channel, ev.ts, ev.app, { botDm, reread: ev.reread })
     return outcome
+  }
+
+  /**
+   * Whether catch-up reads where this message is, as far as is known now: its thread is a conversation, or its channel is one hydra.toml names or the app was tagged in.
+   * A tagged channel whose name is not known may be one hydra.toml names as `#name`, so while such a name is unresolved it does not count.
+   */
+  private readsNow(ev: SlackMessageEvent, cfg: ConversationConfig): boolean {
+    if (this.host.get(ev.channel, ev.threadTs ?? ev.ts, ev.app) || routedChannels(cfg).includes(ev.channel)) return true
+    return this.host.cursors.taggedChannels(ev.app).includes(ev.channel) && (!!cfg.directory.nameOf(ev.channel) || !unresolvedPlaces(cfg).length)
   }
 
   /** A DM first heard live may not be the first one sent: it is read back a day, as catch-up reads one it finds itself, but never from before a bind. */
@@ -249,8 +260,10 @@ export class Intake {
     // A person's tag in a thread bound to a session is for whoever answers a fresh one here, when someone does: they take the thread, and the session is told.
     // Another app's tag does not: it is delivered to the session like any message in the thread, so two apps cannot trade a thread between sessions by tagging.
     // A catch-all and a router take only what nothing is bound to, so neither takes a thread from a session: the fresh route is read without them.
+    // Nor does a tag posted before the session's bind and found only now: the bind came later and stands, and the tag goes to the session.
     // Not in a thread that has since become a session's own: the listener is let go at delivery (`releasedByHost`), and no specialist takes it.
-    if (tagged && !ev.botId && !hosted && existing?.specialist && isSessionThread(existing.specialist)) {
+    const beforeBind = !!ev.reread && !!existing && Number(ev.ts) * 1000 < (existing.boundAt ?? existing.createdAt)
+    if (tagged && !ev.botId && !hosted && !beforeBind && existing?.specialist && isSessionThread(existing.specialist)) {
       const fresh = route(withoutFallbacks(cfg.hydra), { from: addressOf(ev.user), at, addressed: true, app })
       if (fresh.fate === 'deliver') {
         const from = existing.specialist
@@ -266,7 +279,11 @@ export class Intake {
     const owning = dm ? app : cfg.decideOwningApp ? cfg.decideOwningApp(ev.channel, ev.ts, decide) : decide()
     // Standing down for a tagged app that was only guessed to hear it: if its bot is not in the channel, nobody answers. Said once per app and channel.
     if (owning !== app && guessed.includes(owning) && this.host.notices.guessedOnce(`${scoped(owning, ev.channel)}`)) this.host.deps.log(`daemon: slack connector: a tag of ${this.host.appName(owning)} in ${ev.channel} is left to it, but whether its bot is in the channel could not be read; if it is not, nobody answers. Add channels:read and groups:read to that app and reinstall it\n`)
-    if (owning !== app) return skip(() => `another app is the owning app`)
+    if (owning !== app) {
+      const passed = skip(() => `another app is the owning app`)
+      // With a conversation of another app in the thread, the reply is that app's for good.
+      return isReply && !tagged && !through.length ? 'no-conversation' : passed
+    }
     const d = route(cfg.hydra, { from: addressOf(ev.user), at, addressed, ...(tagged && !dm && { tagged }), app, ...(existing?.specialist && { bound: existing.specialist }) })
     if (d.fate === 'ignored') {
       // A tag of an app that can't hear it, with nothing here to answer it instead: counted, logged and reacted to, never silent.

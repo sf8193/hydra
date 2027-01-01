@@ -5,7 +5,7 @@
 flowchart TD
   in(["a Slack message, live or caught up,<br/>through the <b>App</b> that heard it"])
   g1{"1. the app connected,<br/>and the ts valid?"}
-  cur["its <b>Cursor</b> moves, whatever follows:<br/>in a channel a rule names, now;<br/>in the bot's DM, once owed;<br/>never while catch-up holds it"]
+  cur["noted as heard once judged, so catch-up<br/>passes over it if it reads it again; not noted:<br/>a reply with no <b>Conversation</b> to join, or one ignored<br/>where catch-up does not read now.<br/>A live message never moves a <b>Cursor</b>"]
   g2{"2. a message<br/>to take up?"}
   n2["not taken up:<br/>an edit, a delete, a join<br/>another hydra app's bot<br/>another app, unless [people] declares it<br/>one already in flight"]
   names["its <b>Place</b> names"]
@@ -15,7 +15,7 @@ flowchart TD
   g4{"4. the bot's own?"}
   own(["opens a <b>Conversation</b> for whoever<br/>a rule sends this place to; nothing owed"])
   g5{"5. delivered before?"}
-  take["just before: a tag in a thread a session listens in<br/>hands it to whoever a rule sends it to,<br/>and the session is told"]
+  take["just before: a tag in a thread a session listens in<br/>hands it to whoever a rule sends it to,<br/>and the session is told; not a tag from<br/>before the session's bind, found late"]
   g6{"6. this app the <b>Owning app</b>?<br/>flow-route-owning-app"}
   routed(["routed: flow-route,<br/>then flow-slack-fate"])
   ign1(["ignored"])

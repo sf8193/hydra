@@ -120,6 +120,8 @@ export type ConversationEntry = {
    *  overwrites it; a binding moved by routing (a tag taking a thread from a session) clears it. Absent: routing's alone. Held: never evicted,
    *  and a session's (`tool`, `home`) counts toward its `TOOL_BIND_MAX` (`heldBySession`). */
   boundBy?: BoundBy
+  /** Since when it has been bound as it is (our clock, as `createdAt`): a tag posted before that, and found only now, does not take it from a session. Every bind by hand sets it, and every change of specialist. Absent: bound since `createdAt`, or moved by a build that did not keep this, and then a tag lost between the two still takes it, as it did there. */
+  boundAt?: number
   /** When the last message delivered to its specialist went, while no reply has followed (`touch` clears it): within `REPLY_WAIT_MS` the conversation is busy, not quiet, and is not let go. Not kept for chatter, which a specialist may rightly leave unanswered. */
   unansweredAt?: number
   /** When the guard first said deferred (exit 75) to an owed ts: `owed_max` counts from here. */
