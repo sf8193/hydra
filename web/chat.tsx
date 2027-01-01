@@ -49,7 +49,7 @@ export function waitCountdown(wait: NonNullable<ChatResponse['wait']>, now = now
   if (left <= 0) return `Checking…${tail}`
   // Switch to seconds at 59s so ceil(left/1000) never flashes "60s" after "1m".
   const rem = left <= MINUTE_MS - SECOND_MS ? `${Math.ceil(left / SECOND_MS)}s` : formatDuration(Math.ceil(left / MINUTE_MS) * MINUTE_MS)
-  return `Checks again in ${rem} (${waitClock(wait.at, now)})${tail}`
+  return `in ${rem} (${waitClock(wait.at, now)})${tail}`
 }
 
 /** Decorative clock mark matching `to-preview.tsx`'s 1.5 stroke weight. */
