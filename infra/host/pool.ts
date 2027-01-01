@@ -1,5 +1,6 @@
 import { LOCAL_HOST, type ClaudeLaunchAnswer, type Host, type HostName, type HostView, type PaneTarget, type SessionLiveness, type StopOutcome } from '../../shared/host-protocol.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
+import { CLAUDE_CONFIG } from '../config.js'
 import { LocalHost } from './local-host.js'
 import { HostUnreachableError } from './errors.js'
 
@@ -28,7 +29,7 @@ class UnknownHost implements Host {
   runTask(): Promise<never> { return this.down() }
 }
 
-const local = new LocalHost()
+const local = new LocalHost({ claudeConfigDir: () => CLAUDE_CONFIG })
 const LOCAL: HostName = LOCAL_HOST
 const nameOf = (session: { host?: HostName }): HostName => session.host ?? LOCAL
 let byName = new Map<HostName, PoolHost>([[LOCAL, local]])

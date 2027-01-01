@@ -110,11 +110,11 @@ describe('gate 2: doSpawnSession into an occupied thread', () => {
   })
   afterEach(() => { if (savedCwd === undefined) delete process.env.SPAWN_CWD; else process.env.SPAWN_CWD = savedCwd })
 
-  test('(a) Codex dead with anchor tmux → replaced (gets past the gate to SPAWN_CWD)', async () => {
+  test('(a) Codex dead with anchor tmux → gets past the live gate to SPAWN_CWD without killing before preconditions pass', async () => {
     const r = codexDead()
     await expect(doSpawnSession('t', undefined, undefined, { existingThreadId: r.threadId } as any))
       .rejects.toThrow('SPAWN_CWD')
-    expect(registry.has(r.sessionId)).toBe(false)
+    expect(registry.has(r.sessionId)).toBe(true)
   })
 
   test('(b) Codex connected, no tmux → refused as live', async () => {
@@ -149,10 +149,10 @@ describe('gate 2b: doSpawnSession channel lookup onto an occupied thread', () =>
   })
   afterEach(() => { if (savedCwd === undefined) delete process.env.SPAWN_CWD; else process.env.SPAWN_CWD = savedCwd })
 
-  test('(a) Codex dead with anchor tmux → replaced at the channel-lookup gate', async () => {
+  test('(a) Codex dead with anchor tmux → deferred at the channel-lookup gate (not killed before SPAWN_CWD passes)', async () => {
     const r = codexDead({ anchorMessageId: 'lg-anchor', anchorChannelId: 'lg-anchor-chan' })
     await expect(doSpawnSession('t', r.threadId)).rejects.toThrow('SPAWN_CWD')
-    expect(registry.has(r.sessionId)).toBe(false)
+    expect(registry.has(r.sessionId)).toBe(true)
     // [0] resolveSpawnChannel's lookup, [1] the anchor backfill (absent if gate 2 did the kill).
     expect(fetches).toEqual([r.threadId, r.threadId])
   })

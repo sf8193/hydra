@@ -31,7 +31,9 @@ import {
   notifyActorOfTimeout, notifyDisconnect, notifyExit, notifyKickoff, notifyNextActor, notifyParticipant,
   notifyPhaseChange, notifyStarter, postClosingTimeout, postConcluded, postStatusLine, lostRunText,
 } from './notify.js'
+import { hosts } from '../../infra/host/pool.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
+import type { HostName } from '../../shared/host-protocol.js'
 
 export function onRunDisconnect(sessionId: string): void {
   const runId = sessionToRun.get(sessionId)
@@ -202,9 +204,10 @@ export async function announceFallbackPhase(run: ProtocolRun, instructions: stri
   startHealthMonitor(run)
 }
 
-export async function resumeParticipant(run: ProtocolRun, role: string, deadSessionId: string, claudeSessionId: string): Promise<void> {
+export async function resumeParticipant(run: ProtocolRun, role: string, deadSessionId: string, claudeSessionId: string, host?: HostName): Promise<void> {
   const info = registry.get(deadSessionId)
   if (info) recordSessionDeath(info, `${role} exited (auto-resuming)`, getProtocolContext(deadSessionId))
+  const targetHost = hosts.nameOf({ host: host ?? info?.host })
 
   const result = await runnerLifecycle.doSpawnSession(
     info?.topic ?? `${run.protocol.display} ${run.protocol.roles[role]}`,
@@ -212,6 +215,7 @@ export async function resumeParticipant(run: ProtocolRun, role: string, deadSess
       joinThread: run.threadId,
       sessionType: 'thread_guest',
       resumeFrom: claudeSessionId,
+      host: targetHost,
       model: run.params.model as string | undefined,
       // killSession deletes the dead record before this fires, and a guest has
       // no history entry to fall back on — but the owner handed it out at spawn.

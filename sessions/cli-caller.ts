@@ -23,16 +23,37 @@ export function verifySessionToken(token: string | undefined, expectedHash: stri
   return got.length === want.length && timingSafeEqual(got, want)
 }
 
-// Holds token hashes for sessions between adapter.launch() and registry.set() so a bridge
-// registering during startup is authenticated against its issued hash before the record lands.
-const pendingSessionTokenHashes = new Map<string, string>()
+// Holds token hashes and hosts for sessions between adapter.launch() and registry.set()
+// so a fast bridge registering during startup is authenticated without getting premature tools or flushes.
+const pendingSessions = new Map<string, { hash: string; host: HostName }>()
+// Sessions whose bridge registered before registry.set() ran; finalizeBridgeRegistration drains this once.
+const earlyRegisteredSessions = new Map<string, { claudeSessionId?: string }>()
 
-export function notePendingSessionToken(sessionId: string, hash: string): void {
-  pendingSessionTokenHashes.set(sessionId, hash)
+export function notePendingSessionToken(sessionId: string, hash: string, host: HostName = hosts.localName): void {
+  pendingSessions.set(sessionId, { hash, host })
 }
 
 export function clearPendingSessionToken(sessionId: string): void {
-  pendingSessionTokenHashes.delete(sessionId)
+  pendingSessions.delete(sessionId)
+}
+
+export function pendingSession(sessionId: string): { sessionTokenHash: string; host: HostName } | undefined {
+  const entry = pendingSessions.get(sessionId)
+  return entry ? { sessionTokenHash: entry.hash, host: entry.host } : undefined
+}
+
+export function noteEarlyBridgeRegistered(sessionId: string, claudeSessionId?: string): void {
+  const prev = earlyRegisteredSessions.get(sessionId)
+  const resolved = claudeSessionId || prev?.claudeSessionId
+  earlyRegisteredSessions.set(sessionId, { ...(resolved && { claudeSessionId: resolved }) })
+}
+
+export const hasEarlyBridgeRegistered = (sessionId: string): boolean => earlyRegisteredSessions.has(sessionId)
+
+export function takeEarlyBridgeRegistered(sessionId: string): { claudeSessionId?: string } | undefined {
+  const entry = earlyRegisteredSessions.get(sessionId)
+  earlyRegisteredSessions.delete(sessionId)
+  return entry
 }
 
 export function bridgeRegistrationPolicy(sessionId: string): { expectedHash?: string; requireToken: boolean } {
@@ -43,8 +64,8 @@ export function bridgeRegistrationPolicy(sessionId: string): { expectedHash?: st
       requireToken: Boolean(record.sessionTokenHash && record.bridgeToken),
     }
   }
-  const pending = pendingSessionTokenHashes.get(sessionId)
-  if (pending) return { expectedHash: pending, requireToken: true }
+  const pending = pendingSessions.get(sessionId)
+  if (pending) return { expectedHash: pending.hash, requireToken: true }
   return { expectedHash: undefined, requireToken: false }
 }
 

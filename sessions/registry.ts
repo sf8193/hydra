@@ -218,7 +218,7 @@ export type ThreadSessionEntry = SessionEndRecord & {
   messageTally?: MessageTally
   claudeSessionId?: string; initiator?: string   // initiator: who asked for it, a user's id or a session's name
   /** The engine that ran the session, written at spawn: every reader takes it from here and none infers it. */
-  engine: ProviderId
+  engine: ProviderId; host?: HostName
   codexThreadId?: string
   codexHomeName?: string
   model?: string
@@ -277,7 +277,7 @@ export type ThreadMetadata = {
 
 // The session a handoff successor took over from, snapshotted before its kill: the
 // engine that ran it, its native fork ids, the directory it worked in, and its model.
-export type Predecessor = { engine: ProviderId; fork: NonNullable<SpawnOpts['forkFrom']>; cwd: string; model?: string }
+export type Predecessor = { engine: ProviderId; fork: NonNullable<SpawnOpts['forkFrom']>; cwd: string; model?: string; host?: HostName }
 
 export type SpawnOpts = {
   forkFrom?: { claudeSessionId?: string; parentName: string; codexThreadId?: string; codexHomeName?: string }
@@ -313,6 +313,7 @@ export type SpawnOpts = {
   phaseBudgetMs?: number // max lifetime: nudge at T (write checkpoint), reap at T+grace
   trigger?: string       // what caused this spawn, for the announce line (e.g. 'spawn:', 'review 2:', 'CLI'); falls back to originType
   engine?: ProviderId  // which backend to use (default: claude)
+  host?: HostName      // explicit host pin (e.g. protocol guest co-location, fork source, revived guest)
   disallowedTools?: string[]  // Claude built-in tools to block (e.g. ['Edit', 'Write'])
   launchCwd?: string          // fork: launch from the source's launch dir, where --resume finds its transcript (no worktree)
   cwd?: string                // a fresh launch's working dir (a specialist's workdir) in place of SPAWN_CWD; a fork, resume or worktree wins
@@ -695,7 +696,7 @@ export class ThreadRegistry {
     anchorMessageId?: string, anchorChannelId?: string, threadUrl?: string, topic: string,
     respawnCount: number, sessionId: string, tmuxName: string,
     originType: 'spawn' | 'fork' | 'handoff' | 'resurrect', originFrom?: string,
-    model?: string, parentChannelId?: string, disallowedTools?: string[], claudeSessionId?: string, engine: ProviderId, codexThreadId?: string, codexHomeName?: string,
+    model?: string, parentChannelId?: string, disallowedTools?: string[], claudeSessionId?: string, engine: ProviderId, host?: HostName, codexThreadId?: string, codexHomeName?: string,
     label: SessionLabel | undefined, policy?: LaunchPolicy, kickoffHash?: string, conversation?: SessionConversation, hydraMade?: boolean, spawnerThreadId?: string, initiator?: string,
     /** The start continues the thread's own session (resume, respawn, revive, handoff, or its lineage's owner spawning into it): it keeps that session's `hydraMade`. */
     continuesThread?: boolean,
@@ -734,7 +735,7 @@ export class ThreadRegistry {
       messageCount: 0,
       model: opts.model,
       claudeSessionId: opts.claudeSessionId,
-      engine: opts.engine,
+      engine: opts.engine, ...(opts.host && { host: opts.host }),
       ...(opts.codexThreadId && { codexThreadId: opts.codexThreadId }),
       ...(opts.codexHomeName && { codexHomeName: opts.codexHomeName }),
       label: opts.label,
@@ -782,6 +783,7 @@ export class ThreadRegistry {
     if (info.codexThreadId) entry.codexThreadId = info.codexThreadId
     if (info.codexHomeName) entry.codexHomeName = info.codexHomeName
     if (info.label) entry.label = info.label
+    if (info.host) entry.host = info.host
     entry.parentId = authorityId(info) ?? entry.parentId ?? null
   }
 

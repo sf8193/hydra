@@ -124,6 +124,6 @@ test('daemon.ts checks delivery expectations last on the reply-guard tick, timed
 
 test('the settle gate and the delivery watch share one start-window test and one idle test, and the watch is bound at boot', () => {
   const app = (f: string) => readFileSync(join(import.meta.dir, '..', '..', 'app', f), 'utf8')
-  expect(app('bridge-server.ts')).toMatch(/^      if \(info\?\.adapter && dropsNotificationsNow\(info\)\) transport\.settleThenFlush\(sessionId, \(\) => landsAsTurn\(info\.adapter!\.turn\(info, 0\)\)\)$/m)
+  expect(app('bridge-finalize.ts')).toMatch(/^  if \(info\.adapter && dropsNotificationsNow\(info\)\) transport\.settleThenFlush\(sessionId, \(\) => landsAsTurn\(info\.adapter!\.turn\(info, 0\)\)\)$/m)
   expect(app('bind.ts')).toMatch(/^  bindDeliveryExpectations\(\)$/m)
 })

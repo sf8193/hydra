@@ -1,4 +1,4 @@
-import { readFileSync } from 'fs'
+import { existsSync, readFileSync } from 'fs'
 import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
@@ -7,8 +7,9 @@ import { basename } from 'path'
 import type { ClaudeLaunchAnswer, ClaudeLaunchSpec, Host, HostTask, HostTaskAnswer, HostView, LocalInteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
 import { snapshotConfinedFiles } from '../../engines/write-confinement.js'
 import { claudeConfigDir } from '../../shared/constants.js'
-import { askForkArgv, runFork } from '../claude-fork.js'
-import { preApproveClaudeTrust } from '../claude-trust.js'
+import { askForkArgv, claudeLaunchCwd, cutConversation, dropCut, runFork } from '../claude-fork.js'
+import { claudeTrusts, preApproveClaudeTrust } from '../claude-trust.js'
+import { transcriptPathFor } from '../usage.js'
 import { detectPrUrl } from '../detect-pr.js'
 import { preHandoffTask } from '../hooks.js'
 import { removeLaunchFiles } from '../launch-files.js'
@@ -45,6 +46,8 @@ export type LocalHostOptions = {
   stateDir?: string
   spawnCwd?: string
   bridgeEndpoint?: string | (() => string | undefined)
+  /** Authoritative Claude config dir for this host (defaults to `claudeConfigDir()` from env). */
+  claudeConfigDir?: () => string
   /** Whether this process may delete launch files under `stateDir` (defaults to `true` for an explicit `stateDir`, else `STATE_WRITABLE`). */
   writable?: boolean
 }
@@ -56,6 +59,7 @@ export class LocalHost implements Host {
   private readonly inboxDir: string
   private readonly writable: boolean
   private readonly bridgeEndpointSource: () => string | undefined
+  private readonly configDirSource: () => string
   private readonly panes = new PaneQueue()
 
   constructor(o: LocalHostOptions = {}) {
@@ -63,6 +67,7 @@ export class LocalHost implements Host {
     this.spawnCwd = o.spawnCwd
     this.inboxDir = o.stateDir ? join(o.stateDir, 'inbox') : INBOX_DIR
     this.writable = o.writable ?? (o.stateDir !== undefined ? true : STATE_WRITABLE)
+    this.configDirSource = o.claudeConfigDir ?? claudeConfigDir
     const ep = o.bridgeEndpoint
     this.bridgeEndpointSource = typeof ep === 'function'
       ? ep
@@ -151,7 +156,7 @@ export class LocalHost implements Host {
 
   /** Runs a bounded job on this machine (the kinds and their answers: HostTask, HostTaskAnswer). A failure of the job comes back as the answer its kind defines; a throw is a bug. */
   async runTask<T extends HostTask>(task: T): Promise<HostTaskAnswer[T['kind']]> {
-    return (taskAnswers[task.kind] as unknown as (t: T, stateDir: string) => Promise<HostTaskAnswer[T['kind']]>)(task, this.stateDir)
+    return (taskAnswers[task.kind] as unknown as (t: T, stateDir: string, configDir: () => string) => Promise<HostTaskAnswer[T['kind']]>)(task, this.stateDir, this.configDirSource)
   }
 
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
@@ -253,10 +258,26 @@ const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { ki
 }
 
 /** One handler per kind, each typed to its `HostTaskAnswer`. */
-const taskAnswers: { [K in HostTask['kind']]: (task: Extract<HostTask, { kind: K }>, stateDir: string) => Promise<HostTaskAnswer[K]> } = {
+const taskAnswers: { [K in HostTask['kind']]: (task: Extract<HostTask, { kind: K }>, stateDir: string, configDir: () => string) => Promise<HostTaskAnswer[K]> } = {
   ask_fork: task => runFork(askForkArgv(task.claudeSessionId, task.question, task.model), task.cwd, task.timeoutMs),
   detect_pr: task => detectPrUrl(task.cwd),
   pre_handoff: (task, stateDir) => preHandoffTask(task.subject, task.letter, join(stateDir, 'hooks', 'pre-handoff')),
+  inspect_fork: async (task, _stateDir, configDirFn) => {
+    if (!transcriptPathFor(task.claudeSessionId)) return { ok: false, kind: 'no_transcript', reason: `no transcript found for conversation ${task.claudeSessionId}` }
+    const cwd = task.cwd ?? claudeLaunchCwd(task.claudeSessionId)
+    if (!cwd) return { ok: false, kind: 'no_cwd', reason: `no launch directory recorded for conversation ${task.claudeSessionId}` }
+    if (!existsSync(cwd)) return { ok: false, kind: 'cwd_missing', reason: `the source's launch directory ${cwd} no longer exists` }
+    const configDir = configDirFn()
+    return { ok: true, cwd, trusted: claudeTrusts(cwd, configDir), claudeConfigDir: configDir }
+  },
+  cut_fork: async task => {
+    const res = await cutConversation(task.from, task.at, task.cwd, task.model)
+    return 'error' in res ? { ok: false, reason: res.error } : { ok: true, id: res.id, at: res.at }
+  },
+  drop_cut: async task => {
+    dropCut(task.id)
+    return { ok: true }
+  },
 }
 
 async function perform(pane: string, action: Exclude<LocalInteractAction, { kind: 'interrupt' }>): Promise<void> {

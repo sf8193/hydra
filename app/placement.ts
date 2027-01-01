@@ -11,11 +11,8 @@ export const PENDING_SPAWN_MB = 2_048
 export const PENDING_BOUND_MS = 2 * 60_000
 
 /**
- * A session cannot start on another machine yet: its worktree, token, prompt, exit and log files, trust entry and plugin sync are written on the daemon's disk
- * (app/lifecycle/spawn-stages.ts, engines/claude-engine.ts, the launch's pipe-pane and capture-pane, and the death check that reads the exit and log files in
- * app/bridge-server.ts), and the tmux command `cd`s into a daemon path the other machine does not have. So placement offers `local` only and a continuation of a
- * session on another machine is refused. Each of those moves to the host (`put`, `worktree`, `runTask`) before either changes, and so do a Start box's files
- * (app/home-actions.ts), saved to this machine's inbox.
+ * Placement picks across `local` and every connected remote host with a fresh snapshot (unconfined Claude sessions only).
+ * Confined specialists, non-remote engines, and explicit `opts.host` pins stay on their required machine.
  */
 
 /** One host as placement sees it. `freeRamMB` undefined: the host has not said. `sessions`: live records on it; `pending`: starts begun there that no snapshot shows yet. */
@@ -27,9 +24,9 @@ export type Placement = { host: HostName } | { refused: string }
  * Only an engine that `runsOnOtherHost` (Claude) goes to another machine; Codex, agy and omp stay on `local` (they hold a function or a local app server that cannot cross the wire).
  * A host is a candidate when it answers and is under its `max_sessions`. The most free RAM, less its pending starts, wins; a host that has not said its RAM competes only when none has, and then `local` is preferred. With `local` alone, `local`.
  */
-export function choosePlacement(input: { engine: EngineName; hosts: readonly PlacementHost[]; pendingSpawnMB: number }): Placement {
-  const { engine, hosts: all, pendingSpawnMB } = input
-  if (!engineProfile(engine).runsOnOtherHost || all.every(h => h.name === LOCAL_HOST)) return { host: LOCAL_HOST }
+export function choosePlacement(input: { engine: EngineName; hosts: readonly PlacementHost[]; pendingSpawnMB: number; confined?: boolean }): Placement {
+  const { engine, hosts: all, pendingSpawnMB, confined } = input
+  if (confined || !engineProfile(engine).runsOnOtherHost || all.every(h => h.name === LOCAL_HOST)) return { host: LOCAL_HOST }
   const room = (h: PlacementHost) => h.freeRamMB === undefined ? undefined : h.freeRamMB - h.pending * pendingSpawnMB
   const open = all.filter(h => h.reachable && (h.maxSessions === undefined || h.sessions + h.pending < h.maxSessions))
   const known = open.filter(h => room(h) !== undefined)
@@ -46,9 +43,9 @@ const starting = new Map<HostName, Set<object>>()
 /** How many starts on `name` have begun and not yet answered. */
 export const pendingOn = (name: HostName): number => starting.get(name)?.size ?? 0
 
-/** The hosts placement chooses among, each as the daemon last read it: `local` alone (see above). */
+/** The hosts placement chooses among, each as the daemon last read it. */
 function placementHosts(): PlacementHost[] {
-  return hosts.all().filter(({ name }) => name === LOCAL_HOST).map(({ name, host, maxSessions }) => {
+  return hosts.all().map(({ name, host, maxSessions }) => {
     const reading = host.reading()
     return {
       name,
@@ -65,27 +62,34 @@ function placementHosts(): PlacementHost[] {
 /** The machine this spawn starts on, and the call that says its start has answered (idempotent; the bound ends it otherwise). Or the refusal's text. */
 export type SpawnHost = { host: HostName; started: () => void } | { refused: string }
 
-/**
- * The machine a spawn runs on. A session that continues another (a revive, a recovery, a handoff: `carryOver`) stays on the machine its predecessor ran on, whether or not
- * that machine answers now, so it is never started a second time elsewhere. A fork starts where its parent's conversation is. Anything else is placed.
- */
-export function hostForSpawn(opts: SpawnOpts | undefined, engine: EngineName): SpawnHost {
-  const parent = opts?.forkFrom ? registry.findByName(opts.forkFrom.parentName) : undefined
-  const stays = opts?.carryOver?.host ?? (parent && hosts.nameOf(parent))
-  if (stays) {
-    // Only Claude's session can live on another machine, and a handoff may change the engine: it cannot take its work elsewhere.
-    if (stays !== LOCAL_HOST && !engineProfile(engine).runsOnOtherHost) return { refused: `${engineProfile(engine).label} runs only on ${LOCAL_HOST}; this session's work is on ${stays}` }
-    if (stays !== LOCAL_HOST) return { refused: `a session cannot start on ${stays} yet: remote launch is not built` }
-    return { host: stays, started: () => {} }
-  }
-  const placed = choosePlacement({ engine, hosts: placementHosts(), pendingSpawnMB: PENDING_SPAWN_MB })
-  if ('refused' in placed) return placed
-  const host = placed.host
+function trackPending(host: HostName): () => void {
   const token = {}
   const pending = starting.get(host) ?? new Set<object>()
   pending.add(token)
   starting.set(host, pending)
   const started = () => { pending.delete(token) }
   setTimeout(started, PENDING_BOUND_MS).unref()
-  return { host, started }
+  return started
+}
+
+/**
+ * The machine a spawn runs on. A session that continues another (a revive, a recovery, a handoff: `carryOver`) stays on the machine its predecessor ran on, whether or not
+ * that machine answers now, so it is never started a second time elsewhere. A fork starts where its parent's conversation is. An explicit `opts.cwd` without `opts.host`
+ * names a local directory and stays on `local`. Anything else is placed.
+ */
+export function hostForSpawn(opts: SpawnOpts | undefined, engine: EngineName, confined = false): SpawnHost {
+  const parent = opts?.forkFrom ? registry.findByName(opts.forkFrom.parentName) : undefined
+  const stays = opts?.host ?? opts?.carryOver?.host ?? (parent && hosts.nameOf(parent)) ?? (opts?.cwd ? LOCAL_HOST : undefined)
+  if (stays) {
+    if (confined && stays !== LOCAL_HOST) return { refused: `confined specialists run only on ${LOCAL_HOST}; this session's work is on ${stays}` }
+    // Only Claude's session can live on another machine, and a handoff may change the engine: it cannot take its work elsewhere.
+    if (stays !== LOCAL_HOST && !engineProfile(engine).runsOnOtherHost) return { refused: `${engineProfile(engine).label} runs only on ${LOCAL_HOST}; this session's work is on ${stays}` }
+    if (stays !== LOCAL_HOST && hosts.of({ host: stays }).reading() === undefined) {
+      return { refused: `host ${stays} is not answering; cannot start a session there` }
+    }
+    return { host: stays, started: trackPending(stays) }
+  }
+  const placed = choosePlacement({ engine, hosts: placementHosts(), pendingSpawnMB: PENDING_SPAWN_MB, confined })
+  if ('refused' in placed) return placed
+  return { host: placed.host, started: trackPending(placed.host) }
 }

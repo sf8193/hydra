@@ -2,7 +2,7 @@ import { existsSync, readFileSync, unlinkSync, mkdirSync, chmodSync } from 'fs'
 import { createServer, type Server, type Socket } from 'net'
 import { dirname } from 'path'
 import { gateway, SOCK_PATH, STATE_DIR, PLATFORM } from '../infra/config.js'
-import { markDead, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
+import { markDead, registry, type SessionInfo } from '../sessions/registry.js'
 import { transport, type BridgeConn } from '../sessions/bridge-transport.js'
 import { executeTool } from './bridge-dispatch.js'
 import { BRIDGE_SHUTDOWN_GRACE_MS } from '../shared/constants.js'
@@ -11,7 +11,8 @@ import { pendingPermissions } from './permission.js'
 import { discoverClaudeSessionId } from './session-lifecycle.js'
 import { notifyParentOfEnd } from './parent-notice.js'
 import { operatorIds } from '../sessions/access.js'
-import { dispatchReconnect, dispatchSessionReply, dispatchDisconnect } from '../sessions/protocol-registry.js'
+import { finalizeBridgeRegistration } from './bridge-finalize.js'
+import { dispatchSessionReply, dispatchDisconnect } from '../sessions/protocol-registry.js'
 import { advertiseTools, isToolAllowed, noteDeclaredRestrictions, refusalText } from '../sessions/tool-surface.js'
 import { getProtocolContext } from './protocol-runner.js'
 import { maybeNudgeMissingAdvance } from './advance-nudge.js'
@@ -23,23 +24,20 @@ import { notePong, startBridgeHeartbeat } from './bridge-heartbeat.js'
 import type { HostName } from '../shared/host-protocol.js'
 import { autoWatch } from '../connectors/github/pr-watch.js'
 import { sessionFlapAction, shouldHoldIncumbentMain } from './main-guard.js'
-import { buildAutopsy, logCorrelation, tailSpawnLog, buildCrashNotice, getVitalsSample } from '../sessions/observability.js'
+import { buildAutopsy, tailSpawnLog, buildCrashNotice, getVitalsSample } from '../sessions/observability.js'
 import { clearInterceptsForSession } from './pane-probe.js'
 import { safeSend } from '../infra/util.js'
 import { tmuxSync, TMUX_HOLD_MS } from '../infra/tmux.js'
 import { hosts } from '../infra/host/pool.js'
 import { mainLaunchModel } from '../sessions/main.js'
-import { resumeIdleLimit } from '../sessions/idle-limit.js'
 import { createMainBridgeCycle, formatReconnectLine, mainCloseRecordsReason } from './main-bridge-cycle.js'
 import { emit } from '../infra/event-bus.js'
 import { bridgeLifePath, describeBridgeExit } from '../shared/bridge-life.js'
 import { pidAlive, pruneBridgeLife, readBridgeLife } from '../infra/bridge-life-file.js'
 import type { ButtonDef } from '../gateways/gateway.js'
-import { engineProfile } from '../shared/engines/index.js'
 import { parseBridgeToDaemonMessage, type BridgeSocket, type BridgeToDaemonMessage } from '../shared/bridge-protocol.js'
 import { timed } from '../shared/loop-watch.js'
-import { bridgeRegistrationPolicy, isRemoteConn, remoteCliGate, remoteRegisterGate, verifyBridgeRegistration } from '../sessions/cli-caller.js'
-import { dropsNotificationsNow, landsAsTurn } from './delivery-expectation.js'
+import { bridgeRegistrationPolicy, isRemoteConn, noteEarlyBridgeRegistered, pendingSession, remoteCliGate, remoteRegisterGate, takeEarlyBridgeRegistered, verifyBridgeRegistration } from '../sessions/cli-caller.js'
 import { endOnDone } from './ephemeral-done.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -145,7 +143,8 @@ function answerBridgeMessage(conn: BridgeConn, msg: BridgeToDaemonMessage): void
     case 'register': {
       const sessionId = msg.sessionId
       // A host's own listener admits only that host's bridges for that host's sessions, with their tokens; decided before the local policy below, which is lenient for older local bridges.
-      const remote = isRemoteConn(conn) ? remoteRegisterGate(msg, conn.sourceHost, registry.get(sessionId)) : undefined
+      const pending = pendingSession(sessionId)
+      const remote = isRemoteConn(conn) ? remoteRegisterGate(msg, conn.sourceHost, registry.get(sessionId) ?? pending) : undefined
       if (remote && !remote.ok) {
         process.stderr.write(`daemon: bridge for ${sessionId} on ${conn.sourceHost} refused (${remote.reason})\n`)
         try { conn.socket.destroy() } catch {}
@@ -207,26 +206,7 @@ function answerBridgeMessage(conn: BridgeConn, msg: BridgeToDaemonMessage): void
         }
       }
 
-      // Only a Claude record carries a Claude session id; the Codex MCP sidecar registers here too.
-      if (info && engineProfile(info.engine).recordsClaudeSessionId) {
-        const resolved = claudeSessionId || discoverClaudeSessionId(info.tmuxName)
-        if (resolved) {
-          // Record the initial told conversation baseline before claudeSessionId is overwritten (e.g. if the bridge sent no id
-          // after /clear and discovery returned the new id), and never reset holdsToldConvId on later reconnects.
-          if (!info.holdsToldConvId) info.holdsToldConvId = info.claudeSessionId || resolved
-          info.claudeSessionId = resolved
-          registry.persist()
-
-          // Flow claudeSessionId to thread history
-          const thread = threadRegistry.get(info.threadId)
-          if (thread) {
-            const histEntry = thread.sessionHistory.find(h => h.sessionId === sessionId)
-            if (histEntry) histEntry.claudeSessionId = resolved
-            threadRegistry.persist()
-          }
-        }
-        if (sessionId !== 'main') logCorrelation(info)
-      }
+      // Claude session id recording runs inside finalizeBridgeRegistration for non-main sessions.
 
       // Codex MCP sidecars are control-plane clients. They may execute tools and
       // receive tool-surface updates, but must never replace the persistent
@@ -318,25 +298,24 @@ function answerBridgeMessage(conn: BridgeConn, msg: BridgeToDaemonMessage): void
           platform: PLATFORM,
         },
       })
-      // Reply guard: re-arm from queued user messages before the flush hands
-      // them over — the queue survives daemon restarts, the guard map doesn't.
-      notePendingFromQueue(sessionId, transport.messageQueues.get(sessionId))
-      if (info?.adapter && dropsNotificationsNow(info)) transport.settleThenFlush(sessionId, () => landsAsTurn(info.adapter!.turn(info, 0)))
-      else transport.flushQueue(sessionId)
-      dispatchReconnect(sessionId)
-      if (info && info.sessionType !== 'thread_guest') refreshSessionVisual(info.threadId)
       if (sessionId === 'main') {
+        notePendingFromQueue(sessionId, transport.messageQueues.get(sessionId))
+        transport.flushQueue(sessionId)
         const r = mainBridge.connect(mainHadOtherIncumbent, nowMs())
         if (r.kind === 'first') process.stderr.write('daemon: main bridge connected\n')
         else if (!r.throttled) process.stderr.write(formatReconnectLine(r) + '\n')
         emit('main:bridge-registered', {})
       } else if (info) {
+        const early = takeEarlyBridgeRegistered(sessionId)
         process.stderr.write(`daemon: bridge registered for session ${sessionId}\n`)
-        resumeIdleLimit(sessionId)
-        // A session is only reachable once its bridge is up, so this — not
-        // spawn — is the moment thread-scoped work can be handed to it.
-        emit('session:bridge-registered', { sessionId, threadId: info.threadId })
+        finalizeBridgeRegistration(sessionId, info, { claudeSessionId: claudeSessionId || early?.claudeSessionId, discover: discoverClaudeSessionId })
+      } else if (pending) {
+        // Defer queue flush, reconnect hooks, and tool push until registry.set() and Stage 5 verify pass.
+        noteEarlyBridgeRegistered(sessionId, claudeSessionId)
+        process.stderr.write(`daemon: early bridge registered for pending session ${sessionId} (deferring flush & tools)\n`)
       } else {
+        notePendingFromQueue(sessionId, transport.messageQueues.get(sessionId))
+        transport.flushQueue(sessionId)
         process.stderr.write(`daemon: stray bridge registered as ${sessionId} (no registry entry, no main tools)\n`)
       }
       break

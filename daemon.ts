@@ -31,8 +31,8 @@ import { socketServer, startBridgeServer } from './app/bridge-server.js'
 import { announceUnsavedTranscripts } from './app/protocol/save-and-strike.js'
 import { announceRestartComplete } from './app/commands/global.js'
 import { deliverWatchdogAlert } from './app/watchdog-alert.js'
-import { autoRecoverAfterBoot, bootRecoveryCandidate } from './app/recovery.js'
-import { startHosts, stopHosts } from './app/host-fleet.js'
+import { autoRecoverAfterBoot, autoRecoverHost, bootHandledHosts, bootRecoveryCandidate } from './app/recovery.js'
+import { setHostRecoveryHandler, startHosts, stopHosts } from './app/host-fleet.js'
 import { sendRecoveryReport, sendLateNote } from './app/recovery-report.js'
 import { backfillTargets } from './app/backfill-targets.js'
 import { backfillLastReplyIds, backfillArtifacts, startBackgroundBackfills } from './app/startup-backfills.js'
@@ -79,7 +79,7 @@ import { startSessionHealthPoll } from './app/session-health.js'
 import { markBootStep } from './infra/boot-step.js'
 import { afterGatewayUp } from './app/boot-after-gateway.js'
 import { startGoneCrashSweep, intervalClock } from './app/gone-crashes.js'
-import { resumeRuns } from './app/protocol/resume.js'
+import { resumeRuns, resumeWaitingRunsForHost } from './app/protocol/resume.js'
 import { bootDecisions } from './app/decisions.js'
 import { loadConfigProposals } from './app/config-proposals.js'
 import { nowMs } from './shared/clock.js'
@@ -335,26 +335,8 @@ export async function boot(): Promise<void> {
     process.exit(1)
   })
   loadHeld()
-  step('starting the gateway')
-  void startGateway(startupGapMs).then(() => afterGatewayUp({
-    startSlack: startSlackListener,
-    backfills: async () => {
-      await backfillLastReplyIds()
-      await backfillArtifacts()
-    },
-    recover: () => { step('auto-recovering sessions'); return autoRecoverAfterBoot(startupGapMs ?? undefined, undefined, lastHeartbeat) },
-    resumeRuns,
-    drainRestored,
-    startDecisions: bootDecisions,
-    startWaits: startWaitsClock,
-    releaseBootBackfill: () => gateway.bootBackfill?.release(),
-    log: line => process.stderr.write(line),
-  })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); step('running') })
-
-  // ---------------------------------------------------------------------------
-  // Background watchers, timers, and schedules
-  // ---------------------------------------------------------------------------
-
+  // Load hydra.toml and start the WSS host hub before connecting the gateway so
+  // remote hosts can attach before boot recovery runs. hydra-config.ts queues & retries alerts via retryHydraConfigAlert().
   step('loading hydra.toml')
   startHydraConfig({ alert: notifyOperator })
   // After the load: whether there is a second door is hydra.toml's to say.
@@ -374,6 +356,35 @@ export async function boot(): Promise<void> {
 
   step('starting the hosts')
   startHosts(currentHydraConfig().hosts ?? {}, currentHydraConfig().hostServer)
+
+  step('starting the gateway')
+  void startGateway(startupGapMs).then(() => afterGatewayUp({
+    startSlack: startSlackListener,
+    backfills: async () => {
+      await backfillLastReplyIds()
+      await backfillArtifacts()
+    },
+    recover: () => {
+      step('auto-recovering sessions')
+      return autoRecoverAfterBoot(startupGapMs ?? undefined, undefined, lastHeartbeat)
+        .finally(() => setHostRecoveryHandler(
+          name => autoRecoverHost(name, startupGapMs ?? undefined, lastHeartbeat),
+          bootHandledHosts(),
+          resumeWaitingRunsForHost,
+        ))
+    },
+    resumeRuns,
+    drainRestored,
+    startDecisions: bootDecisions,
+    startWaits: startWaitsClock,
+    releaseBootBackfill: () => gateway.bootBackfill?.release(),
+    log: line => process.stderr.write(line),
+  })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); step('running') })
+
+  // ---------------------------------------------------------------------------
+  // Background watchers, timers, and schedules
+  // ---------------------------------------------------------------------------
+
   step('starting the PR watcher')
   startPrWatcher({
     deliver: deliverToTarget,

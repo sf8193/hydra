@@ -61,6 +61,7 @@ test('handOff: the successor gets the predecessor (engine, fork ids, cwd, model)
       engine: 'claude',
       fork: { claudeSessionId: 'cl-abc', parentName: 'flint' },
       cwd: '/wt/flint',
+      host: LOCAL_HOST,
       model: 'claude-opus-5-5',
     })
   } finally {
@@ -92,6 +93,7 @@ test('predecessorOf: a Codex thread gives its thread id and home; no native id g
       engine: 'codex',
       fork: { codexThreadId: 'th-9', codexHomeName: 'reed-home', parentName: 'reed' },
       cwd: '/wt/reed',
+      host: LOCAL_HOST,
     })
     expect(predecessorOf(bare)).toBeUndefined()
   } finally {

@@ -8,6 +8,7 @@ import { registry, type Predecessor } from '../../sessions/registry.js'
 import { claudeEngine, engines } from '../../sessions/engine-instances.js'
 import { askForkArgv, askForkEnv, claudeForkProcess, forkFailureOutput } from '../../infra/claude-fork.js'
 import { getToolsForSession, isToolAllowed } from '../../sessions/tool-surface.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 import { codexStaticTools } from '../../engines/bridge-tools.js'
 import { buildHandoffPrompt } from '../../shared/prompts/session.js'
 import { ASK_PREDECESSOR_TIMEOUT_MS, CLAUDE_OAUTH_TOKEN_VAR } from '../../shared/constants.js'
@@ -69,7 +70,7 @@ test('dispatch hands the predecessor\'s plan, cwd, model and the timeout to its 
     const r = await executeTool('ask_predecessor', { question: 'why skip X?' }, 'ap-ask')
     expect(r.isError).toBeFalsy()
     expect(r.content[0].text).toBe('it was the flaky test')
-    expect(calls).toEqual([[claudePred.fork, '/wt/flint', 'why skip X?', ASK_PREDECESSOR_TIMEOUT_MS, 'claude-opus-5-5']])
+    expect(calls).toEqual([[{ ...claudePred.fork, host: LOCAL_HOST }, '/wt/flint', 'why skip X?', ASK_PREDECESSOR_TIMEOUT_MS, 'claude-opus-5-5']])
     expect(self).toBe(engines.claude)  // called as a method: an adapter's askFork may use this
     expect((await executeTool('ask_predecessor', { question: '  ' }, 'ap-ask')).isError).toBe(true)
     expect(calls.length).toBe(1)

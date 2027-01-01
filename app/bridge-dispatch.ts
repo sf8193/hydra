@@ -434,7 +434,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         const worktree = call.args.worktree
         const forkFromRaw = call.args.fork_from?.trim() || undefined
         if (forkFromRaw && worktree) throw new Error('fork_from cannot be combined with worktree — a fork runs where its source ran')
-        const source = forkFromRaw ? resolveForkSource(forkFromRaw, callerSessionId) : undefined
+        const source = forkFromRaw ? await resolveForkSource(forkFromRaw, callerSessionId) : undefined
         const readOnly = call.args.read_only === true
         const topic = worktree ? `worktree:${worktree} ${call.args.topic}` : call.args.topic
         const modelArg = call.args.model?.trim()
@@ -468,7 +468,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           result = await doSpawnSession(topic, call.args.chat_id, call.args.message_id, {
           ...(model ? { model } : {}),
           // The source's engine, which resolveForkSource has already checked can fork.
-          ...(source ? { forkFrom: source.fork, launchCwd: source.cwd, engine: source.engine } : {}),
+          ...(source ? { forkFrom: source.fork, launchCwd: source.cwd, engine: source.engine, host: source.host } : {}),
           ...(readOnly ? { disallowedTools: READ_ONLY_DISALLOWED_TOOLS } : {}),
           ...(phaseBudgetMs ? { phaseBudgetMs } : {}),
           ...(spawnMode.quiet ? { quiet: true } : {}),

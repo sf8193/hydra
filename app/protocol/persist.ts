@@ -1,4 +1,5 @@
 import { registry } from '../../sessions/registry.js'
+import { hosts } from '../../infra/host/pool.js'
 import { removeRunRecord, writeRunRecord, RUN_FILE_VERSION, type RunRecord } from '../../sessions/run-store.js'
 import { isTerminal, type ProtocolRun } from './state.js'
 import { nowMs } from '../../shared/clock.js'
@@ -27,7 +28,11 @@ export function snapshotRun(run: ProtocolRun): RunRecord {
     pendingFallback: run._pendingFallback,
     children: run.protocolChildren.size ? [...run.protocolChildren] : undefined,
     params: run.params,
-    participants: [...run.participants].map(([role, sessionId]) => ({ role, sessionId, claudeSessionId: registry.get(sessionId)?.claudeSessionId })),
+    participants: [...run.participants].map(([role, sessionId]) => {
+      const info = registry.get(sessionId)
+      const host = hosts.nameOf(info ?? registry.get(run.ownerSessionId) ?? {})
+      return { role, sessionId, claudeSessionId: info?.claudeSessionId, host }
+    }),
     decisions: run.decisions,
     strike: run.strike,
     stayInThread: run.stayInThread,

@@ -245,16 +245,26 @@ export type HostTask =
   | { kind: 'ask_fork'; claudeSessionId: string; cwd: string; question: string; model?: string; timeoutMs: number }
   | { kind: 'detect_pr'; cwd: string }
   | { kind: 'pre_handoff'; subject: HookSubject; letter: string | undefined }
+  | { kind: 'inspect_fork'; claudeSessionId: string; cwd?: string }
+  | { kind: 'cut_fork'; from: string; at: string; cwd: string; model?: string }
+  | { kind: 'drop_cut'; id: string }
+
+/** Why `inspect_fork` refused a conversation on the owning host's disk. */
+export type InspectForkErrorKind = 'no_transcript' | 'no_cwd' | 'cwd_missing'
 
 /**
  * `ask_fork`: the answer, or why there is none (a timeout, a failed or empty fork, a gone folder): data, not thrown (an unexpected bug still throws).
  * `detect_pr`: the PR's URL, or the text a person is shown. `pre_handoff`: the letter's absolute path; refused when the letter is missing or empty,
  * or the hook says no (a hook that gives no verdict is `ok`: it fails open).
+ * `inspect_fork`: transcript + cwd + trust state on the host's disk, or typed failure kind. `cut_fork`: new cut conversation id & timestamp. `drop_cut`: best-effort removal.
  */
 export type HostTaskAnswer = {
   ask_fork: { ok: true; text: string } | Refused
   detect_pr: DetectResult
   pre_handoff: PreHandoffAnswer
+  inspect_fork: { ok: true; cwd: string; trusted: boolean; claudeConfigDir: string } | { ok: false; kind: InspectForkErrorKind; reason: string }
+  cut_fork: { ok: true; id: string; at: string } | Refused
+  drop_cut: { ok: true }
 }
 
 /**

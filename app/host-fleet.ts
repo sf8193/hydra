@@ -3,6 +3,7 @@ import { PLATFORM, STATE_DIR } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { daemonIdFor, WsHost, WsHostHub, type WsHostHubOptions } from '../infra/host/ws-host.js'
 import { registry } from '../sessions/registry.js'
+import { requeueRemoteGuestKill, takePendingRemoteGuestKills } from '../sessions/run-store.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import type { HostName } from '../shared/host-protocol.js'
 import { checkSessionDeath, serveBridgeConnection } from './bridge-server.js'
@@ -22,9 +23,70 @@ export function reconcileReturned(name: HostName): void {
   for (const s of waiting) checkSessionDeath(s.sessionId).catch(err => process.stderr.write(`daemon: death check of ${s.sessionId} failed: ${err}\n`))
 }
 
-/** Marks `name` as answering; runs `reconcileReturned` only on absent → present. */
+/** Stops remote orphan guests whose kills were deferred during synchronous boot load until `name` answered. */
+export function drainPendingRemoteGuestKills(name: HostName): void {
+  const due = takePendingRemoteGuestKills(name)
+  if (due.length === 0) return
+  process.stderr.write(`daemon: host ${name} is answering: stopping ${due.length} orphan remote guest(s)\n`)
+  for (const g of due) {
+    // Skip if a live session has since reused the same (host, tmuxName).
+    if ([...registry.values()].some(s => hosts.nameOf(s) === g.host && s.tmuxName === g.tmuxName && occupancy(s) !== 'dead')) continue
+    void hosts.of(g).stop(g.tmuxName).then(outcome => {
+      if (outcome === 'stopped') return
+      process.stderr.write(`daemon: orphan remote guest ${g.tmuxName} on ${name}: stop returned "${outcome}" (re-queued for next connect)\n`)
+      requeueRemoteGuestKill(g)
+    }, err => {
+      process.stderr.write(`daemon: failed to stop orphan remote guest ${g.tmuxName} on ${name}: ${err}\n`)
+      requeueRemoteGuestKill(g)
+    })
+  }
+}
+
+let hostRecoveryHandler: ((name: HostName) => Promise<void>) | undefined
+let hostResumeRunsHandler: ((name: HostName) => Promise<void>) | undefined
+const pendingHosts = new Set<HostName>()
+const bootRecoveryDone = new Set<HostName>()
+
+const runResumeRuns = (name: HostName) =>
+  hostResumeRunsHandler && void hostResumeRunsHandler(name).catch(err => process.stderr.write(`daemon: host ${name} run resume failed: ${err instanceof Error ? err.message : err}\n`))
+
+function runHostRecovery(name: HostName): void {
+  if (!hostRecoveryHandler || bootRecoveryDone.has(name)) return
+  bootRecoveryDone.add(name)
+  void hostRecoveryHandler(name).catch(err => process.stderr.write(`daemon: host ${name} recovery failed: ${err instanceof Error ? err.message : err}\n`))
+}
+
+function markDisconnected(name: HostName): void {
+  answering.delete(name)
+  pendingHosts.delete(name)
+}
+
+/** Binds post-gateway run-resume (every reconnect) and one-shot boot recovery per host, draining queued work. */
+export function setHostRecoveryHandler(
+  fn: (name: HostName) => Promise<void>,
+  alreadyHandled?: ReadonlySet<HostName>,
+  onResumeRuns?: (name: HostName) => Promise<void>,
+): void {
+  hostRecoveryHandler = fn
+  hostResumeRunsHandler = onResumeRuns
+  if (alreadyHandled) for (const name of alreadyHandled) bootRecoveryDone.add(name)
+  for (const name of [...pendingHosts]) {
+    pendingHosts.delete(name)
+    reconcileReturned(name)
+    runResumeRuns(name)
+    runHostRecovery(name)
+  }
+}
+
+/** Marks `name` as answering; drains orphan kills, reconciles & resumes waiting runs once gateway is up, and runs boot recovery once per host. */
 function markAnswering(name: HostName): void {
-  if (!answering.has(name)) { answering.add(name); reconcileReturned(name) }
+  if (answering.has(name)) return
+  answering.add(name)
+  drainPendingRemoteGuestKills(name)
+  if (!hostRecoveryHandler) { pendingHosts.add(name); return }
+  reconcileReturned(name)
+  runResumeRuns(name)
+  runHostRecovery(name)
 }
 
 /** One snapshot of every declared host: the reading placement ranks by, and, for a host that came back, the reconcile. */
@@ -34,7 +96,7 @@ export async function observeHosts(): Promise<void> {
       await host.snapshot()
     } catch (err) {
       process.stderr.write(`daemon: host ${name} snapshot failed: ${err instanceof Error ? err.message : String(err)}\n`)
-      answering.delete(name)
+      markDisconnected(name)
       return
     }
     markAnswering(name)
@@ -78,7 +140,7 @@ export function startHosts(
     daemonId,
     onBridgeOpen: (host, sock) => serveBridgeConnection(sock, host),
     onHostConnected: markAnswering,
-    onHostDisconnected: name => { answering.delete(name) },
+    onHostDisconnected: markDisconnected,
   })
   stops.push(() => hub.stop())
   process.stderr.write(`daemon: WSS host hub listening on ${hostServer.hostname}:${hub.port}/ws (${remote.length} host(s))\n`)
@@ -101,4 +163,8 @@ const stops: Array<() => void> = []
 export function stopHosts(): void {
   for (const stop of stops.splice(0)) stop()
   answering.clear()
+  pendingHosts.clear()
+  bootRecoveryDone.clear()
+  hostRecoveryHandler = undefined
+  hostResumeRunsHandler = undefined
 }

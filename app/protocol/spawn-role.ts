@@ -1,4 +1,5 @@
 import { registry } from '../../sessions/registry.js'
+import { hosts } from '../../infra/host/pool.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
 import type { Modifier, SeedModifier } from '../../protocols/modifiers.js'
 import { runnerLifecycle, type ProtocolRun } from './state.js'
@@ -15,6 +16,8 @@ export async function spawnRole(run: ProtocolRun, role: string, params: Record<s
     ...params,
   }
 
+  const owner = registry.get(run.ownerSessionId)
+  const ownerHost = owner ? hosts.nameOf(owner) : undefined
   const model = (params.model as string) ?? undefined
   const engine = (params.engine as ProviderId | undefined) ?? undefined
   const result = await runnerLifecycle.doSpawnSession(`${run.protocol.display} ${run.protocol.roles[role]} (${run.rounds} rounds)`, undefined, undefined, {
@@ -22,7 +25,8 @@ export async function spawnRole(run: ProtocolRun, role: string, params: Record<s
     joinThread: run.threadId,
     sessionType: 'thread_guest',
     model,
-    inheritedLabel: registry.get(run.ownerSessionId)?.label,
+    inheritedLabel: owner?.label,
+    ...(ownerHost && { host: ownerHost }),
     ...(engine && { engine }),
     promptBuilder: (sessionId, tmuxName) => {
       let seed = run.protocol.seed(role, { ...ctx, name: tmuxName, sessionId, protocol: run.protocol }) ?? `You are ${tmuxName}, the ${role}.`

@@ -7,6 +7,9 @@ import { claimUsesWorktree, real } from '../infra/worktree-manager.js'
 import type { AuditItem, HostName, WorktreeClaim } from '../shared/host-protocol.js'
 import { confinedToWorkdir } from '../sessions/tool-surface.js'
 
+const normRemote = (p: string): string => p.replace(/\/+$/, '') || '/'
+export const pathResolverFor = (host: HostName): ((p: string) => string) => host === hosts.localName ? real : normRemote
+
 /** adopt_worktree: record the folder against the calling session. git, not the caller, says what the folder is (the host's `adopt`), so a wrong path is refused. */
 export async function adoptWorktree(sessionId: string | undefined, path: string): Promise<string> {
   const info = sessionId ? registry.get(sessionId) : undefined
@@ -14,14 +17,15 @@ export async function adoptWorktree(sessionId: string | undefined, path: string)
   const found = await hosts.of(info).worktree({ kind: 'adopt', path })
   if (!found.ok) throw new Error(found.reason)
   const wt = found.worktree
-  if (info.worktree && real(info.worktree.path) === wt.path) throw new Error(`${wt.path} is this session's own worktree, which hydra already tracks`)
+  const resolvePath = pathResolverFor(hosts.nameOf(info))
+  if (info.worktree && resolvePath(info.worktree.path) === wt.path) throw new Error(`${wt.path} is this session's own worktree, which hydra already tracks`)
   // A folder another record names (a live session's, or one that ended and may be resumed) is not this session's to take, and one
   // older than this session was not made by it: a mistaken or hostile call must not hand B the folder A uses.
   const users = await sessionsNaming(wt.path, info)
   if (users.length) throw new Error(`${wt.path} is already named by session ${users.join(', ')}`)
   if (wt.birthtimeMs < info.createdAt) throw new Error(`${wt.path} is older than this session, so it did not make it`)
   // The same path again replaces its entry: the branch or the folder may be new.
-  info.adoptedWorktrees = [...(info.adoptedWorktrees ?? []).filter(w => real(w.path) !== wt.path), wt]
+  info.adoptedWorktrees = [...(info.adoptedWorktrees ?? []).filter(w => resolvePath(w.path) !== wt.path), wt]
   registry.persist()
   return `adopted ${wt.path} (branch ${wt.branch})`
 }
@@ -35,6 +39,9 @@ export async function adoptWorktree(sessionId: string | undefined, path: string)
  * Only sessions on `host` count: the same path string on another machine is another folder.
  */
 export function sessionsUsing(host: HostName, path: string, self: SessionInfo | undefined, { liveOnly }: { liveOnly?: boolean } = {}): SessionInfo[] {
+  const isLocal = host === hosts.localName
+  const resolvePath = pathResolverFor(host)
+  const isStale = isLocal ? undefined : () => null
   return [...registry.values()].filter(s => {
     if (s === self || hosts.nameOf(s) !== host) return false
     const live = occupancy(s) !== 'dead'
@@ -42,7 +49,7 @@ export function sessionsUsing(host: HostName, path: string, self: SessionInfo | 
       ownPath: s.worktree?.path,
       cwd: live ? s.sessionMetadata?.cwd : undefined,
       adopted: s.adoptedWorktrees,
-    }, path)
+    }, path, resolvePath, isStale)
   })
 }
 
@@ -58,9 +65,11 @@ export async function sessionsNaming(path: string, self: SessionInfo, opts: { li
  * when none of them can hold it. Null when no other live session uses it: kill removes it if no work is at risk.
  */
 export function worktreeSuccession(wt: SessionWorktree, self: SessionInfo): { kept: string; heir?: SessionInfo } | null {
-  const users = sessionsUsing(hosts.nameOf(self), wt.path, self, { liveOnly: true })
+  const host = hosts.nameOf(self)
+  const users = sessionsUsing(host, wt.path, self, { liveOnly: true })
   if (!users.length) return null
-  const mayHold = (s: SessionInfo) => s.worktree ? real(s.worktree.path) === real(wt.path) : !confinedToWorkdir(s)
+  const resolvePath = pathResolverFor(host)
+  const mayHold = (s: SessionInfo) => s.worktree ? resolvePath(s.worktree.path) === resolvePath(wt.path) : !confinedToWorkdir(s)
   return { kept: workingIn(users), heir: users.find(mayHold) }
 }
 

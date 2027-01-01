@@ -1,11 +1,12 @@
 import { spawn } from 'child_process'
 import { randomUUID } from 'crypto'
-import { existsSync, readFileSync, rmSync } from 'fs'
+import { basename, dirname } from 'path'
+import { existsSync, openSync, readFileSync, readSync, closeSync, rmSync } from 'fs'
 import { SESSION_IDENTITY_VARS, scrubbedSpawnEnv } from '../shared/spawn-env.js'
 import type { HostTaskAnswer } from '../shared/host-protocol.js'
 import { claudeConfigDir } from '../shared/constants.js'
 import { claudeSignIn, signInEnv } from './claude-signin.js'
-import { transcriptPathFor } from './usage.js'
+import { projectDirName, transcriptPathFor } from './usage.js'
 
 // One-shot forks: the read-only one behind ask_predecessor, run by the host (check-owners: host tasks), and the cut behind "Fork from here".
 
@@ -77,7 +78,36 @@ export async function runFork(args: string[], cwd: string, timeoutMs: number): P
 }
 
 /** A long conversation is sent whole once. */
-const CUT_TIMEOUT_MS = 180_000
+export const CUT_TIMEOUT_MS = 180_000
+
+const LAUNCH_CWD_HEAD_BYTES = 256 * 1024
+
+/**
+ * The directory a Claude session was launched from, read from its transcript: the first
+ * recorded cwd whose project-dir name matches the dir the transcript lives in. `--resume`
+ * looks transcripts up by that dir, and a session forked into a worktree was launched
+ * from SPAWN_CWD, not from its worktree.
+ */
+export function claudeLaunchCwd(claudeSessionId: string): string | undefined {
+  const path = transcriptPathFor(claudeSessionId)
+  if (!path) return undefined
+  const dir = basename(dirname(path))
+  let head: string
+  try {
+    const fd = openSync(path, 'r')
+    try {
+      const buf = Buffer.alloc(LAUNCH_CWD_HEAD_BYTES)
+      head = buf.toString('utf8', 0, readSync(fd, buf, 0, buf.length, 0))
+    } finally { closeSync(fd) }
+  } catch { return undefined }
+  for (const line of head.split('\n')) {
+    try {
+      const cwd = (JSON.parse(line) as { cwd?: unknown }).cwd
+      if (typeof cwd === 'string' && projectDirName(cwd) === dir) return cwd
+    } catch {}  // blank, or the truncated last line
+  }
+  return undefined
+}
 
 /** The one run that writes a shorter conversation: no tools, hooks or MCP servers, so it does nothing and registers as nothing. */
 const cutArgv = (from: string, at: string, id: string, model?: string): string[] => [

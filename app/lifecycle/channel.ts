@@ -1,6 +1,6 @@
 import { preApproveClaudeTrust as trustFolders } from '../../infra/claude-trust.js'
-import { existsSync, openSync, readSync, closeSync } from 'fs'
-import { basename, dirname, resolve } from 'path'
+import { existsSync } from 'fs'
+import { resolve } from 'path'
 import { CLAUDE_CONFIG, gateway } from '../../infra/config.js'
 import { hosts } from '../../infra/host/pool.js'
 import { authorityId, registry, threadRegistry } from '../../sessions/registry.js'
@@ -12,9 +12,15 @@ import type { EngineAdapter, ResumeContinuation } from '../../engines/engine-ada
 import { DECISION_TOOL_NAMES, type ToolBase } from '../../shared/constants.js'
 import { decisionsEnabled } from '../../infra/hydra-config.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
-import { projectDirName, transcriptPathFor } from '../../infra/usage.js'
+import { transcriptPathFor } from '../../infra/usage.js'
+import { claudeLaunchCwd } from '../../infra/claude-fork.js'
 import { answeredAt } from '../../infra/home-status.js'
 import { channelListen, defaultListenOf } from '../../sessions/access.js'
+import { takeEarlyBridgeRegistered } from '../../sessions/cli-caller.js'
+import { transport } from '../../sessions/bridge-transport.js'
+import { pushToolSurface } from '../../sessions/tool-surface.js'
+import { discoverClaudeSessionId } from '../../engines/claude-engine.js'
+import { finalizeBridgeRegistration } from '../bridge-finalize.js'
 
 // ---------------------------------------------------------------------------
 // Channel resolution — determines where to create a new thread
@@ -181,33 +187,16 @@ export function nextResumeCount(sessions: Iterable<SessionInfo>, resume: ResumeC
 
 
 
-const LAUNCH_CWD_HEAD_BYTES = 256 * 1024
+export { claudeLaunchCwd }
 
-/**
- * The directory a Claude session was launched from, read from its transcript: the first
- * recorded cwd whose project-dir name matches the dir the transcript lives in. `--resume`
- * looks transcripts up by that dir, and a session forked into a worktree was launched
- * from SPAWN_CWD, not from its worktree.
- */
-export function claudeLaunchCwd(claudeSessionId: string): string | undefined {
-  const path = transcriptPathFor(claudeSessionId)
-  if (!path) return undefined
-  const dir = basename(dirname(path))
-  let head: string
-  try {
-    const fd = openSync(path, 'r')
-    try {
-      const buf = Buffer.alloc(LAUNCH_CWD_HEAD_BYTES)
-      head = buf.toString('utf8', 0, readSync(fd, buf, 0, buf.length, 0))
-    } finally { closeSync(fd) }
-  } catch { return undefined }
-  for (const line of head.split('\n')) {
-    try {
-      const cwd = (JSON.parse(line) as { cwd?: unknown }).cwd
-      if (typeof cwd === 'string' && projectDirName(cwd) === dir) return cwd
-    } catch {}  // blank, or the truncated last line
-  }
-  return undefined
+/** Flush post-register side effects once if a fast bridge (e.g. remote) registered before registry.set(). */
+export function flushEarlyBridge(sessionId: string, adapter: EngineAdapter): void {
+  const early = takeEarlyBridgeRegistered(sessionId)
+  if (!early || !transport.get(sessionId)) return
+  const info = registry.get(sessionId)
+  if (!info) return
+  if (adapter.channel === 'bridge') pushToolSurface(sessionId)
+  finalizeBridgeRegistration(sessionId, info, { claudeSessionId: early.claudeSessionId, discover: discoverClaudeSessionId })
 }
 
 /** What it takes to fork info after it is gone, or undefined when its engine has no native id to fork. */
@@ -215,11 +204,13 @@ export function predecessorOf(info: SessionInfo): Predecessor | undefined {
   // Still alive here, so a missing native id can be learned from the running session.
   const fork = resolveEngine(info.engine).recoveryPlan(info, { discover: true }).fork
   if (!fork) return undefined
-  const cwd = (fork.claudeSessionId ? claudeLaunchCwd(fork.claudeSessionId) : undefined)
-    ?? info.worktree?.path ?? info.sessionMetadata?.cwd ?? process.env.SPAWN_CWD
+  const host = hosts.nameOf(info)
+  const isLocal = host === hosts.localName
+  const cwd = (fork.claudeSessionId && isLocal ? claudeLaunchCwd(fork.claudeSessionId) : undefined)
+    ?? info.launchCwd ?? info.worktree?.path ?? info.sessionMetadata?.cwd ?? (isLocal ? process.env.SPAWN_CWD : undefined)
   if (!cwd) return undefined
   const model = info.sessionMetadata?.model
-  return { engine: info.engine ?? 'claude', fork, cwd, ...(model ? { model } : {}) }
+  return { engine: info.engine ?? 'claude', fork, cwd, host, ...(model ? { model } : {}) }
 }
 
 // read_only: blocks Claude's file-editing tools. Bash remains, so it is a guard, not a sandbox.

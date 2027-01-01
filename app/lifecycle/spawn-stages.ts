@@ -40,8 +40,9 @@ import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/ancho
 import { hosts } from '../../infra/host/pool.js'
 import type { HostName } from '../../shared/host-protocol.js'
 import { real } from '../../infra/worktree-manager.js'
-import { worktreeClaimsFor } from '../session-worktrees.js'
-import { buildWorktreePromptAppend, carryOver, claudeLaunchCwd, handoffArrival, nextResumeCount, preApproveClaudeTrust, resolveForkSpawnCwd, resolveSpawnChannel } from './channel.js'
+import { hasEarlyBridgeRegistered } from '../../sessions/cli-caller.js'
+import { pathResolverFor, worktreeClaimsFor } from '../session-worktrees.js'
+import { buildWorktreePromptAppend, carryOver, flushEarlyBridge, handoffArrival, nextResumeCount, preApproveClaudeTrust, resolveForkSpawnCwd, resolveSpawnChannel } from './channel.js'
 import { killSession, restoreIfNotStarted } from './kill.js'
 
 /** Tells a thread why a start was refused, at most once a minute per cause (threadNotices): a revive tries three tiers, each refused for the same cause. */
@@ -151,6 +152,8 @@ export type ResolvedThread = {
   respawnCount: number
   resumeCount: number
   chatId?: string
+  /** Deferred kill of an existing dead occupant until Stage 2, placement, and local preconditions pass. */
+  pendingReplace?: { existing: SessionInfo; opts: Parameters<typeof killSession>[2] }
 }
 
 export type SpawnOriginType = 'spawn' | 'fork' | 'handoff' | 'resurrect'
@@ -192,6 +195,7 @@ export async function resolveOrCreateThread(
   }
 
   let respawnCount = 0
+  let pendingReplace: ResolvedThread['pendingReplace']
   const resumeCount = resume ? nextResumeCount(registry.values(), resume) : 0
   if (isJoin) {
     // Nothing is made yet, and nothing can be: a guest cannot join a thread the gateway cannot address.
@@ -234,7 +238,7 @@ export async function resolveOrCreateThread(
           carry.artifacts ??= existing.artifacts
           carry.contextLinks ??= existing.contextLinks
           carry.description ??= existing.description
-          await killSession(existing, 'replaced by new spawn', { ended: 'killed by hydra', keepScratch: isResume || !!opts?.forkFrom, keepWatches: true })
+          pendingReplace = { existing, opts: { ended: 'killed by hydra', keepScratch: isResume || !!opts?.forkFrom } }
         }
       }
     }
@@ -302,7 +306,7 @@ export async function resolveOrCreateThread(
   // A rehomed start (rehomedFrom) replaces the record that stored the unaddressable id, in the thread it now makes.
   if ((rehomedFrom ?? threadId) && !isJoin) {
     const existingId = registry.getByThread((rehomedFrom ?? threadId)!)
-    if (existingId) {
+    if (existingId && existingId !== pendingReplace?.existing.sessionId) {
       const existing = registry.get(existingId)
       if (existing) {
         if (occupied(occupancy(existing))) {
@@ -343,7 +347,7 @@ export async function resolveOrCreateThread(
         if (!carry.reuseWorktree && opts?.preserveWorktree && existing.worktree && !worktreeTarget) carry.reuseWorktree = existing.worktree
         // Worktrees the session made itself go to its successor whatever happens to its own worktree: carried here, kept by the kill.
         carry.adoptedWorktrees ??= existing.adoptedWorktrees
-        await killSession(existing, 'replaced by new spawn', { skipWorktreeDestroy: !!opts?.preserveWorktree, keepMade: true, keepScratch: isResume || !!opts?.forkFrom, keepWatches: true })
+        pendingReplace = { existing, opts: { skipWorktreeDestroy: !!opts?.preserveWorktree, keepMade: true, keepScratch: isResume || !!opts?.forkFrom } }
       }
     }
     if (!anchorMessageId && threadId) {
@@ -373,6 +377,7 @@ export async function resolveOrCreateThread(
   return {
     threadId: threadId!, anchorMessageId, anchorChannelId, parentChannelId,
     hydraMadeThread, ownerSpawnsInto, rehomedFrom, respawnCount, resumeCount, chatId,
+    ...(pendingReplace && { pendingReplace }),
   }
 }
 
@@ -438,6 +443,11 @@ export async function resolveSpawnPolicy(params: {
   return { policy, restrictedPolicy, writeConfinedPolicy, kickoffHash, sessionName }
 }
 
+/** Executes a deferred Stage-1 replacement kill after Stage 2, placement, and local preconditions pass. */
+export async function replaceDeadOccupant(pending: NonNullable<ResolvedThread['pendingReplace']>): Promise<void> {
+  await killSession(pending.existing, 'replaced by new spawn', { ...pending.opts, keepWatches: true })
+}
+
 /** Stage 3 of doSpawnSession: enforce restricted/write-confined workdir checks and resolve effectiveCwd, launchCwd, and git worktree. */
 export async function prepareSpawnWorkspace(params: {
   threadId: string
@@ -453,8 +463,10 @@ export async function prepareSpawnWorkspace(params: {
   opts: SpawnOpts | undefined
 }): Promise<{ spawnCwd: string; effectiveCwd: string; launchCwd?: string; worktree?: SessionWorktree }> {
   const { threadId, tmuxName, sessionName, continuing, worktreeTarget, reuseWorktree, restrictedPolicy, writeConfinedPolicy, opts } = params
-  const spawnCwd = process.env.SPAWN_CWD
-  if (!spawnCwd) throw new Error('SPAWN_CWD env var is required -- set it to the working directory for spawned sessions')
+  const host = params.host ?? hosts.localName
+  const isLocal = host === hosts.localName
+  const spawnCwd = process.env.SPAWN_CWD ?? ''
+  if (isLocal && !spawnCwd) throw new Error('SPAWN_CWD env var is required -- set it to the working directory for spawned sessions')
 
   let worktree: SessionWorktree | undefined
   let effectiveCwd = spawnCwd
@@ -509,21 +521,14 @@ export async function prepareSpawnWorkspace(params: {
   }
   if (launchCwd) {
     // A fork (and its resume) must start where its source started, or --resume can't find the transcript.
-    if (!existsSync(launchCwd)) throw new Error(`cannot fork: the source's launch directory ${launchCwd} no longer exists`)
+    if (isLocal && !existsSync(launchCwd)) throw new Error(`cannot fork: the source's launch directory ${launchCwd} no longer exists`)
     effectiveCwd = launchCwd
-    // A conversation brought from another config dir has no trust here: Claude's dialog would hold the resume.
-    preApproveClaudeTrust([launchCwd], 'launch dir')
+    if (isLocal) preApproveClaudeTrust([launchCwd], 'launch dir')
     // A resume holds the worktree it was handed, wherever its conversation was launched. A fork that took over its source's (kill.ts) launched inside it.
-    if (reuseWorktree && (opts?.resumeFrom || real(launchCwd) === real(reuseWorktree.path) || real(launchCwd).startsWith(real(reuseWorktree.path) + '/'))) worktree = reuseWorktree
+    const resolvePath = pathResolverFor(host)
+    if (reuseWorktree && (opts?.resumeFrom || resolvePath(launchCwd) === resolvePath(reuseWorktree.path) || resolvePath(launchCwd).startsWith(resolvePath(reuseWorktree.path) + '/'))) worktree = reuseWorktree
   } else if (reuseWorktree) {
-    // Recovery adopts the dead session's worktree in place. reviveThread (resolveWorktree) has
-    // already resolved availability (reattached the dir, or refused) BEFORE this cascade — so the
-    // dir is expected to exist here. If it doesn't (sub-second race: removed between that
-    // check and now), throw rather than fall back to spawnCwd: a recovered autonomous agent
-    // must never run in the shared main checkout, and a live record whose worktree isn't
-    // there would let a later non-recovery kill `branch -D` the branch. The throw fails this
-    // tier; restoreIfNotStarted puts the dead record back, for a later revive to retry.
-    if (!existsSync(reuseWorktree.path)) {
+    if (isLocal && !existsSync(reuseWorktree.path)) {
       throw new Error(`worktree ${reuseWorktree.path} unavailable at spawn (branch ${reuseWorktree.branch} preserved) — deferring recovery`)
     }
     worktree = reuseWorktree
@@ -543,13 +548,9 @@ export async function prepareSpawnWorkspace(params: {
     worktree = wtRes.worktree
     effectiveCwd = wtRes.worktree.path
   } else if (opts?.cwd) {
-    // A specialist's workdir (checked at the top too: the folder can go away after hydra.toml loaded). It is also
-    // the launch dir, recorded on the session, so a resume or fork of it starts here, where its transcript is filed.
     effectiveCwd = opts.cwd
     launchCwd = opts.cwd
-    // The operator chose this folder in hydra.toml; without this a first launch there waits on Claude's trust dialog.
-    // Never a whole home folder or the disk (claudeTrustKeys skips them; the loader warns about them).
-    preApproveClaudeTrust([opts.cwd], `workdir ${opts.cwd}`)
+    if (isLocal) preApproveClaudeTrust([opts.cwd], `workdir ${opts.cwd}`)
   }
 
   return { spawnCwd, effectiveCwd, launchCwd, worktree }
@@ -696,9 +697,10 @@ export function recordAndAnnounceSpawn(params: {
 
   if (phaseBudgetMs) startPhaseBudget(sessionId)
   if (opts?.ephemeral) resumeIdleLimit(sessionId)
-  // A bridge that registered before the record existed was given the tools of an unknown session: no predecessor, no checklist.
-  if (carry.predecessor && adapter.channel === 'bridge') pushToolSurface(sessionId)
-  else if (adapter.channel === 'bridge') pushChangedToolSurfaces()
+  // Record the initial spawn before flushEarlyBridge so history receives early claudeSessionId and tools are pushed once.
+  const deferPush = adapter.channel === 'bridge' && hasEarlyBridgeRegistered(sessionId)
+  if (carry.predecessor && adapter.channel === 'bridge' && !deferPush) pushToolSurface(sessionId)
+  else if (adapter.channel === 'bridge' && !deferPush) pushChangedToolSurfaces()
   // Thread ownership: setThread claims the thread for message routing. Only the
   // thread OWNER calls setThread — join members (protocol critics, guest agents)
   // use addMember and must never touch the mapping, or they'd hijack routing.
@@ -752,7 +754,7 @@ export function recordAndAnnounceSpawn(params: {
       claudeSessionId: launched.identity.claudeSessionId,
       codexThreadId: launched.identity.codexThreadId,
       codexHomeName: launched.identity.codexHomeName,
-      engine,
+      engine, host: registry.get(sessionId)?.host,
       ...(policy && { policy }),
       ...(kickoffHash !== undefined && { kickoffHash }),
       ...(carry.conversation && { conversation: carry.conversation }),
@@ -762,6 +764,7 @@ export function recordAndAnnounceSpawn(params: {
     })
     if (rehomedFrom) threadRegistry.markEndSeen(rehomedFrom)   // its successor sits in another thread, so no newer entry there takes its crash off the board
   }
+  flushEarlyBridge(sessionId, adapter)
 
   // A quiet start (a private protocol helper, a relaunch for the tools) announces nothing: no spawn line, no change to the thread's title.
   if (opts?.quiet) return

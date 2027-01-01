@@ -23,7 +23,10 @@ describe('fork from an earlier turn', () => {
     try {
       await forkFrom('web-1', '5', 'sam', {
         ...forkDeps, records: () => [{ sessionId: 'old', claudeSessionId: 'c' }, { sessionId: 'new', claudeSessionId: 'c' }] as any,
-        engine: () => ({ chat: () => ({ messages: [message] }) }) as any, launchCwd: () => '/w', cut: async () => ({ id: 'cut', at: AT }),
+        engine: () => ({ chat: () => ({ messages: [message] }) }) as any,
+        inspect: async () => ({ ok: true as const, cwd: '/w', trusted: true, claudeConfigDir: '/c' }),
+        cut: async () => ({ ok: true as const, id: 'cut', at: AT }),
+        discardCut: async () => ({ ok: true as const }),
         spawn: async (...args) => { spawned.push(args); return { threadId: 'web-2' } as any },
       })
       expect([spawned[0]![1], (spawned[0]![3] as any).disallowedTools]).toEqual(['dm', ['Edit']])

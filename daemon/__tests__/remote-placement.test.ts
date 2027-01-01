@@ -1,0 +1,430 @@
+// Step 4 regression tests: fast remote bridge race, confined placement, critic co-location,
+// host persistence (history / predecessor / protocol runs), remote fork tasks, remote worktree
+// path normalization, deferred remote guest kills, and host-scoped boot recovery.
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { EventEmitter } from 'events'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { __test as bridgeServerTest } from '../../app/bridge-server.js'
+import { drainPendingRemoteGuestKills, observeHosts, setHostRecoveryHandler, stopHosts } from '../../app/host-fleet.js'
+import { predecessorOf } from '../../app/lifecycle/channel.js'
+import { recordAndAnnounceSpawn, prepareSpawnWorkspace } from '../../app/lifecycle/spawn-stages.js'
+import { choosePlacement, hostForSpawn, PENDING_SPAWN_MB } from '../../app/placement.js'
+import { snapshotRun } from '../../app/protocol/persist.js'
+import { resumeRuns, resumeWaitingRunsForHost } from '../../app/protocol/resume.js'
+import { spawnRole } from '../../app/protocol/spawn-role.js'
+import { runnerLifecycle, runs, sessionToRun, threadToRun, type ProtocolRun } from '../../app/protocol/state.js'
+import { _resetRecoveryDeps, _setRecoveryDeps, autoRecoverAfterBoot, autoRecoverHost, bootHandledHosts } from '../../app/recovery.js'
+import { sessionsUsing, worktreeSuccession } from '../../app/session-worktrees.js'
+import { forkDeps, forkFrom } from '../../app/web-fork.js'
+import { ClaudeEngine } from '../../engines/claude-engine.js'
+import { gateway, STATE_DIR } from '../../infra/config.js'
+import { on } from '../../infra/event-bus.js'
+import { hosts, type DeclaredHost } from '../../infra/host/pool.js'
+import reviewProto from '../../protocols/review.js'
+import { transport, type BridgeConn } from '../../sessions/bridge-transport.js'
+import { clearPendingSessionToken, issueSessionToken, notePendingSessionToken } from '../../sessions/cli-caller.js'
+import { engines } from '../../sessions/engine-instances.js'
+import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
+import { keepGuest, removeRunRecord, RUN_FILE_VERSION, takePendingRemoteGuestKills, writeRunRecord } from '../../sessions/run-store.js'
+import { getToolsForSession, isToolAllowed, noteDeclaredRestrictions, predecessorAsker } from '../../sessions/tool-surface.js'
+import { LOCAL_HOST, type HostName } from '../../shared/host-protocol.js'
+import { decodeRpcRequest, decodeRpcValue } from '../../shared/host-wire.js'
+import { nowMs } from '../../shared/clock.js'
+import './arm-gate.js'
+
+const MINI = 'mini-s4' as HostName
+const OTHER = 'mini-s4b' as HostName
+
+function fakeConn(sourceHost: HostName): BridgeConn {
+  const ee = new EventEmitter()
+  const sock = Object.assign(ee, {
+    destroyed: false,
+    writableEnded: false,
+    write: () => true,
+    end() { this.writableEnded = true; ee.emit('end') },
+    destroy() { this.destroyed = true; ee.emit('end') },
+  })
+  return { sessionId: '', socket: sock as never, buf: '', sourceHost }
+}
+
+function seedSession(id: string, over: Partial<SessionInfo> = {}): SessionInfo {
+  const info = {
+    sessionId: id,
+    tmuxName: `${id}-tmux`,
+    threadId: `${id}-thread`,
+    topic: 'test',
+    engine: 'claude',
+    adapter: engines.claude,
+    sessionType: 'thread_owner',
+    createdAt: nowMs(),
+    lastActive: nowMs(),
+    listening: false,
+    ...over,
+  } as unknown as SessionInfo
+  registry.set(id, info)
+  return info
+}
+
+function cleanState(ids: string[], threads: string[], runIds: string[] = []): void {
+  for (const id of ids) {
+    registry.delete(id)
+    transport.bridges.delete(id)
+    clearPendingSessionToken(id)
+    sessionToRun.delete(id)
+  }
+  for (const th of threads) {
+    threadRegistry.threads.delete(th)
+    threadToRun.delete(th)
+  }
+  for (const rid of runIds) {
+    runs.delete(rid)
+    removeRunRecord(rid)
+  }
+}
+
+afterEach(() => {
+  hosts.configure([])
+  stopHosts()
+  _resetRecoveryDeps()
+  takePendingRemoteGuestKills(MINI)
+  takePendingRemoteGuestKills(OTHER)
+})
+
+describe('Step 4: placement & fast remote bridge race', () => {
+  // Guards: confined specialists spilling onto a remote host with more RAM, or explicit host pins being ignored.
+  test('confined placement stays local; explicit opts.host pins and refuses non-remote engines on remote owners', () => {
+    const fleet = [
+      { name: LOCAL_HOST, freeRamMB: 1024, sessions: 0, pending: 0, reachable: true },
+      { name: MINI, freeRamMB: 64 * 1024, sessions: 0, pending: 0, reachable: true },
+    ]
+    expect(choosePlacement({ engine: 'claude', hosts: fleet, pendingSpawnMB: PENDING_SPAWN_MB })).toEqual({ host: MINI })
+    expect(choosePlacement({ engine: 'claude', hosts: fleet, pendingSpawnMB: PENDING_SPAWN_MB, confined: true })).toEqual({ host: LOCAL_HOST })
+
+    const remote = { name: MINI, bridgeEndpoint: '/s', view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 4096 }) } as unknown as DeclaredHost
+    hosts.configure([remote])
+    const pinned = hostForSpawn({ host: MINI }, 'claude')
+    expect(pinned).toMatchObject({ host: MINI })
+    if ('started' in pinned) pinned.started()
+    const localPinned = hostForSpawn({ cwd: '/local/workdir' }, 'claude')
+    expect(localPinned).toMatchObject({ host: LOCAL_HOST })
+    if ('started' in localPinned) localPinned.started()
+    expect(hostForSpawn({ host: MINI }, 'claude', true)).toMatchObject({ refused: expect.stringContaining('confined specialists run only on local') })
+    expect(hostForSpawn({ host: MINI }, 'codex')).toMatchObject({ refused: expect.stringContaining('runs only on local') })
+  })
+
+  // Guards: fast remote bridge connecting before registry.set() being rejected as unknown OR double-emitting session:bridge-registered.
+  test('fast remote bridge authenticates against pendingSession and flushes bridge-registered exactly once', () => {
+    const sid = 's4-fast-1'
+    const th = 's4-fast-thread-1'
+    const { token, hash } = issueSessionToken()
+    const events: string[] = []
+    const off = on('session:bridge-registered', e => { if (e.sessionId === sid) events.push(e.threadId) }, 'test-fast-bridge')
+    notePendingSessionToken(sid, hash, MINI)
+    transport.messageQueues.set(sid, [{ type: 'notification', content: 'held' }])
+    try {
+      const wrongHost = fakeConn(OTHER)
+      bridgeServerTest!.handleBridgeMessage(wrongHost, JSON.stringify({ type: 'register', sessionId: sid, sessionToken: token }))
+      expect(wrongHost.socket.destroyed).toBe(true)
+      expect(transport.get(sid)).toBeUndefined()
+
+      // Pending sessions must get zero tools and must not flush queued messages before registry.set() / Stage 5, even when declaring restrictions.
+      noteDeclaredRestrictions(sid, { restricted: true, writeConfined: true } as never)
+      expect(getToolsForSession(sid)).toEqual([])
+      expect(isToolAllowed(sid, 'spawn_session')).toBe(false)
+      expect(isToolAllowed(sid, 'reply')).toBe(false)
+
+      const rightConn = fakeConn(MINI)
+      bridgeServerTest!.handleBridgeMessage(rightConn, JSON.stringify({ type: 'register', sessionId: sid, sessionToken: token, claudeSessionId: 'cl-early-1' }))
+      // Reconnect without claudeSessionId must preserve the earlier ID.
+      bridgeServerTest!.handleBridgeMessage(rightConn, JSON.stringify({ type: 'register', sessionId: sid, sessionToken: token }))
+      expect(rightConn.socket.destroyed).toBe(false)
+      expect(transport.get(sid)).toBe(rightConn)
+      expect(transport.messageQueues.get(sid)?.length).toBe(1)
+      expect(events).toEqual([])
+
+      seedSession(sid, { threadId: th, host: MINI, sessionTokenHash: hash, bridgeToken: true, createdAt: nowMs() - 120_000 })
+      clearPendingSessionToken(sid)
+      recordAndAnnounceSpawn({
+        sessionId: sid, tmuxName: `${sid}-tmux`, topic: 't', engine: 'claude', adapter: engines.claude,
+        launched: { provider: 'claude', model: 'claude-sonnet-4-6', identity: {} },
+        url: '', originType: 'spawn', isJoin: false, armFirstReply: false, quiet: true,
+        thread: { threadId: th, hydraMadeThread: false, ownerSpawnsInto: false, respawnCount: 0, resumeCount: 0 },
+        carry: { actingRecords: [] },
+        opts: { quiet: true },
+      } as never)
+      expect(events).toEqual([th])
+      expect(registry.get(sid)?.claudeSessionId).toBe('cl-early-1')
+      expect(threadRegistry.get(th)?.sessionHistory.at(-1)?.claudeSessionId).toBe('cl-early-1')
+      expect(threadRegistry.get(th)?.sessionHistory.at(-1)?.host).toBe(MINI)
+      expect(transport.messageQueues.get(sid)?.length ?? 0).toBe(0)
+
+      // Calling recordAndAnnounceSpawn again after flush must not double-emit.
+      recordAndAnnounceSpawn({
+        sessionId: sid, tmuxName: `${sid}-tmux`, topic: 't', engine: 'claude', adapter: engines.claude,
+        launched: { provider: 'claude', model: 'claude-sonnet-4-6', identity: {} },
+        url: '', originType: 'spawn', isJoin: false, armFirstReply: false,
+        thread: { threadId: th, hydraMadeThread: false, ownerSpawnsInto: false, respawnCount: 0, resumeCount: 0 },
+        carry: { actingRecords: [] },
+        opts: { quiet: true },
+      } as never)
+      expect(events).toEqual([th])
+    } finally {
+      off()
+      cleanState([sid], [th])
+    }
+  })
+})
+
+describe('Step 4: host persistence & critic co-location', () => {
+  // Guards: ThreadSessionEntry dropping host at close, Predecessor dropping host, or ask_fork hitting hosts.local for a remote predecessor.
+  test('persists host on history entry and predecessor, and routes ask_fork to predecessor.host', async () => {
+    const sid = 's4-hist-1'
+    const th = 's4-hist-th-1'
+    const askCalls: unknown[] = []
+    const remote = {
+      name: MINI,
+      bridgeEndpoint: '/s',
+      view: () => ({ liveness: () => 'alive' }),
+      reading: () => ({ freeRamMB: 4096 }),
+      runTask: async (task: unknown) => { askCalls.push(task); return { ok: true, text: 'from-remote' } },
+    } as unknown as DeclaredHost
+    hosts.configure([remote])
+
+    const info = seedSession(sid, {
+      threadId: th, host: MINI, claudeSessionId: 'cl-remote-1', launchCwd: '/remote/work',
+      sessionMetadata: { role: 'worker', tools: [], model: 'claude-sonnet-4-6', cwd: '/remote/work', platform: 'web' },
+    })
+    threadRegistry.recordSpawn(th, {
+      topic: 't', respawnCount: 0, sessionId: sid, tmuxName: info.tmuxName,
+      originType: 'spawn', model: 'claude-sonnet-4-6', engine: 'claude', label: undefined, continuesThread: false,
+    })
+    try {
+      threadRegistry.closeHistoryEntry(th, info, 'killed by hydra')
+      expect(threadRegistry.get(th)?.sessionHistory.at(-1)?.host).toBe(MINI)
+
+      const pred = predecessorOf(info)
+      expect(pred).toMatchObject({ host: MINI, cwd: '/remote/work' })
+
+      const asker = predecessorAsker({ engine: 'claude', predecessor: pred })
+      expect(await asker!('what happened?', 5_000)).toBe('from-remote')
+      expect(askCalls).toEqual([{ kind: 'ask_fork', claudeSessionId: 'cl-remote-1', cwd: '/remote/work', question: 'what happened?', model: 'claude-sonnet-4-6', timeoutMs: 5_000 }])
+
+      const direct = await new ClaudeEngine(transport).askFork({ ...pred!.fork, host: pred!.host }, pred!.cwd, 'hi', 5_000)
+      expect(direct).toBe('from-remote')
+    } finally {
+      cleanState([sid], [th])
+    }
+  })
+
+  // Guards: protocol critic spawning on a different machine than its owner, or resumed guest losing its persisted host.
+  test('spawnRole pins guest to owner.host and snapshotRun + resumeRuns persist and forward participant host', async () => {
+    const ownerId = 's4-owner-1'
+    const guestId = 's4-guest-1'
+    const runId = '00000000-0000-4000-8000-000000000044'
+    const th = 's4-proto-th-1'
+    const spawned: Array<Record<string, unknown>> = []
+    const origSpawn = runnerLifecycle.doSpawnSession
+    const origWait = runnerLifecycle.waitForBridge
+    runnerLifecycle.doSpawnSession = (async (_t, _c, _m, opts) => {
+      spawned.push((opts ?? {}) as Record<string, unknown>)
+      const sid = guestId
+      seedSession(sid, { threadId: th, sessionType: 'thread_guest', host: opts?.host })
+      return { name: 'critic', sessionId: sid, threadId: th, url: '' }
+    }) as typeof runnerLifecycle.doSpawnSession
+    runnerLifecycle.waitForBridge = async () => true
+    try {
+      seedSession(ownerId, { threadId: th, host: MINI })
+      const run = {
+        id: runId, protocol: reviewProto, threadId: th, ownerSessionId: ownerId,
+        phase: 'critic_turn', currentRound: 1, rounds: 1, startedAt: nowMs(),
+        params: {}, participants: new Map([['owner', ownerId]]), sessionToRole: new Map([[ownerId, 'owner']]),
+        protocolChildren: new Map(), _extensions: 0, _phaseStartedAt: nowMs(), _begun: true,
+        disconnectTimers: new Map(), decisions: [], strike: false, messageIds: [], statusHistory: [],
+      } as ProtocolRun
+      await spawnRole(run, 'critic', {})
+      expect(spawned[0]?.host).toBe(MINI)
+
+      const rec = snapshotRun(run)
+      expect(rec.participants.find(p => p.role === 'critic')?.host).toBe(MINI)
+
+      // Simulate restart where owner is alive on MINI and guest is gone — resumeRuns must forward host: MINI.
+      registry.delete(guestId)
+      spawned.length = 0
+      writeRunRecord({
+        ...rec,
+        v: RUN_FILE_VERSION,
+        participants: [
+          { role: 'owner', sessionId: ownerId, host: MINI },
+          { role: 'critic', sessionId: guestId, claudeSessionId: 'cl-critic-1', host: MINI },
+        ],
+      })
+      // Keep guest marked heldAtBoot via keepGuest with remote host (queues orphan kill only if unclaimed; claimed stays).
+      expect(keepGuest({ sessionId: guestId, tmuxName: `${guestId}-tmux`, claudeSessionId: 'cl-critic-1', host: MINI }, false)).toBe(true)
+      const origSend = (gateway as any).send
+      ;(gateway as any).send = async () => ({ id: 'm' })
+      try {
+        // While MINI is not yet answering, resumeRuns defers instead of failing/cancelling the run.
+        await resumeRuns()
+        expect(spawned).toEqual([])
+        hosts.configure([{ name: MINI, bridgeEndpoint: '/s', view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 4096 }) } as unknown as DeclaredHost])
+        await resumeWaitingRunsForHost(MINI)
+      } finally {
+        ;(gateway as any).send = origSend
+      }
+      expect(spawned[0]?.host).toBe(MINI)
+    } finally {
+      runnerLifecycle.doSpawnSession = origSpawn
+      runnerLifecycle.waitForBridge = origWait
+      cleanState([ownerId, guestId], [th], [runId])
+    }
+  })
+})
+
+describe('Step 4: remote fork tasks, worktrees, deferred kills & boot recovery', () => {
+  // Guards: wire schema rejecting new fork tasks or web-fork calling local disk/cut instead of source host.
+  test('host-wire validates inspect_fork/cut_fork/drop_cut and forkFrom routes them to the source host', async () => {
+    expect(decodeRpcRequest('task', { kind: 'inspect_fork', claudeSessionId: 'c1', cwd: '/r' }).ok).toBe(true)
+    expect(decodeRpcRequest('task', { kind: 'cut_fork', from: 'c1', at: 'u1', cwd: '/r' }).ok).toBe(true)
+    expect(decodeRpcRequest('task', { kind: 'drop_cut', id: 'c2' }).ok).toBe(true)
+    expect(decodeRpcValue('task', { ok: true, cwd: '/r', trusted: true, claudeConfigDir: '/cfg' }, 'inspect_fork').ok).toBe(true)
+    expect(decodeRpcValue('task', { ok: false, kind: 'cwd_missing', reason: 'gone' }, 'inspect_fork').ok).toBe(true)
+    expect(decodeRpcValue('task', { ok: false, reason: 'gone' }, 'inspect_fork').ok).toBe(false)
+    expect(decodeRpcValue('task', { ok: false, kind: 'bad_kind', reason: 'gone' }, 'inspect_fork').ok).toBe(false)
+    expect(decodeRpcValue('task', { ok: true, id: 'c2', at: '2026-01-01T00:00:00.000Z' }, 'cut_fork').ok).toBe(true)
+    expect(decodeRpcValue('task', { ok: true }, 'drop_cut').ok).toBe(true)
+    expect(decodeRpcValue('task', { ok: false }, 'drop_cut').ok).toBe(false)
+
+    const th = 's4-fork-th'
+    const calls: string[] = []
+    threadRegistry.threads.set(th, {
+      threadId: th, topic: 'topic', anchorChannelId: 'ch',
+      sessionHistory: [{ sessionId: 'sf-1', tmuxName: 'sage', host: MINI, engine: 'claude', originType: 'spawn', startedAt: 1, messageCount: 0 }],
+    } as never)
+    const msg = { id: '5', at: '2026-01-02T03:04:05.000Z', cut: 'u1', from: { who: 'session' }, text: '', files: [] }
+    try {
+      const res = await forkFrom(th, '5', 'sam', {
+        ...forkDeps,
+        records: () => [{ sessionId: 'sf-1', claudeSessionId: 'c1', engine: 'claude', tmuxName: 'sage' }] as never,
+        engine: () => ({ chat: () => ({ messages: [msg] }) }) as never,
+        inspect: async (host, id) => { calls.push(`inspect:${host}:${id}`); return { ok: true, cwd: '/far/cwd', trusted: true, claudeConfigDir: '/far/.claude' } },
+        cut: async (host, from, at, cwd) => { calls.push(`cut:${host}:${from}:${at}:${cwd}`); return { ok: true, id: 'cut-9', at: '2026-01-02T03:04:05.000Z' } },
+        discardCut: async (host, id) => { calls.push(`drop:${host}:${id}`); return { ok: true } },
+        spawn: async (_t, _c, _m, opts) => { calls.push(`spawn:${opts?.host}:${opts?.launchCwd}`); throw new Error('boom') },
+      })
+      expect(res).toEqual({ error: 'boom' })
+      expect(calls).toEqual([
+        `inspect:${MINI}:c1`,
+        `cut:${MINI}:c1:u1:/far/cwd`,
+        `spawn:${MINI}:/far/cwd`,
+        `drop:${MINI}:cut-9`,
+      ])
+    } finally {
+      cleanState([], [th])
+    }
+  })
+
+  // Guards: Step 3 deferred item — remote paths with trailing slashes must match siblings without local stat/realpath.
+  test('sessionsUsing and worktreeSuccession match remote paths without local filesystem checks', () => {
+    const a = seedSession('s4-wt-a', { host: MINI, worktree: { repo: '/far/repo', path: '/far/wt/', branch: 'wt/a' } })
+    const b = seedSession('s4-wt-b', { host: MINI, adoptedWorktrees: [{ repo: '/far/repo', path: '/far/wt', branch: 'wt/a', birthtimeMs: 1 }] })
+    const c = seedSession('s4-wt-c', { host: OTHER, worktree: { repo: '/far/repo', path: '/far/wt', branch: 'wt/c' } })
+    try {
+      expect(sessionsUsing(MINI, '/far/wt', a, { liveOnly: true })).toEqual([b])
+      expect(sessionsUsing(OTHER, '/far/wt', c, { liveOnly: true })).toEqual([])
+      expect(worktreeSuccession(a.worktree!, a)?.heir).toBe(b)
+    } finally {
+      cleanState(['s4-wt-a', 's4-wt-b', 's4-wt-c'], [])
+    }
+  })
+
+  // Guards: remote orphan guest kill calling local tmux during boot, and unset SPAWN_CWD blocking remote boot recovery.
+  test('defers remote orphan guest kills to host connect, and recovers dead remote sessions with SPAWN_CWD unset', async () => {
+    const stopped: string[] = []
+    let stopOutcome: 'stopped' | 'unreachable' | 'still running' = 'still running'
+    const remote = {
+      name: MINI,
+      bridgeEndpoint: '/s',
+      view: () => ({ liveness: () => 'dead' }),
+      reading: () => ({ freeRamMB: 8192 }),
+      stop: async (name: string) => { stopped.push(name); return stopOutcome },
+      snapshot: async () => { throw new Error('offline') },
+    } as unknown as DeclaredHost
+    hosts.configure([remote])
+
+    // Unclaimed remote guest is queued (never killed locally); 'still running' re-queues for retry.
+    expect(keepGuest({ sessionId: 's4-orphan-g', tmuxName: 'orphan-g-tmux', host: MINI }, false)).toBe(false)
+    drainPendingRemoteGuestKills(MINI)
+    await Bun.sleep(10)
+    expect(stopped).toEqual(['orphan-g-tmux'])
+    // Live session reusing (host, tmuxName) must be skipped instead of killed.
+    const liveReuse = seedSession('s4-reuse-1', { host: MINI, tmuxName: 'orphan-g-tmux' })
+    transport.set(liveReuse.sessionId, fakeConn(MINI))
+    stopOutcome = 'stopped'
+    drainPendingRemoteGuestKills(MINI)
+    await Bun.sleep(10)
+    expect(stopped).toEqual(['orphan-g-tmux'])
+    transport.bridges.delete(liveReuse.sessionId)
+    registry.delete(liveReuse.sessionId)
+    // Once live reuse is gone, a re-queued kill runs on the next drain.
+    expect(keepGuest({ sessionId: 's4-orphan-g', tmuxName: 'orphan-g-tmux', host: MINI }, false)).toBe(false)
+    drainPendingRemoteGuestKills(MINI)
+    await Bun.sleep(10)
+    expect(stopped).toEqual(['orphan-g-tmux', 'orphan-g-tmux'])
+
+    // Verify observeHosts failure clears pre-gateway queued state cleanly and resumeRuns callback is separate from bootRecoveryDone.
+    await observeHosts()
+    const resumed: HostName[] = []
+    setHostRecoveryHandler(async () => {}, new Set([MINI]), async name => { resumed.push(name) })
+    expect(resumed).toEqual([])
+
+    // Dead remote worker recovers via autoRecoverAfterBoot and autoRecoverHost even when local SPAWN_CWD is unset.
+    const savedAuto = process.env.HYDRA_AUTO_RECOVER
+    const savedCwd = process.env.SPAWN_CWD
+    const revived: string[] = []
+    const origSend = (gateway as any).send
+    ;(gateway as any).send = async () => ({ id: 'm' })
+    const th = 's4-rec-th'
+    const sid = 's4-rec-1'
+    const info = seedSession(sid, { threadId: th, host: MINI, deadAt: nowMs(), claudeSessionId: 'cl-rec-1' })
+    threadRegistry.threads.set(th, {
+      threadId: th, topic: 'rec', respawnCount: 0, createdAt: nowMs(), lastActive: nowMs(), totalMessages: 0,
+      sessionHistory: [{ sessionId: sid, tmuxName: info.tmuxName, host: MINI, engine: 'claude', originType: 'spawn', startedAt: nowMs(), endedAt: nowMs(), messageCount: 0, claudeSessionId: 'cl-rec-1' }],
+    } as never)
+    _setRecoveryDeps({
+      tryResume: async (req) => { revived.push(`${req.carryOver?.host}:${req.threadId}`); return { name: 'r', sessionId: 'r-1', threadId: req.threadId, url: '' } },
+    })
+    process.env.HYDRA_AUTO_RECOVER = '1'
+    delete process.env.SPAWN_CWD
+    const notifySpy = spyOn(gateway, 'sendDM').mockResolvedValue({ id: 'dm' } as never)
+    try {
+      // Remote prepareSpawnWorkspace must succeed even when local SPAWN_CWD is unset.
+      const ws = await prepareSpawnWorkspace({
+        threadId: th, tmuxName: 'rem-ws', sessionName: 'rem-ws', continuing: true,
+        initialLaunchCwd: '/far/cwd', host: MINI, opts: { host: MINI },
+      })
+      expect(ws.effectiveCwd).toBe('/far/cwd')
+
+      await autoRecoverAfterBoot(1_000, undefined, nowMs())
+      expect(revived).toEqual([`${MINI}:${th}`])
+      expect(bootHandledHosts().has(MINI)).toBe(true)
+
+      revived.length = 0
+      info.deadAt = nowMs()
+      await autoRecoverHost(MINI, 1_000, nowMs())
+      expect(revived).toEqual([`${MINI}:${th}`])
+
+      // Verify setHostRecoveryHandler skips hosts already handled at boot.
+      const seen: HostName[] = []
+      setHostRecoveryHandler(async name => { seen.push(name) }, bootHandledHosts())
+      expect(seen).toEqual([])
+    } finally {
+      notifySpy.mockRestore()
+      ;(gateway as any).send = origSend
+      if (savedAuto === undefined) delete process.env.HYDRA_AUTO_RECOVER; else process.env.HYDRA_AUTO_RECOVER = savedAuto
+      if (savedCwd === undefined) delete process.env.SPAWN_CWD; else process.env.SPAWN_CWD = savedCwd
+      cleanState([sid], [th])
+    }
+  })
+})

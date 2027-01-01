@@ -268,7 +268,7 @@ export type RecoveryPlan = {
     | null
   fork: ForkPlan | null
 }
-export type ForkPlan = NonNullable<SpawnOpts['forkFrom']>
+export type ForkPlan = NonNullable<SpawnOpts['forkFrom']> & { host?: HostName }
 
 // ---------------------------------------------------------------------------
 // Engine adapter interface

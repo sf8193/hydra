@@ -10,6 +10,8 @@ import { KILL_DECISIONS_NOTE, KILL_DROP_DECISIONS, UNIVERSAL_TOOLS } from '../sh
 import type { ToolBase, ToolName, Capability, DerivedCapability } from '../shared/constants.js'
 import { isRestricted } from '../shared/policy-record.js'
 import type { SessionInfo } from './registry.js'
+import { hosts } from '../infra/host/pool.js'
+import { pendingSession } from './cli-caller.js'
 import { resolveEngine } from './engine-instances.js'
 import { specialistOf, boundAs, sendsToOf } from './specialists.js'
 import { currentHydraConfig, currentStandards, decisionsEnabled, legibilityGateEnabled, onHydraConfigLoad } from '../infra/hydra-config.js'
@@ -28,7 +30,7 @@ export function predecessorAsker(info: Pick<SessionInfo, 'engine' | 'predecessor
   const p = info.predecessor
   const engine = p && resolveEngine(p.engine)
   if (!p || !engine?.askFork || !engineProfile(info.engine).waitsOutLongTools) return undefined
-  return (question, timeoutMs) => engine.askFork!(p.fork, p.cwd, question, timeoutMs, p.model)  // a method call, so the adapter keeps its this
+  return (question, timeoutMs) => engine.askFork!({ ...p.fork, host: hosts.nameOf(p) }, p.cwd, question, timeoutMs, p.model)  // a method call, so the adapter keeps its this
 }
 
 export const canAskPredecessor = (info: Pick<SessionInfo, 'engine' | 'predecessor'>): boolean => !!predecessorAsker(info)
@@ -139,6 +141,8 @@ function toolsOf(sessionId: string): SessionTool[] {
     return computeToolsForSession('master_orchestrator', new Set<Capability>(['main_handoff']))
   }
   const info = registry.get(sessionId)
+  // A pending session has not reached registry.set() or Stage 5 verification yet, even if it declared restrictions.
+  if (!info && pendingSession(sessionId)) return []
   if (isWriteConfinedSession(sessionId)) return computeToolsForSession(info?.sessionType ?? 'thread_owner', new Set(), { descriptions: info?.toolDescriptions, inputSchemas: info?.toolInputSchemas }).filter(t => CONFINED_TOOLS.has(t.name))
   if (isRestrictedSession(sessionId)) {
     const tools = computeToolsForSession('restricted', new Set(), { descriptions: info?.toolDescriptions, inputSchemas: info?.toolInputSchemas })
@@ -161,6 +165,8 @@ function toolsOf(sessionId: string): SessionTool[] {
 
 /** O(1) name-only check — avoids rebuilding the full tool list on every tool_call. */
 export function isToolAllowed(sessionId: string, toolName: string): boolean {
+  const info = registry.get(sessionId)
+  if (!info && pendingSession(sessionId)) return false
   if (LEGIBILITY_TOOL_NAMES.has(toolName)) return usesModLegibilityReporter(sessionId)
   if (toolName === LINEAR_TICKET_TOOL) return reportsTickets(sessionId)
   if (toolName === STANDARDS_TOOL) return takesStandards(sessionId)
@@ -172,7 +178,6 @@ export function isToolAllowed(sessionId: string, toolName: string): boolean {
   // Before the registry lookup: a restricted caller whose record is missing must not be handed thread_owner's tools.
   if (isRestrictedSession(sessionId)) return BASE_TOOLS.restricted.has(toolName)
   if (isWriteConfinedSession(sessionId)) return CONFINED_TOOLS.has(toolName)
-  const info = registry.get(sessionId)
   if (!info) return BASE_TOOLS.thread_owner.has(toolName)
   if (BASE_TOOLS[info.sessionType].has(toolName)) return true
   for (const cap of sessionCapabilities(info)) {
