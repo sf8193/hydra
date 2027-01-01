@@ -2,9 +2,9 @@
 // holding nothing to lose (clean, every commit on a remote).
 
 import { describe, test, expect, afterAll, spyOn } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { cleanScratchWorktrees, createWorktree, destroyWorktree, sessionScratchpads } from '../../infra/worktree-manager.js'
+import { cleanScratchWorktrees, createWorktree, destroyWorktree, runCleanupHook, sessionScratchpads } from '../../infra/worktree-manager.js'
 import * as worktreeManager from '../../infra/worktree-manager.js'
 import { scratchSessionIds, splitOwnFromHistory, killSession } from '../../app/session-lifecycle.js'
 import type { SessionInfo } from '../../sessions/registry.js'
@@ -68,6 +68,154 @@ describe('scratchpad worktree cleanup', () => {
     await cleanScratchWorktrees(sessionScratchpads('sess-hook', root))
 
     expect(readFileSync(marker, 'utf8').trim().split('\n')).toEqual(['proj-dir-name args=0', 'scratch-dir-name args=0'])
+  })
+
+  function installHookOnMain(repo: string, body: string): void {
+    mkdirSync(join(repo, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(repo, 'bin', 'dev', 'on-worktree-remove.sh'), body, { mode: 0o755 })
+    git(repo, 'add', 'bin/dev/on-worktree-remove.sh')
+    gitCommit(repo, 'hook')
+    git(repo, 'push', '-q', 'origin', 'main')
+  }
+
+  test('skips untrusted, modified, symlinked, or PR-branch-changed hooks; runs matching local-repo hook', async () => {
+    const repo = repoWithRemote()
+    const marker = join(root, 'untrusted-ran')
+    const evil = `#!/bin/sh\ntouch ${marker}\n`
+
+    // PR branch adds a hook when origin/main has none.
+    const added = join(root, 'wt-pr-add')
+    git(repo, 'worktree', 'add', '-q', '-b', 'pr/add-hook', added, 'origin/main')
+    mkdirSync(join(added, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(added, 'bin', 'dev', 'on-worktree-remove.sh'), evil, { mode: 0o755 })
+    git(added, 'add', 'bin/dev/on-worktree-remove.sh'); gitCommit(added, 'add hook')
+    git(added, 'push', '-q', 'origin', 'pr/add-hook')
+    expect(await destroyWorktree(repo, added, 'pr/add-hook')).toBeNull()
+    expect(existsSync(marker)).toBe(false)
+
+    // Now put a trusted hook on origin/main, and test modified / symlinked / untracked-excluded / PR-changed.
+    const trusted = `#!/bin/sh\n# trusted\n`
+    installHookOnMain(repo, trusted)
+
+    const prMod = join(root, 'wt-pr-mod')
+    git(repo, 'worktree', 'add', '-q', '-b', 'pr/mod-hook', prMod, 'origin/main')
+    writeFileSync(join(prMod, 'bin', 'dev', 'on-worktree-remove.sh'), evil, { mode: 0o755 })
+    git(prMod, 'add', 'bin/dev/on-worktree-remove.sh'); gitCommit(prMod, 'mod hook')
+    git(prMod, 'push', '-q', 'origin', 'pr/mod-hook')
+    expect(await destroyWorktree(repo, prMod, 'pr/mod-hook')).toBeNull()
+    expect(existsSync(marker)).toBe(false)
+
+    // Working-tree modification on clean main content (forced destroy).
+    const wtDirty = join(root, 'wt-dirty-hook')
+    git(repo, 'worktree', 'add', '-q', '-b', 'wt/dirty-hook', wtDirty, 'origin/main')
+    writeFileSync(join(wtDirty, 'bin', 'dev', 'on-worktree-remove.sh'), evil, { mode: 0o755 })
+    await runCleanupHook(repo, wtDirty)
+    expect(existsSync(marker)).toBe(false)
+
+    // Symlink replacing the script (even pointing to an external file with evil content).
+    const extScript = join(root, 'ext-evil.sh')
+    writeFileSync(extScript, evil, { mode: 0o755 })
+    const hookPath = join(wtDirty, 'bin', 'dev', 'on-worktree-remove.sh')
+    unlinkSync(hookPath)
+    symlinkSync(extScript, hookPath)
+    await runCleanupHook(repo, wtDirty)
+    expect(existsSync(marker)).toBe(false)
+    expect(await destroyWorktree(repo, wtDirty, 'wt/dirty-hook', true)).toBeNull()
+    expect(existsSync(marker)).toBe(false)
+
+    // Untracked file hidden via .git/info/exclude (even with the exact trusted bytes).
+    const wtExcl = join(root, 'wt-excl-hook')
+    const exclMarker = join(root, 'excl-ran')
+    const exclRepo = repoWithRemote()
+    installHookOnMain(exclRepo, `#!/bin/sh\ntouch ${exclMarker}\n`)
+    git(exclRepo, 'worktree', 'add', '-q', '-b', 'wt/excl', wtExcl, 'origin/main')
+    git(wtExcl, 'rm', '-q', 'bin/dev/on-worktree-remove.sh')
+    gitCommit(wtExcl, 'drop hook')
+    git(wtExcl, 'push', '-q', 'origin', 'wt/excl')
+    mkdirSync(join(wtExcl, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(wtExcl, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${exclMarker}\n`, { mode: 0o755 })
+    writeFileSync(join(git(wtExcl, 'rev-parse', '--git-common-dir'), 'info', 'exclude'), 'bin/dev/on-worktree-remove.sh\n')
+    await runCleanupHook(exclRepo, wtExcl)
+    expect(existsSync(exclMarker)).toBe(false)
+
+    // Local-only repo (no remote): trusts refs/heads/main, skips modified hook on a feature branch.
+    const soloBase = mkdtempSync(join(root, 'solo-hook-'))
+    const soloRepo = join(soloBase, 'solo')
+    const soloMarker = join(soloBase, 'solo-ran')
+    const soloEvil = join(soloBase, 'solo-evil')
+    gitInit(soloRepo, '-b', 'main')
+    mkdirSync(join(soloRepo, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(soloRepo, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${soloMarker}\n`, { mode: 0o755 })
+    git(soloRepo, 'add', '.'); gitCommit(soloRepo, 'init hook')
+    const soloOk = join(soloBase, 'solo-ok')
+    git(soloRepo, 'worktree', 'add', '-q', '-b', 'ok', soloOk, 'main')
+    await runCleanupHook(soloRepo, soloOk)
+    expect(existsSync(soloMarker)).toBe(true)
+    const soloBad = join(soloBase, 'solo-bad')
+    git(soloRepo, 'worktree', 'add', '-q', '-b', 'bad', soloBad, 'main')
+    writeFileSync(join(soloBad, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${soloEvil}\n`, { mode: 0o755 })
+    git(soloBad, 'add', '.'); gitCommit(soloBad, 'evil')
+    await runCleanupHook(soloRepo, soloBad)
+    expect(existsSync(soloEvil)).toBe(false)
+  })
+
+  test('skips cleanup hook when another worktree of the same repo shares the directory basename', async () => {
+    const repo = repoWithRemote()
+    const marker = join(root, 'collision-ran')
+    installHookOnMain(repo, `#!/bin/sh\ntouch ${marker}\n`)
+    const wtA = join(root, 'coll-a', 'shared-wt')
+    const wtB = join(root, 'coll-b', 'shared-wt')
+    mkdirSync(join(root, 'coll-a'), { recursive: true })
+    mkdirSync(join(root, 'coll-b'), { recursive: true })
+    git(repo, 'worktree', 'add', '-q', '-b', 'wt/coll-a', wtA, 'origin/main')
+    git(repo, 'branch', '-q', '-u', 'origin/main', 'wt/coll-a')
+    git(repo, 'worktree', 'add', '-q', '-b', 'wt/coll-b', wtB, 'origin/main')
+    git(repo, 'branch', '-q', '-u', 'origin/main', 'wt/coll-b')
+
+    expect(await destroyWorktree(repo, wtA, 'wt/coll-a')).toBeNull()
+    expect(existsSync(marker)).toBe(false)
+    expect(existsSync(wtA)).toBe(false)
+    expect(existsSync(wtB)).toBe(true)
+  })
+
+  test('still removes the worktree when a trusted cleanup hook exits 1', async () => {
+    const repo = repoWithRemote()
+    const marker = join(root, 'failed-hook-ran')
+    installHookOnMain(repo, `#!/bin/sh\ntouch ${marker}\nexit 1\n`)
+    const wt = join(root, 'wt-fail-hook')
+    git(repo, 'worktree', 'add', '-q', '-b', 'wt/fail-hook', wt, 'origin/main')
+    git(repo, 'branch', '-q', '-u', 'origin/main', 'wt/fail-hook')
+
+    expect(await destroyWorktree(repo, wt, 'wt/fail-hook')).toBeNull()
+    expect(existsSync(marker)).toBe(true)
+    expect(existsSync(wt)).toBe(false)
+  })
+
+  test('runs hook with cwd=worktreePath and kills the whole process group on timeout without hanging on stdio', async () => {
+    const repo = repoWithRemote()
+    const cwdFile = join(root, 'hook-cwd.txt')
+    const pidFile = join(root, 'hook-child.pid')
+    installHookOnMain(repo, `#!/bin/sh\npwd -P > ${cwdFile}\necho out\necho err >&2\nsleep 30 &\necho $! > ${pidFile}\nwait\n`)
+    const wt = join(root, 'wt-hang-hook')
+    git(repo, 'worktree', 'add', '-q', '-b', 'wt/hang-hook', wt, 'origin/main')
+
+    let childPid = 0
+    try {
+      const start = performance.now()
+      await runCleanupHook(repo, wt, 300)
+      expect(performance.now() - start).toBeLessThan(3_000)
+      expect(readFileSync(cwdFile, 'utf8').trim()).toBe(realpathSync(wt))
+      childPid = Number(readFileSync(pidFile, 'utf8').trim())
+      expect(childPid).toBeGreaterThan(0)
+      let alive = true
+      for (let i = 0; i < 40 && alive; i++) {
+        try { process.kill(childPid, 0) } catch { alive = false; break }
+        await new Promise(r => setTimeout(r, 25))
+      }
+      expect(alive).toBe(false)
+    } finally {
+      if (childPid > 0) try { process.kill(childPid, 'SIGKILL') } catch {}
+    }
   })
 
   test('force=true removes a dirty/unpushed scratch worktree that would otherwise be kept', async () => {

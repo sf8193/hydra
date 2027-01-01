@@ -288,11 +288,11 @@ describe('removeAdoptedWorktree', () => {
   // not kept as a person's lock; with a hook that does not unlock (an older branch's), git's double --force lifts it.
   test('a lock that names the cleanup hook is removed after the hook runs, leaving no git entry', async () => {
     const repo = repoWithOrigin()
-    const wt = sessionWorktree(repo, 'hooklocked')
     const marker = join(root, 'hooklocked-ran')
-    mkdirSync(join(wt.path, 'bin', 'dev'), { recursive: true })
-    writeFileSync(join(wt.path, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 })
-    git(wt.path, 'add', '.'); gitCommit(wt.path, 'hook'); git(wt.path, 'push', '-q', 'origin', 'HEAD:sf/hooklocked')
+    mkdirSync(join(repo, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(repo, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 })
+    git(repo, 'add', 'bin/dev/on-worktree-remove.sh'); gitCommit(repo, 'hook'); git(repo, 'push', '-q', 'origin', 'main')
+    const wt = sessionWorktree(repo, 'hooklocked')
     git(repo, 'worktree', 'lock', '--reason', 'run make remove-worktree; bin/dev/on-worktree-remove.sh unlocks', wt.path)
 
     expect(await removeAdoptedWorktree(wt, [])).toBeNull()
