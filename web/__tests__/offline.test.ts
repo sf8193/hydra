@@ -8,7 +8,7 @@ import { withMain } from '../../app/main-down.js'
 import { DEFAULT_SESSION_CHANNEL } from '../../infra/config.js'
 import { onYouOf } from '../../shared/home-board.js'
 import type { BoardResponse } from '../../shared/web-api.js'
-import { merged, mustWait } from '../offline.js'
+import { merged, mustWait, saveChats, savedChats } from '../offline.js'
 import { writtenTo } from '../board.js'
 import { waiting } from '../tree.js'
 import type { Outgoing } from '../store.js'
@@ -98,4 +98,22 @@ test('another tab\'s additions and removals are taken, and this tab\'s own are k
 test('a new message queues behind one of its chat that is out or held, not behind another chat or a command', () => {
   const out = (extra: Partial<Outgoing>) => [{ key: 'a', thread: 'web-1', text: 'a', state: 'sending', ...extra } as Outgoing]
   expect([mustWait(out({}), 'web-1'), mustWait(out({ state: 'waiting' }), 'web-1'), mustWait(out({ state: 'sent' }), 'web-1'), mustWait(out({ command: true }), 'web-1'), mustWait(out({}), 'web-2')]).toEqual([true, true, false, false, false])
+})
+
+// Guards: a stale wait surviving reload from localStorage before loadChat completes or when loadChat fails.
+test('saveChats strips live wait alongside working', () => {
+  const data = new Map<string, string>()
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const prevDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v) }, removeItem: (k: string) => { data.delete(k) } } })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { querySelector: () => null } })
+  const hydra = { key: (name: string) => `hydra.${name}` } as Parameters<typeof saveChats>[0]
+  try {
+    saveChats(hydra, { 'web-1': { entries: [], activity: [], pending: null, loaded: true, working: 'otter', wait: { at: 999, why: 'check CI' } } })
+    const kept = savedChats(hydra)['web-1']!
+    expect([kept.working, kept.wait]).toEqual([undefined, undefined])
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage); else Reflect.deleteProperty(globalThis, 'localStorage')
+    if (prevDocument) Object.defineProperty(globalThis, 'document', prevDocument); else Reflect.deleteProperty(globalThis, 'document')
+  }
 })

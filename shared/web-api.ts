@@ -3,6 +3,7 @@
 import type { PlanStep } from './plan.js'
 import type { ChatMessage } from './chat-entry.js'
 import type { HomeBoard, OverviewHolder } from './home-board.js'
+import type { Wait } from './waits.js'
 
 /** POST /api/push: the browser's subscription, with what the page calls this hydra and how many sessions need the operator on its others. */
 export type PushRequest = PushSubscriptionJSON & { as?: string; elsewhere?: number }
@@ -61,7 +62,7 @@ export type ChatResponse = {
   /** A running session is on another model than the one asked for. */
   otherModel?: { asked: string; running: string }
   /** The thread's soonest pending `wait_for` reminder (epoch ms and operator-facing reason). */
-  wait?: { at: number; why: string }
+  wait?: Pick<Wait, 'at' | 'why'>
   /** Messages and notices a run's end removed: a page that was away drops what it still holds of them. */
   struck?: string[]
   /**

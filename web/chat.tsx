@@ -1,12 +1,12 @@
 // One chat: the messages, oldest first, and the box to write in.
 
 import { Fragment, type ComponentChildren } from 'preact'
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { citedIn } from '../shared/cited.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { formatDuration } from '../shared/duration.js'
+import { waitClock } from '../shared/wait-text.js'
 import type { ChatResponse } from '../shared/web-api.js'
-import { clock } from './quiet.js'
 import { Cited } from './cited.js'
 import { cancellable, Go, wordsFor } from './act.js'
 import { Quick, useSuggest } from './suggest.js'
@@ -44,7 +44,20 @@ export function waitCountdown(wait: NonNullable<ChatResponse['wait']>, now = now
   const tail = wait.why ? ` — ${wait.why}` : ''
   if (left <= 0) return `Checking…${tail}`
   const rem = left < 60_000 ? '<1m' : formatDuration(Math.ceil(left / 60_000) * 60_000)
-  return `Checks again in ${rem} (${clock(wait.at, new Date(now))})${tail}`
+  return `Checks again in ${rem} (${waitClock(wait.at, now)})${tail}`
+}
+
+/** Owns the countdown timer so each 15s tick re-renders only this line, and stops ticking once due. */
+function WaitNote({ wait }: { wait: NonNullable<ChatResponse['wait']> }) {
+  const [, setTick] = useState(0)
+  const now = nowMs()
+  const due = wait.at <= now
+  useEffect(() => {
+    if (due) return
+    const id = setInterval(() => setTick(n => n + 1), WAIT_TICK_MS)
+    return () => clearInterval(id)
+  }, [wait.at, due])
+  return <div class="m mute sm wait-note">{waitCountdown(wait, now)}</div>
 }
 
 /** The first line's plain words, for a folded message. */
@@ -192,14 +205,12 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
   // Whoever can be interrupted is at work, by the same read: the row never offers Interrupt alone.
   const working = live && (!!chat?.working || isAtWork({ running, waits }))
   const wait = live && !working ? chat?.wait : undefined
-  const [, setWaitTick] = useState(0)
-  useEffect(() => {
-    if (!wait) return
-    const id = setInterval(() => setWaitTick(n => n + 1), WAIT_TICK_MS)
-    return () => clearInterval(id)
-  }, [wait?.at, wait?.why])
-  const waitNow = wait ? nowMs() : 0
   const onIt = `${name} is on it`
+  // Memoized by wait identity so neither ticks nor midnight flips repeat announcements.
+  const statusText = useMemo(
+    () => working ? onIt : wait ? `${wait.at <= nowMs() ? 'Checking' : `Checks again at ${waitClock(wait.at, nowMs())}`}${wait.why ? `, ${wait.why}` : ''}` : '',
+    [working, onIt, wait?.at, wait?.why],
+  )
   const doing = running?.now ? `${name}: ${running.now}` : onIt
   // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.
   // Decided once for each, so a send tried again does not fade again.
@@ -435,9 +446,9 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
     {/* What the session is doing now, and the way to stop it, over the box. */}
     <div class="doing">
       {working && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{doing}</span></div>}
-      {wait && <div class="m mute sm wait-note">{waitCountdown(wait, waitNow)}</div>}
+      {wait && <WaitNote wait={wait} />}
       {/* A screen reader hears that work began or a wait changed, not each countdown tick. */}
-      <span class="vh" role="status">{working ? onIt : wait ? `${wait.at <= waitNow ? 'Checking' : `Checks again at ${clock(wait.at, new Date(waitNow))}`}${wait.why ? `, ${wait.why}` : ''}` : ''}</span>
+      <span class="vh" role="status">{statusText}</span>
       {interrupt}
     </div>
     {question}
