@@ -399,7 +399,7 @@ describe('the scratchpad sweep', () => {
       const fresh = { repo: '/r', path: '/r/../.worktrees/x', branch: 'sf/x', birthtimeMs: 1 }
       const stale = { repo: '/r', path: mkdtempSync(join(root, 'stale-')), branch: 'sf/stale', birthtimeMs: 1 } // exists, born at another time
       await killSession(session({ adoptedWorktrees: [fresh, stale], claudeSessionId: 'sweep-me' }), 'test')
-      expect(seen).toEqual([[fresh.path], [fresh.path]])
+      expect(seen).toEqual([[fresh.path]])
     } finally { sweep.mockRestore(); removal.mockRestore() }
   })
 })

@@ -93,14 +93,22 @@ describe('a session on a declared host', () => {
   afterEach(() => { stub.restore(); bridgeReadiness.run = real })
   const real = bridgeReadiness.run
 
-  test('starts through its host, with that host\'s endpoint as DAEMON_SOCK', async () => {
-    const started: string[] = []
-    const fake = { name: MINI, bridgeEndpoint: '/tmp/hydra-bridge-mini2.sock', view: () => ({ liveness: () => 'alive' }), start: async (spec: { command: string }) => { started.push(spec.command); return 'alive' } } as unknown as DeclaredHost
+  test('starts through its host via structured Host.launch without touching local tmux', async () => {
+    const launched: Array<{ sessionId: string; tmuxName: string; mode: { kind: string; prompt?: string } }> = []
+    const fake = {
+      name: MINI,
+      bridgeEndpoint: '/tmp/hydra-bridge-mini2.sock',
+      view: () => ({ liveness: () => 'alive' }),
+      launch: async (spec: { sessionId: string; tmuxName: string; mode: { kind: string; prompt?: string } }) => {
+        launched.push(spec)
+        return { ok: true as const, liveness: 'alive' as const, launchCwd: '/tmp', exitFilePath: '/e', stderrLogPath: '/s', debugLogPath: '/d' }
+      },
+    } as unknown as DeclaredHost
     hosts.configure([fake])
     bridgeReadiness.run = async () => false
     await new ClaudeEngine({} as never).launch({ sessionId: 'hp-l', tmuxName: 'hp-l-t', host: MINI, cwd: '/tmp', originalCwd: '/tmp', model: 'claude-opus-4-1', prompt: 'hi' })
-    expect(started).toHaveLength(1)
-    expect(started[0]).toContain(`export DAEMON_SOCK='/tmp/hydra-bridge-mini2.sock'`)
+    expect(launched).toHaveLength(1)
+    expect(launched[0]).toMatchObject({ sessionId: 'hp-l', tmuxName: 'hp-l-t', mode: { kind: 'fresh', prompt: 'hi' } })
     expect(stub.calls().some(c => c.startsWith('new-session'))).toBe(false)   // the daemon's own tmux is not asked
   })
 })

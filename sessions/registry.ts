@@ -5,7 +5,6 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR, STATE_WRITABLE } from '../infra/config.js'
 import { emit } from '../infra/event-bus.js'
-import { removeLaunchFiles } from '../infra/launch-files.js'
 import type { LaunchPolicy } from '../shared/launch-policy.js'
 import { atomicWriteFileSync, baseNameFromBranch } from '../infra/util.js'
 import { tmuxSessionState, tmuxSync } from '../infra/tmux.js'
@@ -20,7 +19,7 @@ import type { Wait } from '../shared/waits.js'
 import { dropMalformed } from './stored-thread.js'
 import type { ReplyMarks } from '../infra/home-status.js'
 import type { AdoptedWorktree, HostName, SessionWorktree } from '../shared/host-protocol.js'
-import { hosts } from '../infra/host/pool.js'
+import { cleanLaunchFilesOf, hosts } from '../infra/host/pool.js'
 import { nowMs } from '../shared/clock.js'
 export type { AdoptedWorktree, SessionWorktree }
 
@@ -900,7 +899,7 @@ export function markDead(info: SessionInfo, ended: SessionEnd | null, at = nowMs
   info.deadAt ??= at
   // What a launch wrote for the session goes with it: a restricted session's generated config (it holds token values) and the
   // prompt file (it holds the operator's text). A resume writes its own config; a Claude resume takes no prompt.
-  removeLaunchFiles(info)
+  void cleanLaunchFilesOf(info)
   registry.persist()
   threadRegistry.closeHistoryEntry(info.threadId, info, ended ?? undefined)
   if (fresh) emit('session:marked-dead', { sessionId: info.sessionId, tmuxName: info.tmuxName, ...(info.conversation && { conversation: info.conversation }) })

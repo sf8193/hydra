@@ -37,8 +37,10 @@ import { withPlanNotice } from '../../shared/plan.js'
 import { withWaitsNotice } from '../../shared/waits.js'
 import { hydraPrompt } from '../../shared/prompts/request.js'
 import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/anchor-state.js'
-import { createWorktree, real } from '../../infra/worktree-manager.js'
-import { keptFor } from '../session-worktrees.js'
+import { hosts } from '../../infra/host/pool.js'
+import type { HostName } from '../../shared/host-protocol.js'
+import { real } from '../../infra/worktree-manager.js'
+import { worktreeClaimsFor } from '../session-worktrees.js'
 import { buildWorktreePromptAppend, carryOver, claudeLaunchCwd, handoffArrival, nextResumeCount, preApproveClaudeTrust, resolveForkSpawnCwd, resolveSpawnChannel } from './channel.js'
 import { killSession, restoreIfNotStarted } from './kill.js'
 
@@ -445,6 +447,7 @@ export async function prepareSpawnWorkspace(params: {
   worktreeTarget?: string
   reuseWorktree?: SessionWorktree
   initialLaunchCwd?: string
+  host?: HostName
   restrictedPolicy?: RestrictedPolicy
   writeConfinedPolicy?: WriteConfinedPolicy
   opts: SpawnOpts | undefined
@@ -527,19 +530,18 @@ export async function prepareSpawnWorkspace(params: {
     effectiveCwd = reuseWorktree.path
     process.stderr.write(`daemon: spawn ${tmuxName}: reusing worktree ${worktree.path} (branch ${worktree.branch})\n`)
   } else if (worktreeTarget) {
-    const wt = await createWorktree({
+    const targetHost = params.host ?? hosts.localName
+    const wtRes = await hosts.of({ host: targetHost }).worktree({
+      kind: 'create',
       repoName: worktreeTarget,
-      spawnCwd,
+      ...(targetHost === hosts.localName && { spawnCwd }),
       branchName: opts?.worktreeBranchSuffix ? `wt/${tmuxName}-${opts.worktreeBranchSuffix}` : `wt/${tmuxName}`,
       dirSuffix: `${worktreeTarget}-${tmuxName}`,
-      inUse: keptFor,
+      claims: worktreeClaimsFor(targetHost),
     })
-
-    worktree = { repo: wt.repoDir, path: wt.worktreePath, branch: wt.branch }
-    effectiveCwd = wt.worktreePath
-
-    // Pre-approve Claude trust for the worktree paths (Claude-specific, not git)
-    preApproveClaudeTrust([wt.worktreePath, wt.repoDir], 'worktree paths')
+    if (!wtRes.ok) throw new Error(wtRes.reason)
+    worktree = wtRes.worktree
+    effectiveCwd = wtRes.worktree.path
   } else if (opts?.cwd) {
     // A specialist's workdir (checked at the top too: the folder can go away after hydra.toml loaded). It is also
     // the launch dir, recorded on the session, so a resume or fork of it starts here, where its transcript is filed.

@@ -1,4 +1,4 @@
-import { LOCAL_HOST, type Host, type HostName, type HostView, type PaneTarget, type SessionLiveness, type StopOutcome } from '../../shared/host-protocol.js'
+import { LOCAL_HOST, type ClaudeLaunchAnswer, type Host, type HostName, type HostView, type PaneTarget, type SessionLiveness, type StopOutcome } from '../../shared/host-protocol.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { LocalHost } from './local-host.js'
 import { HostUnreachableError } from './errors.js'
@@ -17,7 +17,9 @@ class UnknownHost implements Host {
   private down(): Promise<never> { return Promise.reject(new HostUnreachableError(this.name, 'not declared in hydra.toml')) }
   snapshot(): Promise<VitalsSnapshot> { return this.down() }
   start(): Promise<SessionLiveness> { return Promise.resolve('unreachable') }
+  launch(): Promise<ClaudeLaunchAnswer> { return this.down() }
   stop(): Promise<StopOutcome> { return Promise.resolve('unreachable') }
+  cleanLaunchFiles(): Promise<'cleaned' | 'unreachable'> { return Promise.resolve('unreachable') }
   screen(_target: PaneTarget): Promise<string> { return this.down() }
   interact(): Promise<void> { return this.down() }
   worktree(): Promise<never> { return this.down() }
@@ -58,4 +60,18 @@ export const hosts = {
   configure: (declared: readonly DeclaredHost[]): void => {
     byName = new Map<HostName, PoolHost>([[LOCAL, local], ...declared.map(h => [h.name, h] as const)])
   },
+}
+
+/** Runs host-owned launch-file cleanup and logs unreachable hosts or failures in one place. */
+export function cleanLaunchFilesOf(info: { host?: HostName; tmuxName: string; sessionId: string }): Promise<'cleaned' | 'unreachable'> {
+  const host = hosts.of(info)
+  const p = host.cleanLaunchFiles({ tmuxName: info.tmuxName, sessionId: info.sessionId })
+  void p.then(out => {
+    if (out === 'unreachable') {
+      process.stderr.write(`daemon: cleanLaunchFiles ${info.tmuxName} (${hosts.nameOf(info)}): host unreachable; launch files may remain\n`)
+    }
+  }, err => {
+    process.stderr.write(`daemon: cleanLaunchFiles ${info.tmuxName} (${hosts.nameOf(info)}): failed: ${err instanceof Error ? err.message : String(err)}\n`)
+  })
+  return p
 }

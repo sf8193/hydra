@@ -13,13 +13,21 @@ import { STATE_DIR, STATE_WRITABLE } from './state-dir.js'
 import { removeRestrictedFiles } from './restricted-files.js'
 import { SESSION_TOKEN_VAR } from '../shared/caller.js'
 import { CLAUDE_OAUTH_TOKEN_VAR, UUID } from '../shared/constants.js'
+import { isSafeFilePart } from '../shared/host-wire.js'
 import { shq, writeExported } from './exported-file.js'
 
 export { shq }
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function assertSafeFileKey(tmuxName: string, sessionId: string): void {
+  if (!isSafeFilePart(tmuxName)) throw new Error(`unsafe tmuxName for launch file: ${JSON.stringify(tmuxName)}`)
+  if (!isSafeFilePart(sessionId)) throw new Error(`unsafe sessionId for launch file: ${JSON.stringify(sessionId)}`)
+}
 
-export const spawnPromptDir = () => join(STATE_DIR, 'spawn-prompts')
-const pathOf = (tmuxName: string, sessionId: string) => join(spawnPromptDir(), `${tmuxName}-${sessionId}.prompt`)
+export const spawnPromptDir = (stateDir: string = STATE_DIR) => join(stateDir, 'spawn-prompts')
+const pathOf = (tmuxName: string, sessionId: string, stateDir: string = STATE_DIR) => {
+  assertSafeFileKey(tmuxName, sessionId)
+  return join(spawnPromptDir(stateDir), `${tmuxName}-${sessionId}.prompt`)
+}
 
 const VAR = '_hydra_prompt'
 
@@ -36,59 +44,70 @@ export type SpawnPromptFile = {
  * `$(...; printf x)` and the strip after it keep trailing newlines, which `$(...)` alone would drop; `&&` inside the substitution
  * makes an unreadable file fail the chain, where `;` would leave an empty prompt.
  */
-export function writeSpawnPrompt(tmuxName: string, sessionId: string, text: string): SpawnPromptFile {
+export function writeSpawnPrompt(tmuxName: string, sessionId: string, text: string, stateDir: string = STATE_DIR): SpawnPromptFile {
   // A shell variable cannot hold NUL, so `a\0b` would reach the session as `ab`. A command line could not carry it either (exec refuses): fail the same way, loudly.
   if (text.includes('\0')) throw new Error(`the spawn prompt for ${tmuxName} holds a NUL byte, which a session's prompt cannot carry`)
-  mkdirSync(spawnPromptDir(), { recursive: true, mode: 0o700 })
-  chmodSync(spawnPromptDir(), 0o700)   // mkdir's mode applies to a new folder only
+  const dir = spawnPromptDir(stateDir)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700)   // mkdir's mode applies to a new folder only
   const earlier = new RegExp(`^${escapeRe(tmuxName)}-${UUID}\\.prompt$`)
-  for (const f of readdirSync(spawnPromptDir())) if (earlier.test(f) && f !== `${tmuxName}-${sessionId}.prompt`) rmSync(join(spawnPromptDir(), f), { force: true })
-  const path = pathOf(tmuxName, sessionId)
+  for (const f of readdirSync(dir)) if (earlier.test(f) && f !== `${tmuxName}-${sessionId}.prompt`) rmSync(join(dir, f), { force: true })
+  const path = pathOf(tmuxName, sessionId, stateDir)
   writeFileSync(path, text, { mode: 0o600 })
   chmodSync(path, 0o600)   // the mode above is masked by the umask on create only
   return { path, load: `${VAR}=$(cat ${shq(path)} && printf x) && ${VAR}=\${${VAR}%x}`, ref: `"$${VAR}"` }
 }
 
 /** Removes one session's prompt file. Quiet when there is none. A process that does not own the state dir removes nothing. */
-export function removeSpawnPrompt(session: { tmuxName: string; sessionId: string }, writable: boolean = STATE_WRITABLE): void {
+export function removeSpawnPrompt(session: { tmuxName: string; sessionId: string }, writable: boolean = STATE_WRITABLE, stateDir: string = STATE_DIR): void {
   if (!writable) return
-  rmSync(pathOf(session.tmuxName, session.sessionId), { force: true })
+  rmSync(pathOf(session.tmuxName, session.sessionId, stateDir), { force: true })
 }
 
 // The session's token (cli-caller.ts), handed to its pane the same way, so it is on no command line: <state>/session-tokens/<session name>-<session
 // id>.token, mode 0600 in a 0700 folder. The pane's shell exports it and removes the file before the engine starts, so it outlives a launch only
 // when the launch fails before the pane reads it (removeLaunchFiles). The Claude sign-in token the daemon holds (CLAUDE_OAUTH_TOKEN_VAR) goes
 // beside it, as <session name>-<session id>.claude-oauth, by the same step.
-export const sessionTokenDir = () => join(STATE_DIR, 'session-tokens')
-const tokenPathOf = (tmuxName: string, sessionId: string) => join(sessionTokenDir(), `${tmuxName}-${sessionId}.token`)
-const oauthPathOf = (tmuxName: string, sessionId: string) => join(sessionTokenDir(), `${tmuxName}-${sessionId}.claude-oauth`)
-function ensureTokenDir(): void {
-  mkdirSync(sessionTokenDir(), { recursive: true, mode: 0o700 })
-  chmodSync(sessionTokenDir(), 0o700)
+const SECRET_EXTS = ['token', 'claude-oauth', 'anthropic-key'] as const
+type SecretExt = typeof SECRET_EXTS[number]
+export const sessionTokenDir = (stateDir: string = STATE_DIR) => join(stateDir, 'session-tokens')
+const secretPathOf = (tmuxName: string, sessionId: string, ext: SecretExt, stateDir: string = STATE_DIR) => {
+  assertSafeFileKey(tmuxName, sessionId)
+  return join(sessionTokenDir(stateDir), `${tmuxName}-${sessionId}.${ext}`)
+}
+function ensureTokenDir(stateDir: string = STATE_DIR): void {
+  const dir = sessionTokenDir(stateDir)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700)
 }
 
 /** The session's token, exported as HYDRA_SESSION_TOKEN. */
-export function writeSessionToken(tmuxName: string, sessionId: string, token: string): { path: string; load: string } {
-  ensureTokenDir()
-  return writeExported(tokenPathOf(tmuxName, sessionId), SESSION_TOKEN_VAR, token)
+export function writeSessionToken(tmuxName: string, sessionId: string, token: string, stateDir: string = STATE_DIR): { path: string; load: string } {
+  ensureTokenDir(stateDir)
+  return writeExported(secretPathOf(tmuxName, sessionId, 'token', stateDir), SESSION_TOKEN_VAR, token)
 }
 
 /** The daemon's Claude sign-in token, exported as CLAUDE_CODE_OAUTH_TOKEN. */
-export function writeClaudeOAuthToken(tmuxName: string, sessionId: string, token: string): { path: string; load: string } {
-  ensureTokenDir()
-  return writeExported(oauthPathOf(tmuxName, sessionId), CLAUDE_OAUTH_TOKEN_VAR, token)
+export function writeClaudeOAuthToken(tmuxName: string, sessionId: string, token: string, stateDir: string = STATE_DIR): { path: string; load: string } {
+  ensureTokenDir(stateDir)
+  return writeExported(secretPathOf(tmuxName, sessionId, 'claude-oauth', stateDir), CLAUDE_OAUTH_TOKEN_VAR, token)
 }
 
-/** Removes one session's token files (its own, and the Claude sign-in token's). Quiet when there are none. A process that does not own the state dir removes nothing. */
-export function removeTokenFiles(session: { tmuxName: string; sessionId: string }, writable: boolean = STATE_WRITABLE): void {
+/** The host's Anthropic API key, exported as ANTHROPIC_API_KEY (0600 file, unlinked before claude execs). */
+export function writeAnthropicApiKey(tmuxName: string, sessionId: string, apiKey: string, stateDir: string = STATE_DIR): { path: string; load: string } {
+  ensureTokenDir(stateDir)
+  return writeExported(secretPathOf(tmuxName, sessionId, 'anthropic-key', stateDir), 'ANTHROPIC_API_KEY', apiKey)
+}
+
+/** Removes one session's token files (its own, the Claude sign-in token's, and the API key file). Quiet when there are none. A process that does not own the state dir removes nothing. */
+export function removeTokenFiles(session: { tmuxName: string; sessionId: string }, writable: boolean = STATE_WRITABLE, stateDir: string = STATE_DIR): void {
   if (!writable) return
-  rmSync(tokenPathOf(session.tmuxName, session.sessionId), { force: true })
-  rmSync(oauthPathOf(session.tmuxName, session.sessionId), { force: true })
+  for (const ext of SECRET_EXTS) rmSync(secretPathOf(session.tmuxName, session.sessionId, ext, stateDir), { force: true })
 }
 
-/** Everything a launch wrote for one session (its restricted config, its prompt file, its token file): the one call for a session's end. */
-export function removeLaunchFiles(session: { tmuxName: string; sessionId: string }, writable: boolean = STATE_WRITABLE): void {
-  removeRestrictedFiles(session, writable)
-  removeSpawnPrompt(session, writable)
-  removeTokenFiles(session, writable)
+/** Everything a launch wrote for one session (its restricted config when in STATE_DIR, its prompt file, its token file): the one call for a session's end. */
+export function removeLaunchFiles(session: { tmuxName: string; sessionId: string }, writable: boolean = STATE_WRITABLE, stateDir: string = STATE_DIR): void {
+  if (stateDir === STATE_DIR) removeRestrictedFiles(session, writable)
+  removeSpawnPrompt(session, writable, stateDir)
+  removeTokenFiles(session, writable, stateDir)
 }

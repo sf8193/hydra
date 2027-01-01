@@ -202,7 +202,7 @@ describe('End-to-end WsHostHub + connectHost + multiplexed bridges', () => {
     const { url } = makeHub({ stateDir: tmpDir('ws-env-state-'), token: TOKEN })
     const env: NodeJS.ProcessEnv = { [TOKEN_ENV]: TOKEN }
     let tokenDuringSnapshot: string | undefined = 'unchecked'
-    const fakeLocal = new LocalHost(farState)
+    const fakeLocal = new LocalHost({ stateDir: farState })
     const origSnap = fakeLocal.snapshot.bind(fakeLocal)
     fakeLocal.snapshot = async () => { tokenDuringSnapshot = env[TOKEN_ENV]; return origSnap() }
 

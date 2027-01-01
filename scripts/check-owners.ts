@@ -105,13 +105,12 @@ export const RULES: Rule[] = [
     why: 'create and end a session with hosts.of(...).start()/stop(), not another tmux exec site',
   },
   {
-    name: 'worktree-manager read/audit functions outside the host',
-    pattern: /\b(?:reattachWorktree|linkedWorktreeAt|checkUnpushedCommits|adoptedKeepReason|processCwds)\b/g,
-    // A worktree is asked about with hosts.of(...).worktree({ kind }), so a host other than this one answers from its own disk.
-    // createWorktree, destroyWorktree, removeAdoptedWorktree, cleanScratchWorktrees and workAtRisk stay in the create/destroy paths.
+    name: 'worktree-manager functions outside the host',
+    pattern: /\b(?:createWorktree|destroyWorktree|removeAdoptedWorktree|cleanScratchWorktrees|reattachWorktree|linkedWorktreeAt|checkUnpushedCommits|adoptedKeepReason|processCwds)\b/g,
+    // A worktree op runs through hosts.of(...).worktree({ kind }), so a host other than this one acts on its own disk.
     allowed: ['infra/worktree-manager.ts', 'infra/host/local-host.ts'],
     tests: false, ts: true,
-    why: 'ask a worktree question through hosts.of(...).worktree(), not the manager function',
+    why: 'run worktree operations through hosts.of(...).worktree(), not the manager function',
   },
   {
     name: 'inbox/spill/confinement file helpers outside the host',

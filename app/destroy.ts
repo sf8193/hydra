@@ -18,7 +18,7 @@ import { currentHydraConfig, decisionsEnabled } from '../infra/hydra-config.js'
 import { listSpecialists } from '../sessions/specialists.js'
 import { ownsLineage } from '../sessions/lineage.js'
 import { occupancy, type ResolvedSessionId } from '../sessions/session-reachability.js'
-import { removeLaunchFiles } from '../infra/launch-files.js'
+import { cleanLaunchFilesOf } from '../infra/host/pool.js'
 import { nowMs } from '../shared/clock.js'
 
 export type DestroyOutcome =
@@ -110,7 +110,7 @@ async function destroyIn(threadId: string, by: string, info: SessionInfo | undef
     registry.delete(sessionId)
     registry.deleteThread(threadId)
     registry.persist()
-    removeLaunchFiles(info)
+    void cleanLaunchFilesOf(info)
     emitSessionDeath(info, true)
   }
   const droppedHolds = thread?.holds?.length ? [...thread.holds] : undefined

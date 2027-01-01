@@ -4,18 +4,25 @@ import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { basename } from 'path'
-import type { Host, HostTask, HostTaskAnswer, HostView, LocalInteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
+import type { ClaudeLaunchAnswer, ClaudeLaunchSpec, Host, HostTask, HostTaskAnswer, HostView, LocalInteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp } from '../../shared/host-protocol.js'
 import { snapshotConfinedFiles } from '../../engines/write-confinement.js'
+import { claudeConfigDir } from '../../shared/constants.js'
 import { askForkArgv, runFork } from '../claude-fork.js'
+import { preApproveClaudeTrust } from '../claude-trust.js'
 import { detectPrUrl } from '../detect-pr.js'
 import { preHandoffTask } from '../hooks.js'
-import { INBOX_DIR, SOCK_PATH, STATE_DIR } from '../state-dir.js'
+import { removeLaunchFiles } from '../launch-files.js'
+import { INBOX_DIR, SOCK_PATH, STATE_DIR, STATE_WRITABLE } from '../state-dir.js'
 import { discardInboxFiles, prepareConfinedInbox, writeInboxFile } from '../confined-inbox.js'
 import { spillIfLong } from '../quiet-send.js'
 import { exactSession, tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut, exactSessionPane } from '../tmux.js'
-import { adoptedKeepReason, checkUnpushedCommits, linkedWorktreeAt, processCwds, reattachWorktree, workAtRisk } from '../worktree-manager.js'
+import {
+  adoptedKeepReason, checkUnpushedCommits, claimUsesWorktree, cleanScratchWorktrees, createWorktree, destroyWorktree,
+  linkedWorktreeAt, processCwds, reattachWorktree, removeAdoptedWorktree, sessionScratchpads, staleReason, workAtRisk,
+} from '../worktree-manager.js'
 import { vitalsSnapshot } from '../vitals-snapshot.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
+import { launchClaudeOnHost } from './local-launch.js'
 import { PaneQueue, paneName } from './pane-queue.js'
 
 /** A pane's text may be large (a long `-J` tail on a loaded machine): it keeps the 5 s the pane probe always gave it. */
@@ -34,18 +41,37 @@ const run = (args: string[]): Promise<string> => tmuxAsync(args, localTimeouts.i
 /** What tmux is given for a pane: it matches a bare session name by prefix too. */
 const tmuxTarget = (t: PaneTarget): string => (t.exact ? exactSessionPane(t.tmuxName) + (t.window ?? '') : paneName(t))
 
+export type LocalHostOptions = {
+  stateDir?: string
+  spawnCwd?: string
+  bridgeEndpoint?: string | (() => string | undefined)
+  /** Whether this process may delete launch files under `stateDir` (defaults to `true` for an explicit `stateDir`, else `STATE_WRITABLE`). */
+  writable?: boolean
+}
+
 /** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
 export class LocalHost implements Host {
-  readonly bridgeEndpoint: string
   private readonly stateDir: string
+  private readonly spawnCwd: string | undefined
   private readonly inboxDir: string
+  private readonly writable: boolean
+  private readonly bridgeEndpointSource: () => string | undefined
   private readonly panes = new PaneQueue()
 
-  constructor(stateDir?: string) {
-    this.stateDir = stateDir ?? STATE_DIR
-    this.inboxDir = stateDir ? join(stateDir, 'inbox') : INBOX_DIR
-    this.bridgeEndpoint = stateDir ? join(stateDir, 'daemon.sock') : SOCK_PATH
+  constructor(o: LocalHostOptions = {}) {
+    this.stateDir = o.stateDir ?? STATE_DIR
+    this.spawnCwd = o.spawnCwd
+    this.inboxDir = o.stateDir ? join(o.stateDir, 'inbox') : INBOX_DIR
+    this.writable = o.writable ?? (o.stateDir !== undefined ? true : STATE_WRITABLE)
+    const ep = o.bridgeEndpoint
+    this.bridgeEndpointSource = typeof ep === 'function'
+      ? ep
+      : ep !== undefined
+        ? () => ep
+        : () => (o.stateDir ? join(o.stateDir, 'daemon.sock') : SOCK_PATH)
   }
+
+  get bridgeEndpoint(): string | undefined { return this.bridgeEndpointSource() }
 
   sshTarget(): undefined { return undefined }
   private freeRamMB: number | undefined
@@ -71,6 +97,16 @@ export class LocalHost implements Host {
     return tmuxCreateSession(spec.tmuxName, [spec.command])
   }
 
+  /** Launches an unconfined Claude session on this host using its own stateDir, auth, bridge socket, and tmux server. */
+  async launch(spec: ClaudeLaunchSpec): Promise<ClaudeLaunchAnswer> {
+    return launchClaudeOnHost(spec, {
+      stateDir: this.stateDir,
+      spawnCwd: this.spawnCwd,
+      bridgeEndpoint: this.bridgeEndpoint,
+      start: s => this.start(s),
+    })
+  }
+
   /**
    * Kills the session. 'stopped': it is gone (a kill that found no session counts). Otherwise it says why it cannot: tmux did not
    * answer in 3 s, or the kill failed and tmux still lists the session. Never throws.
@@ -85,12 +121,22 @@ export class LocalHost implements Host {
     }
   }
 
+  /** Removes a session's launch files under this host's `stateDir` synchronously (respecting `writable`) without touching tmux. Never throws. */
+  cleanLaunchFiles(session: { tmuxName: string; sessionId: string }): Promise<'cleaned' | 'unreachable'> {
+    try {
+      removeLaunchFiles(session, this.writable, this.stateDir)
+    } catch (err) {
+      process.stderr.write(`host: cleanLaunchFiles ${session.tmuxName}: failed: ${reasonOf(err)}\n`)
+    }
+    return Promise.resolve('cleaned')
+  }
+
   /**
    * Answers a question about a worktree on this disk (the kinds and their answers: WorktreeOp, WorktreeAnswer). Git failures come back
    * as the answer each kind defines; a throw is a bug and is not wrapped.
    */
   async worktree<O extends WorktreeOp>(op: O): Promise<WorktreeAnswer[O['kind']]> {
-    return (worktreeAnswers[op.kind] as unknown as (o: O) => Promise<WorktreeAnswer[O['kind']]>)(op)
+    return (worktreeAnswers[op.kind] as unknown as (o: O, defaultSpawnCwd: string | undefined) => Promise<WorktreeAnswer[O['kind']]>)(op, this.spawnCwd)
   }
 
   /** Writes on this disk (the kinds and their answers: PutRequest, PutAnswer). Outside input that is refused comes back as `{ ok: false, reason }`, never thrown. */
@@ -133,7 +179,7 @@ export class LocalHost implements Host {
 }
 
 /** One answer per kind, each typed to its `WorktreeAnswer`: a handler returning the wrong kind's answer does not compile. */
-const worktreeAnswers: { [K in WorktreeOp['kind']]: (op: Extract<WorktreeOp, { kind: K }>) => Promise<WorktreeAnswer[K]> } = {
+const worktreeAnswers: { [K in WorktreeOp['kind']]: (op: Extract<WorktreeOp, { kind: K }>, defaultSpawnCwd: string | undefined) => Promise<WorktreeAnswer[K]> } = {
   reattach: op => reattachWorktree(op.repo, op.path, op.branch),
   adopt: op => linkedWorktreeAt(op.path),
   unpushed: op => checkUnpushedCommits(op.repo, op.branch),
@@ -147,6 +193,30 @@ const worktreeAnswers: { [K in WorktreeOp['kind']]: (op: Extract<WorktreeOp, { k
         : await adoptedKeepReason(item.worktree, item.usedBy, undefined, cwdsOnce))
     }
     return reasons
+  },
+  create: async (op, defaultSpawnCwd) => {
+    try {
+      const baseCwd = op.spawnCwd ?? defaultSpawnCwd ?? process.cwd()
+      const inUse = (p: string): string | null => {
+        const users = (op.claims ?? []).filter(c => claimUsesWorktree(c, p)).map(c => c.sessionName)
+        return users.length ? `${users.join(', ')} ${users.length > 1 ? 'are' : 'is'} working in it` : null
+      }
+      const wt = await createWorktree({ repoName: op.repoName, spawnCwd: baseCwd, branchName: op.branchName, dirSuffix: op.dirSuffix, inUse })
+      // Pre-approve both the worktree and its main repository on this host's Claude config dir (STEP3.md; claudeTrusts checks main repo).
+      const trusted = preApproveClaudeTrust([wt.worktreePath, wt.repoDir], claudeConfigDir())
+      if (trusted.written.length) process.stderr.write(`host: pre-approved trust for worktree paths (${trusted.written.join(', ')})\n`)
+      if (trusted.error) process.stderr.write(`host: trust pre-approval failed (non-fatal): ${trusted.error}\n`)
+      return { ok: true, worktree: { repo: wt.repoDir, path: wt.worktreePath, branch: wt.branch } }
+    } catch (err) {
+      return { ok: false, reason: reasonOf(err) }
+    }
+  },
+  destroy: op => destroyWorktree(op.repo, op.path, op.branch, op.force, op.keepBranch),
+  remove_adopted: op => removeAdoptedWorktree(op.worktree, op.usedBy, undefined, op.force),
+  clean_scratch: op => {
+    const dirs = op.claudeSessionIds.flatMap(id => sessionScratchpads(id))
+    const skip = (op.skipAdopted ?? []).filter(w => !staleReason(w)).map(w => w.path)
+    return cleanScratchWorktrees(dirs, op.force, skip)
   },
 }
 

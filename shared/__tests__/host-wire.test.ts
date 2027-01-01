@@ -61,6 +61,19 @@ test('decodeRpcRequest refuses invalid shapes, extra keys, and prototype ops', (
     ['interact', { target: t, action: { kind: 'keys', keys: ['a', 5] } }],
     ['interact', { target: t, action: { kind: 'interrupt', extra: 1 } }],
     ['worktree', { kind: 'adopt' }],
+    ['worktree', { kind: 'create', repoName: 'r', branchName: 'b', dirSuffix: 'd', claims: [{ sessionName: 'a', ownPath: 123 }] }],
+    ['worktree', { kind: 'remove_adopted', worktree: { repo: '/r', path: '/p', branch: 'b' }, usedBy: [] }],
+    ['worktree', { kind: 'clean_scratch', claudeSessionIds: [1] }],
+    ['worktree', { kind: 'clean_scratch', claudeSessionIds: [], skipAdopted: [{ repo: '/r', path: '/p', branch: 'b' }] }],
+    ['launch', { tmuxName: 's', sessionId: 'id', model: 'm' }],
+    ['launch', { tmuxName: 's', sessionId: 'id', model: 'm', platform: 'discord', mode: { kind: 'fresh', prompt: 'hi' }, command: 'rm -rf /' }],
+    ['launch', { tmuxName: '../escape', sessionId: 'id', model: 'm', platform: 'discord', mode: { kind: 'fresh', prompt: 'hi' } }],
+    ['launch', { tmuxName: 's', sessionId: 'a/b', model: 'm', platform: 'discord', mode: { kind: 'fresh', prompt: 'hi' } }],
+    ['launch', { tmuxName: 's', sessionId: 'id', model: 'm', platform: 'discord', mode: { kind: 'resume', resumeClaudeSessionId: 'c1', prompt: 'no' } }],
+    ['launch', { tmuxName: 's', sessionId: 'id', model: 'm', platform: 'discord', mode: { kind: 'fork', prompt: 'hi' } }],
+    ['stop', { tmuxName: 's', sessionId: 'id-1' }],
+    ['clean_launch_files', { tmuxName: '../x', sessionId: 'id' }],
+    ['clean_launch_files', { tmuxName: 's', sessionId: 'a/b' }],
     ['put', { kind: 'nope' }],
     ['pull', { kind: 'confined' }],
     ['task', { kind: 'shell', cwd: '/' }],
@@ -69,6 +82,15 @@ test('decodeRpcRequest refuses invalid shapes, extra keys, and prototype ops', (
   for (const [op, args] of bad) expect(decodeRpcRequest(op, args).ok, `${op}: ${JSON.stringify(args)}`).toBe(false)
   expect(decodeRpcRequest('screen', { target: { tmuxName: 's', exact: true }, opts: { lines: 20 } }).ok).toBe(true)
   expect(decodeRpcRequest('interact', { target: t, action: { kind: 'literal', text: 'hi', trailingKey: 'C-m' } }).ok).toBe(true)
+  expect(decodeRpcRequest('stop', { tmuxName: 's' }).ok).toBe(true)
+  expect(decodeRpcRequest('clean_launch_files', { tmuxName: 's', sessionId: 'id-1' }).ok).toBe(true)
+  expect(decodeRpcRequest('worktree', { kind: 'create', repoName: 'repo', branchName: 'wt/a', dirSuffix: 'repo-a', claims: [{ sessionName: 'x', ownPath: '/wt' }] }).ok).toBe(true)
+  expect(decodeRpcRequest('worktree', { kind: 'destroy', repo: '/r', path: '/p', branch: 'b', force: true, keepBranch: false }).ok).toBe(true)
+  expect(decodeRpcRequest('worktree', { kind: 'remove_adopted', worktree: { repo: '/r', path: '/p', branch: 'b', birthtimeMs: 1 }, usedBy: ['a'] }).ok).toBe(true)
+  expect(decodeRpcRequest('worktree', { kind: 'clean_scratch', claudeSessionIds: ['c1'], force: false, skipAdopted: [{ repo: '/r', path: '/p', branch: 'b', birthtimeMs: 1 }] }).ok).toBe(true)
+  expect(decodeRpcRequest('launch', { tmuxName: 's', sessionId: 'id', model: 'claude-opus-4-1', platform: 'discord', mode: { kind: 'fresh', prompt: 'hi' } }).ok).toBe(true)
+  expect(decodeRpcRequest('launch', { tmuxName: 's', sessionId: 'id', model: 'claude-opus-4-1', platform: 'discord', mode: { kind: 'fork', forkFromClaudeSessionId: 'c1', prompt: 'hi' } }).ok).toBe(true)
+  expect(decodeRpcRequest('launch', { tmuxName: 's', sessionId: 'id', model: 'claude-opus-4-1', platform: 'discord', mode: { kind: 'resume', resumeClaudeSessionId: 'c1' } }).ok).toBe(true)
 })
 
 // Regression: malformed RPC answer values come back as refusals (HostProtocolError), never as undefined fields.
@@ -86,11 +108,23 @@ test('decodeRpcValue refuses wrong shapes per op and kind', () => {
     ['task', { ok: false, kind: 'hook' }, 'pre_handoff'],
     ['worktree', 'gone', 'reattach'],
     ['worktree', '3', 'unpushed'],
+    ['worktree', { ok: true, worktree: { repo: '/r', path: '/p' } }, 'create'],
+    ['worktree', 42, 'destroy'],
+    ['worktree', 42, 'remove_adopted'],
+    ['worktree', { removed: [], kept: [{ path: '/p' }] }, 'clean_scratch'],
+    ['launch', { ok: true, liveness: 'bogus', launchCwd: '/', exitFilePath: 'e', stderrLogPath: 's', debugLogPath: 'd' }],
+    ['launch', { ok: true, liveness: 'alive', launchCwd: '/', exitFilePath: 'e', stderrLogPath: 's', debugLogPath: 'd', signInVia: 'other' }],
   ]
   for (const [op, value, kind] of bad) expect(decodeRpcValue(op, value, kind).ok, `${op}/${kind}`).toBe(false)
   expect(decodeRpcValue('start', 'dead').ok).toBe(true)
   expect(decodeRpcValue('stop', 'still running').ok).toBe(true)
   expect(decodeRpcValue('worktree', -1, 'unpushed').ok).toBe(true)
+  expect(decodeRpcValue('worktree', { ok: true, worktree: { repo: '/r', path: '/p', branch: 'b' } }, 'create').ok).toBe(true)
+  expect(decodeRpcValue('worktree', null, 'destroy').ok).toBe(true)
+  expect(decodeRpcValue('worktree', 'dirty', 'remove_adopted').ok).toBe(true)
+  expect(decodeRpcValue('worktree', { removed: ['/a'], kept: [{ path: '/b', reason: 'dirty' }] }, 'clean_scratch').ok).toBe(true)
+  expect(decodeRpcValue('launch', { ok: true, liveness: 'alive', launchCwd: '/w', exitFilePath: 'e', stderrLogPath: 's', debugLogPath: 'd', signInVia: 'api-key' }).ok).toBe(true)
+  expect(decodeRpcValue('launch', { ok: false, reason: 'no claude' }).ok).toBe(true)
 })
 
 // Regression: RPC frames exceeding MAX_WS_PAYLOAD_BYTES split into ordered rpc_chunk frames and reassemble cleanly, rejecting bad/oversized sequences.

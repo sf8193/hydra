@@ -1,8 +1,7 @@
 import { gateway } from '../../infra/config.js'
 import { formatSpawnLine, safeSend } from '../../infra/util.js'
-import { hosts } from '../../infra/host/pool.js'
+import { cleanLaunchFilesOf, hosts } from '../../infra/host/pool.js'
 import { hasSession } from '../../infra/host/session-presence.js'
-import { removeLaunchFiles } from '../../infra/launch-files.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { nameHeldByAnother } from '../../sessions/occupancy.js'
 import { markDead, registry, threadRegistry } from '../../sessions/registry.js'
@@ -15,7 +14,6 @@ import { emojiOf, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { unwatchBySession } from '../../connectors/github/pr-watch.js'
 import { emit } from '../../infra/event-bus.js'
 import { clearInterceptsForSession } from '../pane-probe.js'
-import { cleanScratchWorktrees, destroyWorktree, removeAdoptedWorktree, sessionScratchpads, staleReason } from '../../infra/worktree-manager.js'
 import { sessionsNaming, worktreeSuccession } from '../session-worktrees.js'
 import { runKillHook } from '../../infra/hooks.js'
 import { nowMs } from '../../shared/clock.js'
@@ -218,7 +216,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       cleanups.push((async () => {
         const succession = worktreeSuccession(wt, info)
         if (succession?.heir && !succession.heir.worktree) { succession.heir.worktree = wt; registry.persist() }
-        const kept = succession?.kept ?? await destroyWorktree(wt.repo, wt.path, wt.branch, info.forceWorktreeCleanup)
+        const kept = succession?.kept ?? await hosts.of(info).worktree({ kind: 'destroy', repo: wt.repo, path: wt.path, branch: wt.branch, force: info.forceWorktreeCleanup })
         const then = !succession ? 'Remove it once the work is safe.' : succession.heir ? `${succession.heir.tmuxName} holds it now, and removes it when it ends if no work there is at risk.` : 'It stays while they use it.'
         if (kept) warn(`⚠️ Worktree \`${wt.path}\` (branch \`${wt.branch}\`) kept: ${kept}. ${then}`)
         return !!kept
@@ -236,7 +234,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       cleanups.push((async () => {
         const kept: Array<{ path: string; branch: string; reason: string }> = []
         for (const w of made) {
-          const reason = await removeAdoptedWorktree(w, await sessionsNaming(w.path, info, { liveOnly: true }), undefined, info.forceWorktreeCleanup)
+          const reason = await hosts.of(info).worktree({ kind: 'remove_adopted', worktree: w, usedBy: await sessionsNaming(w.path, info, { liveOnly: true }), force: info.forceWorktreeCleanup })
           if (reason) kept.push({ path: w.path, branch: w.branch, reason })
         }
         if (kept.length) warn(`⚠️ Kept ${kept.length} worktree(s) the session made:\n${kept.map(k => `- \`${k.path}\` (branch \`${k.branch}\`) — ${k.reason}`).join('\n')}\nRemove them once the work is safe.`)
@@ -249,14 +247,15 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     // forceWorktreeCleanup is this session's own opt-in: it never applies to a predecessor's
     // history, whose work a handoff may have deliberately kept.
     // A stale entry is not that folder (it was created again): the sweep judges it by its own rule rather than leave it to nobody.
-    const madePaths = (info.adoptedWorktrees ?? []).filter(w => !staleReason(w)).map(w => w.path)
+    const skipAdopted = info.adoptedWorktrees
     const allScratchIds = !keepWorktree && !opts?.keepScratch ? scratchSessionIds(info, registry.values(), threadRegistry.get(info.threadId)?.sessionHistory ?? []) : []
     const { own: ownScratchIds, history: historyScratchIds } = splitOwnFromHistory(allScratchIds, info.claudeSessionId)
     if (allScratchIds.length) {
-      cleanups.push(Promise.all([
-        cleanScratchWorktrees(ownScratchIds.flatMap(id => sessionScratchpads(id)), info.forceWorktreeCleanup, madePaths),
-        cleanScratchWorktrees(historyScratchIds.flatMap(id => sessionScratchpads(id)), undefined, madePaths),
-      ]).then(([own, history]) => {
+      const host = hosts.of(info)
+      cleanups.push((async () => {
+        const empty = { removed: [] as string[], kept: [] as Array<{ path: string; reason: string }> }
+        const own = ownScratchIds.length ? await host.worktree({ kind: 'clean_scratch', claudeSessionIds: ownScratchIds, force: info.forceWorktreeCleanup, skipAdopted }) : empty
+        const history = historyScratchIds.length ? await host.worktree({ kind: 'clean_scratch', claudeSessionIds: historyScratchIds, skipAdopted }) : empty
         const removed = [...own.removed, ...history.removed]
         const kept = [...own.kept, ...history.kept]
         if (removed.length) process.stderr.write(`daemon: ${info.tmuxName}: removed ${removed.length} scratchpad worktree(s)\n`)
@@ -265,7 +264,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
           warn(`⚠️ Kept ${kept.length} worktree(s) with work not on a remote:\n${kept.map(k => `- \`${k.path}\` — ${k.reason}`).join('\n')}`)
         }
         return kept.length > 0
-      }).catch(err => { process.stderr.write(`daemon: scratchpad worktree cleanup failed for ${info.tmuxName}: ${err}\n`); return true }))
+      })().catch(err => { process.stderr.write(`daemon: scratchpad worktree cleanup failed for ${info.tmuxName}: ${err}\n`); return true }))
     }
 
     // Update thread metadata before deleting session
@@ -290,7 +289,8 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       registry.removeMember(info.threadId, info.sessionId)
     }
 
-    removeLaunchFiles(info)
+    // markDead already invoked cleanLaunchFilesOf when keepRecord is true.
+    if (!opts?.keepRecord) void cleanLaunchFilesOf(info)
     emitSessionDeath(info, deliberate)
     runKillHook(info, reason)
     if (archive) void archiveWhenClear(info, cleanups)
