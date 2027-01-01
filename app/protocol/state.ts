@@ -127,7 +127,7 @@ export const IDLE_ESCALATE_MS = 10 * 60 * 1000
 export const runs = new Map<string, ProtocolRun>()
 export const threadToRun = new Map<string, string>()
 /** Runs kept from before a restart that cannot go on until `host` answers, by run id. Each holds its thread in `threadToRun`, and is not in `runs`. */
-export const waitingRuns = new Map<string, { rec: RunRecord; host: HostName }>()
+export const waitingRuns = new Map<string, WaitingRun>()
 export const sessionToRun = new Map<string, string>()
 export const transitioningRuns = new Set<string>()
 export const cancellingRuns = new Set<string>()
@@ -264,9 +264,15 @@ export function getRunByThread(threadId: string): ProtocolRun | undefined {
   return id ? runs.get(id) : undefined
 }
 
+type WaitingRun = { rec: RunRecord; host: HostName }
+/** The run that holds the thread while it waits for its host. */
+export const getWaitingRunByThread = (threadId: string): WaitingRun | undefined => waitingRuns.get(threadToRun.get(threadId) ?? '')
+/** The run a session belongs to while that run waits for its host. */
+export const getWaitingRunBySession = (sessionId: string): WaitingRun | undefined => waitingRuns.get(sessionToRun.get(sessionId) ?? '')
+
 /** The name of the protocol holding the thread, whether its run is going or waits for a host. */
 export function protocolInThread(threadId: string): string | undefined {
-  return getRunByThread(threadId)?.protocol.name ?? waitingRuns.get(threadToRun.get(threadId) ?? '')?.rec.protocol
+  return getRunByThread(threadId)?.protocol.name ?? getWaitingRunByThread(threadId)?.rec.protocol
 }
 
 export function getActiveRuns(): ProtocolRun[] {

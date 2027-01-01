@@ -5,6 +5,7 @@ import { hostReadable } from '../infra/host/session-presence.js'
 import { conversationsOf } from '../infra/conversations.js'
 import { daemonIdFor, WsHost, WsHostHub, type WsHostHubOptions } from '../infra/host/ws-host.js'
 import { createTranscriptCatchup, remoteTranscriptCursorsFor, setRemoteTranscriptStateDir, type TranscriptCatchup } from '../infra/remote-transcripts.js'
+import { pendingSessionIdOn } from '../sessions/cli-caller.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { requeueRemoteGuestKill, takePendingRemoteGuestKills } from '../sessions/run-store.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -33,8 +34,8 @@ export function drainPendingRemoteGuestKills(name: HostName): void {
   if (due.length === 0) return
   process.stderr.write(`daemon: host ${name} is answering: stopping ${due.length} orphan remote guest(s)\n`)
   for (const g of due) {
-    // Skip if a live session has since reused the same (host, tmuxName).
-    if ([...registry.values()].some(s => hosts.nameOf(s) === g.host && s.tmuxName === g.tmuxName && occupancy(s) !== 'dead')) continue
+    // Skip if another session has since taken the same (host, tmuxName).
+    if (sessionIdForTmuxOn(g.host, g.tmuxName) !== undefined) continue
     void hosts.of(g).stop(g.tmuxName).then(outcome => {
       if (outcome === 'stopped') return
       process.stderr.write(`daemon: orphan remote guest ${g.tmuxName} on ${name}: stop returned "${outcome}" (re-queued for next connect)\n`)
@@ -84,22 +85,10 @@ function transcriptIdsOn(name: HostName, sinceMs?: number): Set<string> {
   return ids
 }
 
-/** Pure read-only lookup of the owning sessionId for `(host, tmuxName)` (live first, then recent history within 24h). */
+/** The session that holds `(host, tmuxName)` now: one being launched, else a live one. Never an ended one: names are reused, and its thread is not the new session's. */
 function sessionIdForTmuxOn(name: HostName, tmuxName: string): string | undefined {
-  for (const s of registry.values()) {
-    if (hosts.nameOf(s) === name && s.tmuxName === tmuxName && occupancy(s) !== 'dead') return s.sessionId
-  }
-  const cutoff = nowMs() - 24 * 60 * 60_000
-  let latest: { sessionId: string; at: number } | undefined
-  for (const thread of threadRegistry.values()) {
-    for (const h of thread.sessionHistory) {
-      if (h.host !== name || h.tmuxName !== tmuxName) continue
-      const at = h.endedAt ?? h.startedAt
-      if (h.endedAt !== undefined && h.endedAt < cutoff) continue
-      if (!latest || at >= latest.at) latest = { sessionId: h.sessionId, at }
-    }
-  }
-  return latest?.sessionId
+  return pendingSessionIdOn(name, tmuxName)
+    ?? [...registry.values()].find(s => hosts.nameOf(s) === name && s.tmuxName === tmuxName && occupancy(s) !== 'dead')?.sessionId
 }
 
 /** Persists newly observed `conversationNow` IDs during `push_status` (the state-update path, never inside auth checks). */

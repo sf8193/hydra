@@ -122,6 +122,7 @@ test('decodeRpcValue refuses wrong shapes per op and kind', () => {
     ['pull', { ok: true, file: { name: 'a' } }, 'file'],
     ['pull', { ok: true, resolved: [1] }, 'cited_resolve'],
     ['pull', { ok: true, name: 'a', text: 'b' }, 'cited_read'],
+    ['pull', { ok: false, reason: 'no' }, 'cited_read'],
     ['task', { ok: true }, 'ask_fork'],
     ['task', { ok: false, kind: 'hook' }, 'pre_handoff'],
     ['worktree', 'gone', 'reattach'],

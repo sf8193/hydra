@@ -18,6 +18,7 @@ import { WATCH_ERRORS } from '../../infra/detect-pr.js'
 import { HostProtocolError, HostUnreachableError } from '../../infra/host/errors.js'
 import { LocalHost } from '../../infra/host/local-host.js'
 import { WsHost, WsHostHub } from '../../infra/host/ws-host.js'
+import { TIMEOUT_MS } from '../../infra/host/ws-rpc-timeouts.js'
 import { issueSessionToken } from '../../sessions/cli-caller.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
@@ -641,8 +642,8 @@ describe('send queue and backpressure', () => {
     expect(await timeOut(h => { h.host.handleRpcChunk({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'big', seq: 0, total: 2, data: 'x' }) }))
       .toEqual({ connected: false, closed: [WS_CLOSE_CODE.PROTOCOL_ERROR] })
     expect(await timeOut(h => {
-      h.host.handleRpcChunk({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'big', seq: 0, total: 2, data: 'x' })
-      setTimeout(() => h.host.noteProgress(h.ws), 4_000).unref()
+      h.host.handleRpcChunk({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'big', seq: 0, total: 3, data: 'x' })
+      setTimeout(() => h.host.handleRpcChunk({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'big', seq: 1, total: 3, data: 'y' }), 4_000).unref()
     })).toEqual({ connected: true, closed: [] })
   })
 })
@@ -661,6 +662,26 @@ describe('hub frames from the host', () => {
     ws.addEventListener('close', ev => closed.resolve(ev.code))
     return { ws, acked: acked.promise, closed: closed.promise }
   }
+
+  // Regression: any frame from the host counted as progress, so a host that still talked kept a link whose outbound queue had stalled.
+  test('frames from the host do not spare a link whose outbound queue is stalled', async () => {
+    const { url, host } = makeHub({ stateDir: tmpDir('ws-stall-'), token: TOKEN })
+    const w = rawWorker(url, () => {})
+    await w.acked
+    const was = TIMEOUT_MS.snapshot
+    TIMEOUT_MS.snapshot = () => 150
+    ;(host as unknown as { backpressured: boolean }).backpressured = true
+    let seq = 0
+    const talk = setInterval(() => {
+      w.ws.send(encodeFrame({ v: WIRE_VERSION, type: 'ping', seq: ++seq }))
+      w.ws.send(encodeFrame({ v: WIRE_VERSION, type: 'push_activity', seq, activities: {} }))
+    }, 10)
+    try {
+      expect(await host.snapshot().catch(e => e)).toBeInstanceOf(HostUnreachableError)
+      expect(seq).toBeGreaterThan(2)
+      expect(host.connected).toBe(false)
+    } finally { clearInterval(talk); TIMEOUT_MS.snapshot = was; w.ws.close() }
+  })
 
   // Regression: only daemon → host chunking was tested; a large file pulled from a host comes back in chunks too.
   test('a chunked pull answer is reassembled, and a broken chunk sequence closes the link', async () => {
@@ -709,6 +730,11 @@ describe('connectHost: what it refuses, and how it reconnects', () => {
       const env: NodeJS.ProcessEnv = { PATH: '/bin', [TOKEN_ENV]: TOKEN }
       expect(() => connectHost(opts({ tokenEnv: 'PATH', env }))).toThrow('variable sessions need')
       expect(env).toEqual({ PATH: '/bin', [TOKEN_ENV]: TOKEN })
+      // Any refused option leaves the token where it was, and nothing registered as scrubbed.
+      const own: NodeJS.ProcessEnv = { MY_TOKEN: TOKEN }
+      expect(() => connectHost(opts({ url: 'ws://daemon.example/ws', tokenEnv: 'MY_TOKEN', env: own }))).toThrow('refusing plaintext')
+      expect(own).toEqual({ MY_TOKEN: TOKEN })
+      expect(scrubbedSpawnVars()).not.toContain('MY_TOKEN')
 
       const mine: NodeJS.ProcessEnv = { PATH: '/bin', MY_TOKEN: TOKEN, HYDRA_HOST_TOKEN_OTHER: 'other' }
       workers.push(connectHost(opts({ tokenEnv: 'MY_TOKEN', env: mine })))

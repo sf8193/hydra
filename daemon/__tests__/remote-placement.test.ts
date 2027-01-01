@@ -388,6 +388,19 @@ describe('runs that wait for a host', () => {
     expect(spawned).toEqual([])
   })
 
+  // Regression: a second saved run of one thread took the thread from the first, which then waited where nothing could find or cancel it.
+  test('of two saved runs in one thread the first waits and the second is ended', async () => {
+    hosts.configure([host(MINI, false)])
+    type Rec = { ownerSessionId: string; participants: object[] }
+    const first = record('a1') as Rec, second = record('a2') as Rec
+    writeRunRecord({ ...second, threadId: 'a1-th', ownerSessionId: first.ownerSessionId, participants: [first.participants[0], second.participants[1]], startedAt: nowMs() + 1_000 } as never)
+    await resumeRuns()
+    expect([...waitingRuns.keys()]).toEqual([runId('a1')])
+    expect(threadToRun.get('a1-th')).toBe(runId('a1'))
+    expect(await cancelWaitingRun('a1-th', 'review')).toBe(true)
+    expect(waitingRuns.size).toBe(0)
+  })
+
   // Regression: beside a run file that cannot be read, a waiting run's gone critic was taken for that file's guest, ended, and its thread told the run was lost.
   test('its gone guest is not ended for another run file that cannot be read', async () => {
     hosts.configure([host(MINI, false)])
@@ -503,6 +516,14 @@ describe('Step 4: remote fork tasks, worktrees, deferred kills & boot recovery',
     drainPendingRemoteGuestKills(MINI)
     await Bun.sleep(10)
     expect(stopped).toEqual(['orphan-g-tmux', 'orphan-g-tmux'])
+
+    // Nor is one being launched under that name stopped, before it has a record.
+    keepGuest({ sessionId: 's4-orphan-g', tmuxName: 'orphan-g-tmux', host: MINI }, false)
+    notePendingSessionToken('s4-launching', 'hash', MINI, 'orphan-g-tmux')
+    drainPendingRemoteGuestKills(MINI)
+    clearPendingSessionToken('s4-launching')
+    await Bun.sleep(10)
+    expect(stopped).toHaveLength(2)
 
     // Dead remote worker recovers via autoRecoverAfterBoot and autoRecoverHost even when local SPAWN_CWD is unset.
     const savedAuto = process.env.HYDRA_AUTO_RECOVER

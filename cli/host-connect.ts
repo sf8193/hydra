@@ -18,7 +18,7 @@ import {
   MAX_RPC_REASSEMBLED_BYTES, RpcChunkAssembler, WIRE_VERSION, WS_CLOSE_CODE, decodeRpcRequest, encodeFrame, encodeRpcFrames, encodeRpcValue, parseDaemonFrame, snapshotToWire,
   type DaemonToHostFrame, type HostIdentity, type HostToDaemonFrame, type TranscriptCursor, type WireArgs, type WireOp, type WireValue,
 } from '../shared/host-wire.js'
-import { captureSpawnVars, defaultHostTokenEnv, ENV_NAME_RE, registerSpawnVars } from '../shared/spawn-env.js'
+import { captureSpawnVars, defaultHostTokenEnv, ENV_NAME_RE, registerSpawnVars, spawnVarRefusal } from '../shared/spawn-env.js'
 
 const INITIAL_BACKOFF_MS = 1_000
 const MAX_BACKOFF_MS = 30_000
@@ -88,7 +88,7 @@ function makeHandlers(host: LocalHost, identity: HostIdentity, mirrorRef: { curr
       return res.ok ? res : { ...res, reason: redactSecrets(res.reason, secretsForLaunch(args)) }
     },
     stop: async args => {
-      mirrorRef.current?.flushForTmux(args.tmuxName)
+      mirrorRef.current?.flushForTmux(args.tmuxName, { record: false })
       const outcome = await superseding(epoch, () => host.stop(args.tmuxName))
       mirrorRef.current?.flushForTmux(args.tmuxName, { record: false })
       if (outcome === 'stopped') mirrorRef.current?.forgetTmux(args.tmuxName)
@@ -319,17 +319,18 @@ function dispatchDaemonFrame(frame: DaemonToHostFrame, ctx: DispatchContext): vo
   }
 }
 
-/** Takes the bearer token, and every other hydra token variable, out of `env`. A name that cannot hold a token (PATH) throws with `env` untouched. */
+/** Takes the bearer token, and every other hydra token variable, out of `env`. */
 function takeToken(tokenEnv: string, env: NodeJS.ProcessEnv): string | undefined {
   const token = env[tokenEnv]
   // Registered, not just deleted: tmuxNewSession() then also sweeps the name from a tmux server that was already running.
-  const { refused } = registerSpawnVars([tokenEnv], env)
-  if (refused[0]) throw new Error(`host token env ${tokenEnv} ${refused[0].reason}`)
+  registerSpawnVars([tokenEnv], env)
   captureSpawnVars(env)
   return token
 }
 
 function validateConnectOpts(opts: HostConnectOptions, token: string | undefined): void {
+  const unfit = spawnVarRefusal(opts.tokenEnv)
+  if (unfit) throw new Error(`host token env ${opts.tokenEnv} ${unfit}`)
   if (!token || token.trim() === '') throw new Error(`host token env ${opts.tokenEnv} is missing or empty`)
   if (!HOST_NAME_RE.test(opts.host) || opts.host === LOCAL_HOST) throw new Error(`invalid remote host name "${opts.host}"`)
   let parsedUrl: URL
@@ -344,13 +345,13 @@ function validateConnectOpts(opts: HostConnectOptions, token: string | undefined
 
 /**
  * Starts the outbound WSS worker loop against `opts.url`.
- * Throws synchronously if `opts.tokenEnv` is missing/empty in `opts.env` (fails closed).
+ * Throws synchronously, with `opts.env` untouched, if an option is refused or `opts.tokenEnv` is missing/empty in `opts.env` (fails closed).
  * Takes every token variable out of `opts.env` BEFORE creating `LocalHost` or listeners (`takeToken`).
  */
 export function connectHost(opts: HostConnectOptions): HostConnectHandle {
   const env = opts.env ?? process.env
+  validateConnectOpts(opts, env[opts.tokenEnv])
   const token = takeToken(opts.tokenEnv, env)
-  validateConnectOpts(opts, token)
 
   ensureStateDir(opts.stateDir)
   ensureStateDir(handoffsDirOf(opts.stateDir))

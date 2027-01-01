@@ -13,10 +13,10 @@ import { versionedFileName, type Protocol } from '../protocols/dsl.js'
 import { withDefaultLenses, isApprovedInAdvance } from '../protocols/modifiers.js'
 import {
   formatAdvanceUsagePattern, getActiveRuns, getProtocolContext,
-  getRunAndRole, getRunByThread, HEALTH_CHECK_INTERVAL_MS, IDLE_ESCALATE_MS,
+  getRunAndRole, getRunByThread, getWaitingRunBySession, HEALTH_CHECK_INTERVAL_MS, IDLE_ESCALATE_MS,
   IDLE_NUDGE_MS, isTerminal, MAX_EXTENSIONS_PER_PHASE, pendingPrivateProtocolChildren,
   privateProtocolChildren, protocolEvents, protocolInThread, resetRunnerLifecycle, resolveAdvanceEvent, runs,
-  sessionToRun, setRunnerLifecycle, threadToRun, TOTAL_PHASE_CAP_FACTOR, transitioningRuns, waitingRuns,
+  sessionToRun, setRunnerLifecycle, threadToRun, TOTAL_PHASE_CAP_FACTOR, transitioningRuns,
   WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun,
 } from './protocol/state.js'
 import {
@@ -528,7 +528,7 @@ function runnerHooks(name: string, protoName: string | readonly string[]) {
       return !!run && matches(run.protocol.name)
     },
     isHeld: (sessionId) => {
-      const held = waitingRuns.get(sessionToRun.get(sessionId) ?? '')
+      const held = getWaitingRunBySession(sessionId)
       return !!held && matches(held.rec.protocol)
     },
     onSessionContinued: (oldId, newId, newName) => {

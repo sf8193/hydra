@@ -14,7 +14,7 @@ import { spawnSync } from 'child_process'
 import { chmodSync, closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, statSync, writeSync } from 'fs'
 import { basename, join } from 'path'
 import { browserDownloadDir, browserProfileDir, fileRefusal, fileSendDecision, fillProfile, readDenyRule } from '../config/write-confinement.js'
-import { CONFINED_TOOLS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
+import { CONFINED_SEND_PREFIX, CONFINED_TOOLS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import { STATE_DIR } from '../infra/state-dir.js'
 import { expectedServerNames } from './claude-verify.js'
@@ -240,7 +240,7 @@ export function snapshotConfinedFiles(
       if (!open.isFile() || open.nlink > 1 || again.path !== d.path) return refuse(f)
       const there = statSync(d.path)
       if (there.ino !== open.ino || there.dev !== open.dev) return refuse(f)
-      if (!dir) { mkdirSync(inboxDir, { recursive: true, mode: 0o700 }); dir = mkdtempSync(join(inboxDir, 'confined-send-')) }
+      if (!dir) { mkdirSync(inboxDir, { recursive: true, mode: 0o700 }); dir = mkdtempSync(join(inboxDir, CONFINED_SEND_PREFIX)) }
       if (open.size > MAX_ATTACHMENT_BYTES) return refuse(f)
       snapshotHooks.afterStat()
       const copy = join(dir, `${out.length}-${basename(d.path)}`)

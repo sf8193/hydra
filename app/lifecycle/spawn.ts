@@ -248,7 +248,7 @@ async function spawnOnHost(host: HostName, args: {
   // Its token for the hydra CLI and bridge registration (cli-caller.ts): the session gets the token, its record only the hash.
   const issued = issueSessionToken()
   // Note hash and host before launch so a fast bridge connecting before registry.set() is authenticated without premature tools/flushes.
-  notePendingSessionToken(sessionId, issued.hash, host)
+  notePendingSessionToken(sessionId, issued.hash, host, tmuxName)
   let launched: Awaited<ReturnType<EngineAdapter['launch']>>
   let now: number
   let url: string

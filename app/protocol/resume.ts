@@ -15,7 +15,7 @@ import { hasUnreadableRunFiles, heldAtBoot, readRunRecords, removeRunRecord, sav
 import type { Protocol } from '../../protocols/dsl.js'
 import reviewProto from '../../protocols/review.js'
 import spikeProto from '../../protocols/spike.js'
-import { clearTimers, formatAdvanceUsagePattern, getRunByThread, privateProtocolChildren, runnerLifecycle, runs, sessionToRun, threadToRun, transitioningRuns, waitingRuns, whereRunStood, type ProtocolChildRecord, type ProtocolRun } from './state.js'
+import { clearTimers, formatAdvanceUsagePattern, getWaitingRunByThread, privateProtocolChildren, protocolInThread, runnerLifecycle, runs, sessionToRun, threadToRun, transitioningRuns, waitingRuns, whereRunStood, type ProtocolChildRecord, type ProtocolRun } from './state.js'
 import { lostRunText, notifyParticipant } from './notify.js'
 import { persistRun } from './persist.js'
 import { cleanupRun, setRunTools } from './tools.js'
@@ -52,7 +52,7 @@ export function planResume(rec: RunRecord, protocols: Record<string, Protocol> =
   const owner = registry.get(rec.ownerSessionId)
   if (!owner) return { kind: 'end', why: 'its owner session is gone' }
   if (!occupied(occupancy(owner))) return { kind: 'end', why: 'its owner session was not running when hydra started' }
-  if (getRunByThread(rec.threadId)) return { kind: 'end', why: 'this thread already holds another run' }
+  if (protocolInThread(rec.threadId)) return { kind: 'end', why: 'this thread already holds another run' }
   const guests = rec.participants.filter(p => p.sessionId !== rec.ownerSessionId).map(p => {
     const info = registry.get(p.sessionId)
     // The id the session holds now; else the one its record held at boot (a guest resumed since the file was written got its id only when its bridge connected); else the file's.
@@ -112,7 +112,7 @@ export async function resumeWaitingRunsForHost(host: HostName): Promise<void> {
 
 /** Ends the `protocol` run this thread holds for a host that has not answered; false when it holds none. */
 export async function cancelWaitingRun(threadId: string, protocol: string): Promise<boolean> {
-  const rec = waitingRuns.get(threadToRun.get(threadId) ?? '')?.rec
+  const rec = getWaitingRunByThread(threadId)?.rec
   if (rec?.protocol !== protocol) return false
   waitingRuns.delete(rec.id)
   await endRun(rec, 'it was cancelled while it waited for its machine to answer')

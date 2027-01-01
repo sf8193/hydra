@@ -5,19 +5,17 @@
 // home folder, that git does not ignore. Never a hidden file, a key or a secret by its name, a private key by its words, or hydra's state.
 
 import { execFile } from 'child_process'
-import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from 'fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from 'fs'
 import { homedir } from 'os'
 import { basename, dirname, isAbsolute, join, relative } from 'path'
 import { promisify } from 'util'
 import type { Cite } from '../shared/cited.js'
-import type { CitedFolders } from '../shared/host-protocol.js'
+import { MAX_CITED_BYTES, type CitedFolders } from '../shared/host-protocol.js'
 import { isUnder } from './path-containment.js'
 import { STATE_DIR } from './state-dir.js'
 
 /** The folders of a chat's sessions: the worktrees they made, and where they were launched. */
 export type Folders = CitedFolders
-
-export const MAX_BYTES = 400_000
 
 const run = promisify(execFile)
 /** What git printed; undefined when it failed, as it does outside a repository. The repository is read without its own git settings. */
@@ -27,6 +25,7 @@ const git = (dir: string, ...args: string[]): Promise<string | undefined> =>
 
 const tilde = (path: string) => path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
 const real = (path: string): string | undefined => { try { return realpathSync(path) } catch { return undefined } }
+const statOf = (path: string): Stats | undefined => { try { return statSync(path) } catch { return undefined } }
 /** The home folder and the disk are too much to be a session's folder or a project. */
 const tooWide = (dir: string) => dir === '/' || isUnder(homedir(), dir, { realpath: true })
 
@@ -59,8 +58,8 @@ export async function readCited(candidate: string, folders: readonly string[], s
     const opened = fstatSync(fd)
     if (!opened.isFile()) return { refused: 'it is not a file' }
     const path = real(candidate)
-    const now = path === undefined ? undefined : statSync(path)
-    if (!path || now!.ino !== opened.ino || now!.dev !== opened.dev) return { refused: 'it changed while it was being read' }
+    const now = path === undefined ? undefined : statOf(path)
+    if (!path || now?.ino !== opened.ino || now.dev !== opened.dev) return { refused: 'it changed while it was being read' }
     const within = folders.filter(f => !tooWide(f) && isUnder(path, f, { realpath: true }))
     if (!within.length) return { refused: 'it is outside this session\'s folders' }
     // Under a folder of the session's, not only within its own project: a project can itself sit in a hidden folder.
@@ -74,9 +73,9 @@ export async function readCited(candidate: string, folders: readonly string[], s
     if (SECRET.test(basename(name))) return { refused: 'its name says it holds a secret' }
     if (!await git(top, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', `:(literal)${name}`)) return { refused: 'git ignores it' }
     if (await ignoredAround(path, top, folders)) return { refused: 'git ignores it' }
-    if (opened.size > MAX_BYTES) return { refused: 'it is too large to show' }
+    if (opened.size > MAX_CITED_BYTES) return { refused: 'it is too large to show' }
     const bytes = readFileSync(fd)
-    if (bytes.length > MAX_BYTES) return { refused: 'it is too large to show' }
+    if (bytes.length > MAX_CITED_BYTES) return { refused: 'it is too large to show' }
     let text: string
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { return { refused: 'it is not text' } }
     if (text.includes('\0')) return { refused: 'it is not text' }
@@ -85,38 +84,45 @@ export async function readCited(candidate: string, folders: readonly string[], s
   } finally { closeSync(fd) }
 }
 
-const isRepo = (dir: string): boolean => { try { return statSync(join(dir, '.git')).isDirectory() } catch { return false } }
+const isRepo = (dir: string): boolean => !!statOf(join(dir, '.git'))?.isDirectory()
 /** The repositories directly in a folder. A linked worktree (its `.git` is a file) repeats a repository's files, so it is left out. */
 const reposIn = (dir: string): string[] => { try { return readdirSync(dir).filter(n => !n.startsWith('.')).map(n => join(dir, n)).filter(isRepo) } catch { return [] } }
 
+/** What a name leads to. `refused`: the file is there at the path as written, and is not shown. `not_found`: none, or more than one and so would be a guess. */
+type Found = { kind: 'file'; path: string } | { kind: 'refused'; reason: string } | { kind: 'not_found' }
+
 /**
- * The file each name leads to; undefined where it leads to none, or to more than one and so would be a guess. Looked for in the sessions'
+ * What each name leads to. Looked for in the sessions'
  * worktrees, then their launch folders, then the projects directly in those: first at the path as written, then as the end of a file's that git does not ignore.
  */
-export async function resolve(cites: readonly Cite[], { worktrees, launches }: Folders, stateDir: string = STATE_DIR): Promise<(string | undefined)[]> {
+export async function findCited(cites: readonly Cite[], { worktrees, launches }: Folders, stateDir: string = STATE_DIR): Promise<Found[]> {
   const folders = [...worktrees, ...launches].filter(f => !tooWide(f))
-  if (!folders.length) return cites.map(() => undefined)
+  if (!folders.length) return cites.map(() => ({ kind: 'not_found' }))
   const places = [worktrees, launches, launches.flatMap(reposIn)].map(dirs => [...new Set(dirs.filter(d => !tooWide(d)))])
-  // `many` and `none` are no link, and end the search.
-  const found: (string | undefined)[] = cites.map(() => undefined)
-  const take = async (at: number, candidates: string[]) => {
+  // An answer of any kind ends the search for its name.
+  const found: (Found | undefined)[] = cites.map(() => undefined)
+  /** Settles the name if the candidates do; else why the first of them is not shown. */
+  const take = async (at: number, candidates: string[]): Promise<string | undefined> => {
     const hits = new Set<string>()
-    if (candidates.length > MAX_CANDIDATES) found[at] = 'many'
+    let refused: string | undefined
+    if (candidates.length > MAX_CANDIDATES) found[at] = { kind: 'not_found' }
     else for (const c of candidates) {
       const got = await readCited(c, folders, stateDir)
       if ('path' in got) hits.add(got.path)
+      else refused ??= got.refused
       if (hits.size > 1) break
     }
-    if (hits.size) found[at] = hits.size > 1 ? 'many' : [...hits][0]
+    if (hits.size) found[at] = hits.size > 1 ? { kind: 'not_found' } : { kind: 'file', path: [...hits][0]! }
+    return refused
   }
   for (const dirs of places) {
     for (const [at, { path }] of cites.entries()) {
       const full = tilde(path)
       if (found[at]) continue
       const there = (isAbsolute(full) ? [full] : dirs.map(d => join(d, full))).filter(c => real(c))
-      await take(at, there)
+      const refused = await take(at, there)
       // The file is there as written and is not shown: another of its name must not stand in for it.
-      if (there.length) found[at] ??= 'none'
+      if (refused !== undefined) found[at] ??= { kind: 'refused', reason: refused }
     }
   }
   for (const dirs of places) {
@@ -131,5 +137,9 @@ export async function resolve(cites: readonly Cite[], { worktrees, launches }: F
     }
     for (const { at, path } of want) await take(at, listedIn.filter(f => f.endsWith(`/${path}`)))
   }
-  return found.map(f => f === 'many' || f === 'none' ? undefined : f)
+  return found.map(f => f ?? { kind: 'not_found' })
 }
+
+/** The file each name leads to, if it leads to one that is shown. */
+export const resolve = async (cites: readonly Cite[], folders: Folders, stateDir?: string): Promise<(string | undefined)[]> =>
+  (await findCited(cites, folders, stateDir)).map(f => f.kind === 'file' ? f.path : undefined)

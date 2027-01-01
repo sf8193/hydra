@@ -1,7 +1,8 @@
 // Remote hosts when something goes wrong: a launch that fails, a host that drops mid-recovery, and answers that arrive late or not at all.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import { EventEmitter } from 'events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import * as fs from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { __test as bridgeServerTest } from '../../app/bridge-server.js'
@@ -11,12 +12,16 @@ import { _resetRecoveryDeps, _setRecoveryDeps, autoRecoverAfterBoot, autoRecover
 import { doSpawnSession } from '../../app/session-lifecycle.js'
 import { connectHost, type HostConnectHandle } from '../../cli/host-connect.js'
 import { appendBridgeLife } from '../../infra/bridge-life-file.js'
-import { gateway } from '../../infra/config.js'
+import { readLoginFailedTurn } from '../../engines/claude-transcript.js'
+import { gateway, STATE_DIR } from '../../infra/config.js'
+import { conversationsOf } from '../../infra/conversations.js'
 import { HostUnreachableError } from '../../infra/host/errors.js'
 import { LocalHost } from '../../infra/host/local-host.js'
 import { launchClaudeOnHost } from '../../infra/host/local-launch.js'
 import { hosts, type DeclaredHost } from '../../infra/host/pool.js'
-import { WsHost, WsHostHub } from '../../infra/host/ws-host.js'
+import { WsHost, WsHostHub, type WsHostHubOptions } from '../../infra/host/ws-host.js'
+import { applyTranscriptChunk, remoteTranscriptOffset, setRemoteTranscriptStateDir } from '../../infra/remote-transcripts.js'
+import { readTail } from '../../infra/usage.js'
 import * as vitals from '../../infra/vitals-snapshot.js'
 import reviewProto from '../../protocols/review.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -25,6 +30,7 @@ import { registry, threadRegistry, type SessionInfo } from '../../sessions/regis
 import { bridgeLifeDir, bridgeLifePath } from '../../shared/bridge-life.js'
 import { nowMs } from '../../shared/clock.js'
 import type { ClaudeLaunchSpec, HostName, SessionLiveness } from '../../shared/host-protocol.js'
+import { WIRE_VERSION } from '../../shared/host-wire.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { createStartedHarness } from './test-harness.js'
 import './arm-gate.js'
@@ -127,6 +133,10 @@ describe('where a remote session starts', () => {
       // A fork of a session that started there names it; it is as broad as before.
       expect(await launch(`${home}/`)).toMatchObject({ ok: true })
       expect(trusted()).toEqual([])
+      // So does a link to it: the trust entry would be for the folder it leads to.
+      const link = join(state, 'link'); symlinkSync(home, link)
+      expect(await launch(link)).toMatchObject({ ok: true })
+      expect(trusted()).toEqual([])
       const project = join(home, 'project'); mkdirSync(project)
       expect(await launch(project)).toMatchObject({ ok: true, launchCwd: project })
       expect(trusted()).toContain(project)
@@ -158,6 +168,63 @@ test('a launch that fails cuts the bridge that came early', async () => {
   await expect(doSpawnSession('t', 'chan', undefined, { host: MINI })).rejects.toThrow('no claude there')
   expect(transport.get(sid)).toBeUndefined()
   expect(sock.writableEnded).toBe(true)
+})
+
+// Regression: a pushed transcript named only by its tmux session went to the last thread that had used the name, so a new session's words were shown there.
+test('a transcript pushed for a reused name is the new session\'s, and no one\'s once that has ended', async () => {
+  let hub!: WsHostHubOptions
+  const stateDir = tmpDir('hard-tx-')
+  startHosts({ [MINI]: { name: MINI, tokenEnv: 'HYDRA_HOST_TOKEN_HARD' } }, { port: 0, hostname: '127.0.0.1' },
+    { stateDir, daemonId: 'hard-d', observe: async () => {}, createHub: o => { hub = o; return { port: 1, stop: () => {} } } })
+  const push = (claudeSessionId: string, tmuxName: string) =>
+    hub.onPushTranscript!(MINI, { v: WIRE_VERSION, type: 'push_transcript', claudeSessionId, offset: 0, bytesB64: 'aGk=', gen: '1:1', tmuxName })
+  const old = 'hard-old-session'
+  let name = ''
+  fakeHost({ launch: async (spec: ClaudeLaunchSpec) => {
+    name = spec.tmuxName
+    threadRegistry.threads.set('hard-old', { threadId: 'hard-old', sessionHistory: [{ sessionId: old, tmuxName: name, host: MINI, startedAt: nowMs() + 1_000, endedAt: nowMs() + 2_000 }] } as never)
+    push('conv-pending', name)
+    return { ok: true, liveness: 'alive', launchCwd: '/far', exitFilePath: '/far/exit', stderrLogPath: '/far/err', debugLogPath: '/far/dbg', claudeSessionId: 'c-far' }
+  } })
+  try {
+    const { sessionId } = await doSpawnSession('t', 'chan', undefined, { host: MINI })
+    expect(conversationsOf(sessionId)).toContain('conv-pending')
+    registry.delete(sessionId)
+    push('conv-stale', name)
+    expect(conversationsOf(old)).toEqual([])
+    expect(conversationsOf(sessionId)).not.toContain('conv-stale')
+    expect(remoteTranscriptOffset(MINI, 'conv-pending', stateDir)).toBe(2)
+    expect(remoteTranscriptOffset(MINI, 'conv-stale', stateDir)).toBe(0)
+  } finally { threadRegistry.threads.delete('hard-old'); setRemoteTranscriptStateDir(STATE_DIR) }
+})
+
+// Regression: a mirror that was behind said a turn was still lost to the login, or that no wakeup was pending, and hydra resent or relaunched on it.
+test('a remote mirror decides neither a resend nor a relaunch', () => {
+  const failed = JSON.stringify({
+    type: 'assistant', uuid: 'f-1', timestamp: '2026-12-03T17:32:10.343Z', isApiErrorMessage: true, error: 'authentication_failed',
+    message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'Login reached its time limit · Please run /login' }] },
+  }) + '\n'
+  expect(applyTranscriptChunk(MINI, { claudeSessionId: 'conv-login', offset: 0, bytes: Buffer.from(failed) }, { stateDir: STATE_DIR })).toMatchObject({ ok: true })
+  const info = { tmuxName: 'hard-far', claudeSessionId: 'conv-login', host: MINI } as SessionInfo
+  try {
+    expect(readLoginFailedTurn(engines.claude.logPath!(info)!, readTail)).not.toBeNull()   // the mirror does say so
+    expect(engines.claude.loginFailedTurn!(info)).toBeNull()
+    expect(engines.claude.pendingWakeup!(info)).toBe('unknown')
+  } finally { rmSync(join(STATE_DIR, 'remote-transcripts', MINI), { recursive: true, force: true }) }
+})
+
+// Regression: a transcript the host cannot read failed the call as a broken protocol instead of saying why.
+test('a transcript that cannot be read is refused with the reason', async () => {
+  const config = realpathSync(tmpDir('hard-tc-')), file = join(config, 'projects', '-p', 'conv-locked.jsonl')
+  mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, 'x')
+  const host = new LocalHost({ stateDir: tmpDir('hard-ts-'), claudeConfigDir: () => config })
+  host.recordHydraSession('hard', 'conv-locked')
+  // Gone between the look and the stat, and refused when it is opened.
+  for (const call of ['statSync', 'openSync'] as const) {
+    const real = fs[call] as (...a: unknown[]) => unknown
+    const spy = spyOn(fs, call).mockImplementation(((...a: unknown[]) => { if (a[0] === file) throw new Error(`no ${call}`); return real(...a) }) as never)
+    try { expect(await host.pull({ kind: 'transcript', claudeSessionId: 'conv-locked', offset: 0 })).toEqual({ ok: false, reason: `no ${call}` }) } finally { spy.mockRestore() }
+  }
 })
 
 describe('a host that drops and returns', () => {

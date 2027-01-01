@@ -10,7 +10,7 @@ import type { ClaudeLaunchAnswer, ClaudeLaunchSpec, LaunchSignInVia, SessionLive
 import { withRaisedFdLimit } from '../../shared/spawn-env.js'
 import { BRIDGE_SYNC_LAUNCH_WAIT_MS, buildInnerLaunchCommand, buildUnconfinedClaudeArgs, buildUnconfinedClaudeEnv, spawnLogPaths } from '../claude-launch-cmd.js'
 import { claudeSignIn, describeSignIn, signInSteps as signInStepsFor } from '../claude-signin.js'
-import { preApproveClaudeTrust } from '../claude-trust.js'
+import { onDiskSpelling, preApproveClaudeTrust } from '../claude-trust.js'
 import { removeLaunchFiles, shq, writeAnthropicApiKey, writeClaudeOAuthToken, writeSessionToken, writeSpawnPrompt } from '../launch-files.js'
 import { modsExport } from '../mods.js'
 import { BRIDGE_MCP_SERVER_KEY, syncHydraBridge } from '../plugin-manifest.js'
@@ -60,8 +60,9 @@ export async function launchClaudeOnHost(spec: ClaudeLaunchSpec, ctx: LocalLaunc
   try {
     // Only a folder the spawn named, and never this host's default spawn dir, which a fork of a session started there does name: it may hold
     // every project on the host, and trusting it would trust them all.
-    const broad = resolve(ctx.spawnCwd ?? process.cwd())
-    const trusted = preApproveClaudeTrust([spec.cwd, spec.worktreePath].filter((p): p is string => p !== undefined && resolve(p) !== broad), configDir)
+    const onDisk = (p: string): string => onDiskSpelling(resolve(p))
+    const broad = onDisk(ctx.spawnCwd ?? process.cwd())
+    const trusted = preApproveClaudeTrust([spec.cwd, spec.worktreePath].filter((p): p is string => p !== undefined && onDisk(p) !== broad), configDir)
     if (trusted.error) process.stderr.write(`host: spawn ${spec.tmuxName}: trust pre-approval skipped (${trusted.error})\n`)
 
     // Bounded wait so a slow npm install cannot push the launch past WsHost's RPC timeout.

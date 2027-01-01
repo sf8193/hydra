@@ -29,7 +29,8 @@ import { registry, threadRegistry, type SessionInfo } from '../../sessions/regis
 import { claudeEngine } from '../../sessions/engine-instances.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
 import { nowMs } from '../../shared/clock.js'
-import { LOCAL_HOST, type HostName } from '../../shared/host-protocol.js'
+import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
+import { LOCAL_HOST, MAX_CITED_BYTES, type HostName } from '../../shared/host-protocol.js'
 import './arm-gate.js'
 
 const REMOTE = 'mini-files' as HostName
@@ -404,6 +405,40 @@ describe('Step 6: per-file attachments, pull file, and remote cited preview', ()
     } finally {
       callSpy.mockRestore()
     }
+  })
+
+  // Guards: a host answering with more bytes than were asked for, or than Preview shows.
+  test('WsHost.pull refuses a file or a cited text over its byte cap', async () => {
+    const { wsHost } = await setupPair()
+    const callSpy = spyOn(wsHost as unknown as { call: () => Promise<unknown> }, 'call')
+    const file = (bytes: number, maxBytes: number) => {
+      callSpy.mockResolvedValue({ ok: true, file: { name: 'a', data: new Uint8Array(bytes) } })
+      return wsHost.pull({ kind: 'file', path: '/a', maxBytes }).catch(e => e)
+    }
+    const cited = (text: string) => {
+      callSpy.mockResolvedValue({ ok: true, name: 'a', text, path: '/a' })
+      return wsHost.pull({ kind: 'cited_read', folders: { worktrees: ['/w'], launches: [] }, path: 'a' }).catch(e => e)
+    }
+    try {
+      expect(await file(10, 10)).toMatchObject({ ok: true })
+      expect(await file(11, 10)).toBeInstanceOf(HostProtocolError)
+      expect(await file(MAX_ATTACHMENT_BYTES + 1, MAX_ATTACHMENT_BYTES * 2)).toBeInstanceOf(HostProtocolError)
+      expect(await cited('x'.repeat(MAX_CITED_BYTES))).toMatchObject({ ok: true })
+      expect(await cited('é'.repeat(MAX_CITED_BYTES / 2 + 1))).toBeInstanceOf(HostProtocolError)   // bytes, not characters
+    } finally { callSpy.mockRestore() }
+  })
+
+  // Guards: a file a session received being refused when it sends it on, and the staged copies of another session's send leaving the host.
+  test('a received inbox file can be pulled; a staged send and the rest of the state dir cannot', async () => {
+    const state = tmpDir('files-inbox-')
+    const pull = (path: string) => new LocalHost({ stateDir: state }).pull({ kind: 'file', path: join(state, path), maxBytes: 1024 })
+    for (const path of ['inbox/received.txt', 'inbox/confined-send-notes', 'inbox/confined-send-123/x.txt', 'inbox/sub/confined-send-123/x.txt', '.env', 'hydra.toml', 'handoffs/letter.md', 'inbox-2/x.txt']) {
+      mkdirSync(join(state, path, '..'), { recursive: true })
+      writeFileSync(join(state, path), 'x')
+      expect([path, (await pull(path)).ok]).toEqual([path, path === 'inbox/received.txt' || path === 'inbox/confined-send-notes'])
+    }
+    symlinkSync(join(state, '.env'), join(state, 'inbox', 'link.txt'))
+    expect((await pull('inbox/link.txt')).ok).toBe(false)
   })
 
   // Guards: foldersOf dropping remote folders or checking remote paths with local existsSync, and citedReader caching offline failures.

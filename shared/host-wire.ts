@@ -489,7 +489,8 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
       const bad = okOrRefused({ resolved: 'array' })(v)
       return bad || field(v, 'ok') !== true ? bad : isStringOrNullArray(field(v, 'resolved')) ? undefined : 'resolved must be a list of text or null'
     },
-    cited_read: okOrRefused({ name: 'string', text: 'string', path: 'string' }),
+    cited_read: v => okOrRefused({ name: 'string', text: 'string', path: 'string' })(v)
+      ?? (field(v, 'ok') === false ? oneOf('not_found', 'refused')(field(v, 'kind')) : undefined),
     transcript: v => {
       const bad = okOrRefused({ offset: 'number', nextOffset: 'number', bytes: 'string', 'gen?': 'string', 'reset?': 'boolean', eof: 'boolean' })(v)
       if (bad || field(v, 'ok') !== true) return bad

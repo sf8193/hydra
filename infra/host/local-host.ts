@@ -1,9 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, type Stats } from 'fs'
 import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { basename, dirname, isAbsolute, join } from 'path'
-import { MAX_CITED_RESOLVE_PATHS, type ClaudeLaunchAnswer, type ClaudeLaunchSpec, type Host, type HostTask, type HostTaskAnswer, type HostView, type LocalInteractAction, type PaneTarget, type PullAnswer, type PullRequest, type PutAnswer, type PutRequest, type ScreenOpts, type SessionLiveness, type StartSpec, type StopOutcome, type WorktreeAnswer, type WorktreeOp } from '../../shared/host-protocol.js'
+import { CITED_NOT_FOUND, MAX_CITED_RESOLVE_PATHS, type ClaudeLaunchAnswer, type ClaudeLaunchSpec, type Host, type HostTask, type HostTaskAnswer, type HostView, type LocalInteractAction, type PaneTarget, type PullAnswer, type PullRequest, type PutAnswer, type PutRequest, type ScreenOpts, type SessionLiveness, type StartSpec, type StopOutcome, type WorktreeAnswer, type WorktreeOp } from '../../shared/host-protocol.js'
 import { DEFAULT_TRANSCRIPT_PULL_BYTES, isSafeClaudeSessionId, MAX_TRANSCRIPT_CHUNK_BYTES, transcriptGenOf } from '../../shared/host-wire.js'
 import { readClaudeStatus, withOneStatusRead } from '../../engines/claude-status.js'
 import { snapshotConfinedFiles } from '../../engines/write-confinement.js'
@@ -27,7 +27,7 @@ import {
 } from '../worktree-manager.js'
 import { vitalsSnapshot } from '../vitals-snapshot.js'
 import { mergeClaudeStatus, type VitalsSnapshot } from '../../shared/vitals-types.js'
-import { readCited, resolve as resolveCited } from '../cited-files.js'
+import { findCited, readCited, resolve as resolveCited } from '../cited-files.js'
 import { pullDiagnostics } from './diagnostics.js'
 import { launchClaudeOnHost } from './local-launch.js'
 import { PaneQueue, paneName } from './pane-queue.js'
@@ -427,10 +427,11 @@ const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { ki
     return { ok: true, resolved: found.map(f => f ?? null) }
   },
   cited_read: async (req, { stateDir }) => {
-    const [found] = await resolveCited([{ path: req.path, span: req.path }], req.folders, stateDir)
-    if (!found) return { ok: false, reason: 'it was not found, more than one file has that name, or hydra does not show it' }
-    const got = await readCited(found, [...req.folders.worktrees, ...req.folders.launches], stateDir)
-    return 'refused' in got ? { ok: false, reason: got.refused } : { ok: true, name: got.name, text: got.text, path: got.path }
+    const found = (await findCited([{ path: req.path, span: req.path }], req.folders, stateDir))[0]!
+    if (found.kind === 'not_found') return { ok: false, kind: 'not_found', reason: CITED_NOT_FOUND }
+    if (found.kind === 'refused') return { ok: false, ...found }
+    const got = await readCited(found.path, [...req.folders.worktrees, ...req.folders.launches], stateDir)
+    return 'refused' in got ? { ok: false, kind: 'refused', reason: got.refused } : { ok: true, name: got.name, text: got.text, path: got.path }
   },
   transcript: async (req, { configDir, ownsTranscript }) => {
     if (!isSafeClaudeSessionId(req.claudeSessionId)) return { ok: false, reason: `invalid claudeSessionId "${req.claudeSessionId}"` }
@@ -438,7 +439,8 @@ const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { ki
     if (!ownsTranscript(req.claudeSessionId)) return { ok: false, reason: `conversation ${req.claudeSessionId} does not belong to an active Hydra session on this host` }
     const path = transcriptPathFor(req.claudeSessionId, join(configDir(), 'projects'))
     if (!path) return { ok: false, reason: `no transcript found for conversation ${req.claudeSessionId}` }
-    const st = statSync(path)
+    let st: Stats
+    try { st = statSync(path) } catch (err) { return { ok: false, reason: reasonOf(err) } }
     if (!st.isFile()) return { ok: false, reason: 'transcript is not a regular file' }
     const gen = transcriptGenOf(st)
     const replaced = req.expectedGen !== undefined && req.expectedGen !== gen
@@ -446,7 +448,8 @@ const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { ki
     const readFrom = reset ? 0 : req.offset
     const limit = Math.min(req.maxBytes ?? DEFAULT_TRANSCRIPT_PULL_BYTES, MAX_TRANSCRIPT_CHUNK_BYTES)
     const toRead = Math.min(Math.max(0, st.size - readFrom), limit)
-    const bytes = toRead > 0 ? new Uint8Array(readRange(path, readFrom, toRead)) : new Uint8Array(0)
+    let bytes: Uint8Array
+    try { bytes = toRead > 0 ? new Uint8Array(readRange(path, readFrom, toRead)) : new Uint8Array(0) } catch (err) { return { ok: false, reason: reasonOf(err) } }
     return {
       ok: true,
       offset: readFrom,

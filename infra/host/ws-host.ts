@@ -7,6 +7,8 @@ import type { Server, ServerWebSocket } from 'bun'
 import type { HostConfig, HostServerConfig } from '../../config/types.js'
 import type { BridgeSocket } from '../../shared/bridge-protocol.js'
 import { nowMs } from '../../shared/clock.js'
+import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
+import { MAX_CITED_BYTES } from '../../shared/host-protocol.js'
 import type {
   ClaudeLaunchAnswer, ClaudeLaunchSpec, Host, HostName, HostTask, HostTaskAnswer, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest,
   PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp,
@@ -98,8 +100,10 @@ export class WsHost implements Host {
   private readonly sendQueue: Array<{ raw: string; bytes: number }> = []
   private queuedBytes = 0
   private backpressured = false
-  /** When the link last moved: attached, drained, or delivered a frame. */
-  private lastProgressAt = 0
+  /** When the socket last took bytes: attached, drained, or sent a queued frame. */
+  private lastDrainAt = 0
+  /** When a piece of a chunked answer was last accepted. */
+  private lastChunkAt = 0
   private active: RemoteSocket | undefined
   private identity: HostIdentity | undefined
   private pinnedStateDir: string | undefined
@@ -172,7 +176,7 @@ export class WsHost implements Host {
     this.active = ws
     this.identity = identity
     this.resetLink()
-    this.lastProgressAt = this.now()
+    this.lastDrainAt = this.now()
     this.applySnapshot(snapshot, this.now(), this.epoch, this.changeSeq)
     this.sendFrame(ws, { v: WIRE_VERSION, type: 'hello_ack', daemonId: this.daemonId, ...(transcriptOffsets && { transcriptOffsets }) })
     return this.active === ws
@@ -185,14 +189,12 @@ export class WsHost implements Host {
     this.backpressured = false
   }
 
-  /** A frame arrived from the host. */
-  noteProgress(ws: RemoteSocket): void {
-    if (this.active === ws) this.lastProgressAt = this.now()
-  }
-
-  /** A large transfer is under way in either direction and moved within a snapshot's own deadline: a late answer is queued behind it, not lost. */
-  private transferring(): boolean {
-    return (this.backpressured || this.chunks.receiving) && this.now() - this.lastProgressAt < TIMEOUT_MS.snapshot({})
+  /**
+   * A large transfer is under way and moved in its own direction within `snapMs`, a snapshot's deadline: a late answer is queued behind it, not
+   * lost. Other frames from the host say nothing about a stalled queue to it.
+   */
+  private transferring(now: number, snapMs: number): boolean {
+    return (this.backpressured && now - this.lastDrainAt < snapMs) || (this.chunks.receiving && now - this.lastChunkAt < snapMs)
   }
 
   /** Detaches `ws` only if it is still the active socket, rejecting pending RPCs and closing all virtual bridges. */
@@ -220,6 +222,7 @@ export class WsHost implements Host {
   handleRpcChunk(frame: RpcChunkFrame): { ok: true } | { ok: false; reason: string } {
     const pushed = this.chunks.push(frame)
     if (!pushed.ok) return pushed
+    this.lastChunkAt = this.now()
     if (pushed.raw === undefined) return { ok: true }
     const parsed = parseHostFrame(pushed.raw)
     if (!parsed.ok || parsed.frame.type !== 'rpc_res') {
@@ -336,7 +339,7 @@ export class WsHost implements Host {
       const cached = this.applySnapshot(wire, at, epoch, changeSeq)
       return cached ?? snapshotFrom(wire.procs && new Map(wire.procs), wire.roots && new Map(wire.roots), wire.pressure, wire.claudeStatus)
     } catch (err) {
-      if (epoch === this.epoch && !(err instanceof HostUnreachableError && this.transferring())) {
+      if (epoch === this.epoch && !(err instanceof HostUnreachableError && this.transferring(this.now(), TIMEOUT_MS.snapshot({})))) {
         this.cached = undefined
         if (ws && err instanceof HostUnreachableError && this.active === ws) {
           this.detachSocket(ws, 'snapshot timed out')
@@ -404,6 +407,14 @@ export class WsHost implements Host {
     if (req.kind === 'cited_resolve' && answer.ok && 'resolved' in answer && answer.resolved.length !== req.paths.length) {
       throw new HostProtocolError(this.name, 'pull', `cited_resolve returned ${answer.resolved.length} entries for ${req.paths.length} paths`)
     }
+    if (req.kind === 'file' && answer.ok && 'file' in answer) {
+      const max = Math.min(req.maxBytes, MAX_ATTACHMENT_BYTES), got = answer.file.data.byteLength
+      if (got > max) throw new HostProtocolError(this.name, 'pull', `a file of ${got} bytes for a request of at most ${max}`)
+    }
+    if (req.kind === 'cited_read' && answer.ok && 'text' in answer) {
+      const got = Buffer.byteLength(answer.text, 'utf8')
+      if (got > MAX_CITED_BYTES) throw new HostProtocolError(this.name, 'pull', `a cited file of ${got} bytes, over the ${MAX_CITED_BYTES} shown`)
+    }
     return answer
   }
 
@@ -430,11 +441,12 @@ export class WsHost implements Host {
   /** Resumes queued outbound frames on Bun WebSocket `drain` so multi-chunk payloads never drop or bypass backpressure. */
   flushSendQueue(ws: RemoteSocket, drained = false): void {
     if (this.active !== ws) return
-    if (drained) { this.backpressured = false; this.lastProgressAt = this.now() }
+    if (drained) { this.backpressured = false; this.lastDrainAt = this.now() }
     while (this.active === ws && !this.backpressured && this.sendQueue.length > 0) {
       const ret = ws.send(this.sendQueue[0]!.raw)
       if (ret === 0) { this.backpressured = true; return }
       this.queuedBytes -= this.sendQueue.shift()!.bytes
+      this.lastDrainAt = this.now()
       if (ret === -1) { this.backpressured = true; return }
     }
   }
@@ -663,7 +675,6 @@ export class WsHostHub {
             ws.close(WS_CLOSE_CODE.OVERSIZED, 'frame exceeds max payload')
             return
           }
-          host.noteProgress(ws)
           const parsed = parseHostFrame(raw)
           if (!parsed.ok) {
             log(`daemon: host ${host.name}: invalid frame (${parsed.reason})\n`)
