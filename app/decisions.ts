@@ -555,7 +555,7 @@ export function bindDecisionWithdrawals(stateDir = STATE_DIR): () => void {
     if (!decisionsEnabled()) return
     withdrawThread(threadId, stateDir, nowMs(), 'destroyed')
     destroyedAt.set(threadId, { at: nowMs(), ...(parentChannelId && { parentChannelId }) })   // a card still being posted into it is withdrawn when it lands (withdrawIfDestroyed), and named to the same parent
-    nameToParent(parentChannelId, threadId, withdrawnFrom(readLog(stateDir), threadId))
+    if (parentChannelId) nameToParent(parentChannelId, threadId, withdrawnFrom(readLog(stateDir), threadId))
   }, 'decisions: withdraw what is still open in a destroyed thread, and name in the parent channel what was withdrawn from it')
   return () => offDestroyed()
 }

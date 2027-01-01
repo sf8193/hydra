@@ -295,10 +295,11 @@ export interface ChatGateway {
 
   // Event registration
   onMessage(handler: (msg: InboundMessage) => Promise<InboundOutcome>): void
+  /** Told when a thread is deleted: via `delete()` when a message-rooted platform (Slack) knows it deleted a thread root, or via a platform delete/tombstone event. Handlers are idempotent (`delete()` and platform echoes may both fire) and ignore unknown thread IDs. */
   onThreadDelete(handler: (threadId: string) => void): void
   /** Optional: told of every new message that appears in a thread, one the gateway sends, one it hears (live, or fetched again after a gap), by anyone (`authorId` when a person wrote it): the daemon keeps which is the newest, and whether the operator wrote after the note. Never an edit or a delete. */
   onMessageSeen?(handler: (threadId: string, messageId: string, authorId?: string) => void): void
-  /** Told when a message in a thread (or a thread's anchor message) is deleted: via `delete()` when the thread id is known, or via a platform delete event. Always passes that thread's id (never a bare non-thread channel id); handlers are idempotent (a `delete()` call and its platform echo may both fire). On Discord, deletes in uncached threads (e.g. after restart) are dropped by discord.js. */
+  /** Told when a message in a thread (or an anchor message on platforms whose threads survive anchor deletion, like Discord) is deleted: via `delete()` when the thread id is known, or via a platform delete event. Always passes that thread's id (never a bare non-thread channel id); handlers are idempotent (a `delete()` call and its platform echo may both fire). Message-rooted platforms (Slack) emit `onThreadDelete` for thread-root deletes instead. On Discord, deletes in uncached threads (e.g. after restart) are dropped by discord.js. */
   onMessageDelete(handler: (messageId: string, threadId: string) => void): void
   onButtonClick(handler: (click: ButtonClick) => void): void
   onReaction?(handler: (event: ReactionEvent) => Promise<void>): void

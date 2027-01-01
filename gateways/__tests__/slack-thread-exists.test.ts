@@ -39,3 +39,10 @@ test('a bare channel id is checked as a channel', async () => {
   expect(await gw.threadExists('C0B6KKFNH4N')).toBe(false)
   expect(calls.map(c => c.method)).toEqual(['info'])
 })
+
+// Guards: threadExists treating a tombstoned thread root as live while handleSlackMessageDeleted treats it as deleted.
+test('a tombstoned thread root counts as gone', async () => {
+  const gw = Object.create(SlackGateway.prototype) as SlackGateway
+  ;(gw as any).app = { client: { conversations: { replies: async () => ({ ok: true, messages: [{ ts: '1786502966.648539', subtype: 'tombstone' }] }) } } }
+  expect(await gw.threadExists('D0B6KKFNH4N:1786502966.648539')).toBe(false)
+})
