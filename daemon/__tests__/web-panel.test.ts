@@ -201,9 +201,10 @@ test('the panel shows the running model alias or known-prefix raw id for live se
     expect(running.mock.calls[0]![0]).toMatchObject({ sessionId: 'wp', live: false, claudeSessionId: 'conv-1', model: 'claude-sonnet-5-6[1m]' })
     expect(running.mock.calls[0]![0]).not.toHaveProperty('tmuxName')
     running.mockClear()
+    running.mockReturnValue(undefined)
     seed('alive', { engine: 'claude', host: 'elsewhere', sessionMetadata: { model: 'claude-sonnet-5-6[1m]' } })
     expect((panelOf(THREAD) as PanelResponse).model).toBe('sonnet')
-    expect(running).not.toHaveBeenCalled()
+    expect(running).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'wp', live: true, host: 'elsewhere', tmuxName: 'wp', model: 'claude-sonnet-5-6[1m]' }))
   } finally { running.mockRestore() }
 
   const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, unlinkSync, mkdirSync, chmodSync } from 'fs'
+import { existsSync, unlinkSync, mkdirSync, chmodSync } from 'fs'
 import { createServer, type Server, type Socket } from 'net'
 import { dirname } from 'path'
 import { gateway, SOCK_PATH, STATE_DIR, PLATFORM } from '../infra/config.js'
@@ -24,16 +24,16 @@ import { notePong, startBridgeHeartbeat } from './bridge-heartbeat.js'
 import type { HostName } from '../shared/host-protocol.js'
 import { autoWatch } from '../connectors/github/pr-watch.js'
 import { sessionFlapAction, shouldHoldIncumbentMain } from './main-guard.js'
-import { buildAutopsy, tailSpawnLog, buildCrashNotice, getVitalsSample } from '../sessions/observability.js'
+import { buildAutopsy, buildCrashNotice, getVitalsSample } from '../sessions/observability.js'
 import { clearInterceptsForSession } from './pane-probe.js'
 import { safeSend } from '../infra/util.js'
-import { tmuxSync, TMUX_HOLD_MS } from '../infra/tmux.js'
+import { TMUX_HOLD_MS } from '../infra/tmux.js'
 import { hosts } from '../infra/host/pool.js'
 import { mainLaunchModel } from '../sessions/main.js'
 import { createMainBridgeCycle, formatReconnectLine, mainCloseRecordsReason } from './main-bridge-cycle.js'
 import { emit } from '../infra/event-bus.js'
-import { bridgeLifePath, describeBridgeExit } from '../shared/bridge-life.js'
-import { pidAlive, pruneBridgeLife, readBridgeLife } from '../infra/bridge-life-file.js'
+import { describeBridgeExit } from '../shared/bridge-life.js'
+import { pruneBridgeLife } from '../infra/bridge-life-file.js'
 import type { ButtonDef } from '../gateways/gateway.js'
 import { parseBridgeToDaemonMessage, type BridgeSocket, type BridgeToDaemonMessage } from '../shared/bridge-protocol.js'
 import { timed } from '../shared/loop-watch.js'
@@ -193,8 +193,10 @@ function answerBridgeMessage(conn: BridgeConn, msg: BridgeToDaemonMessage): void
         if (action === 'kill') {
           if (info) {
             process.stderr.write(`daemon: circuit breaker: ${info.tmuxName} flapping (${FLAP_THRESHOLD}+ registrations in ${FLAP_WINDOW_MS / 1000}s) — killing session\n`)
-            // Raw on purpose: handleBridgeMessage is synchronous, and the death marks and socket end after this must happen in this pass.
-            try { tmuxSync(['kill-session', '-t', info.tmuxName]) } catch {}
+            void hosts.of(info).stop(info.tmuxName).then(
+              out => { if (out !== 'stopped') process.stderr.write(`daemon: circuit breaker: ${info.tmuxName} stop returned "${out}"\n`) },
+              err => { process.stderr.write(`daemon: circuit breaker: ${info.tmuxName} stop failed: ${err instanceof Error ? err.message : String(err)}\n`) },
+            )
             const freshDeath = markDead(info, 'killed by hydra')
             void safeSend(info.threadId, `⚠️ **${info.tmuxName}** killed by circuit breaker — bridge was flapping (${FLAP_THRESHOLD}+ reconnects in ${FLAP_WINDOW_MS / 1000}s). Use \`respawn\` to start fresh.`)
             if (freshDeath) notifyParentOfEnd(info, 'killed by hydra', 'bridge flapping (circuit breaker)')
@@ -483,15 +485,23 @@ export const __test = process.env.NODE_ENV === 'test' ? { handleBridgeMessage } 
 
 export const bridgeLifeIO = { readDelayMs: BRIDGE_LIFE_READ_DELAY_MS }
 
-function reportBridgeExit(sessionId: string, pid: number): void {
+function reportBridgeExit(sessionId: string, pid: number, sourceHost: HostName): void {
   setTimeout(() => {
-    const path = bridgeLifePath(dirname(SOCK_PATH), sessionId, pid)
-    const events = readBridgeLife(path)
-    const alive = pidAlive(pid)
-    process.stderr.write(`daemon: bridge exit check for session ${sessionId} pid ${pid}: ${describeBridgeExit(events, alive, nowMs())}${alive ? ` [record kept: ${path}]` : ''}\n`)
-    if (!alive) {
-      try { unlinkSync(path) } catch {}
-    }
+    void hosts.of({ host: sourceHost }).pull({ kind: 'diagnostics', sessionId, pid, unlinkDeadBridgeLife: true }).then(
+      res => {
+        if (!res.ok) {
+          process.stderr.write(`daemon: bridge exit check for session ${sessionId} pid ${pid}: refused (${res.reason})\n`)
+          return
+        }
+        const alive = res.pidAlive ?? false
+        const events = res.bridgeLife ?? []
+        const kept = alive && res.bridgeLifePath ? ` [record kept: ${res.bridgeLifePath}]` : ''
+        process.stderr.write(`daemon: bridge exit check for session ${sessionId} pid ${pid}: ${describeBridgeExit(events, alive, nowMs())}${kept}\n`)
+      },
+      err => {
+        process.stderr.write(`daemon: bridge exit check for session ${sessionId} pid ${pid}: unavailable (${err instanceof Error ? err.message : String(err)})\n`)
+      },
+    )
   }, bridgeLifeIO.readDelayMs)
 }
 
@@ -520,42 +530,39 @@ export async function checkSessionDeath(sessionId: string): Promise<void> {
   if (tmux === 'unreachable') return deferDeathCheck(sessionId, info.tmuxName)
   deathCheckLogged.delete(sessionId)
   if (tmux === 'dead') {
-    // Read the pane tail once, for the autopsy — which goes to the daemon log
-    // (PRESERVE, hardware-only). The channel gets a LINK to the log, never the bytes.
     let tail: string[] = []
-    if (info.spawnLogPath) {
-      try {
-        tail = tailSpawnLog(info.spawnLogPath)
-      } catch (err) {
-        process.stderr.write(`daemon: session ${info.tmuxName} black box unreadable (${info.spawnLogPath}): ${err}\n`)
-      }
-    }
     let exitFileLines: string[] | undefined
     let stderrTail: string[] | undefined
-    const exitPath = info.exitFilePath ?? info.spawnLogPath?.replace(/\/([^/]+)\.log$/, '/exit-$1.log')
-    if (exitPath) {
-      try {
-        exitFileLines = readFileSync(exitPath, 'utf8').trim().split('\n').filter(Boolean)
-      } catch (err: unknown) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') process.stderr.write(`daemon: exit file unreadable (${exitPath}): ${err}\n`)
-      }
-    }
-    const stderrPath = info.stderrLogPath ?? info.spawnLogPath?.replace(/\/([^/]+)\.log$/, '/stderr-$1.log')
-    if (stderrPath) {
-      try {
-        const raw = readFileSync(stderrPath, 'utf8').trim()
-        if (raw) stderrTail = raw.split('\n').slice(-5)
-      } catch (err: unknown) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') process.stderr.write(`daemon: stderr tail unreadable (${stderrPath}): ${err}\n`)
-      }
-    }
     let debugTail: string[] | undefined
-    if (info.debugLogPath) {
-      try { const d = tailSpawnLog(info.debugLogPath, 10); if (d.length > 0) debugTail = d } catch {}
+    const exitPath = info.exitFilePath ?? info.spawnLogPath?.replace(/\/([^/]+)\.log$/, '/exit-$1.log')
+    const stderrPath = info.stderrLogPath ?? info.spawnLogPath?.replace(/\/([^/]+)\.log$/, '/stderr-$1.log')
+    if (info.spawnLogPath || exitPath || stderrPath || info.debugLogPath) {
+      try {
+        const diag = await hosts.of(info).pull({
+          kind: 'diagnostics',
+          sessionId: info.sessionId,
+          ...(info.spawnLogPath && { spawnLogPath: info.spawnLogPath }),
+          ...(exitPath && { exitFilePath: exitPath }),
+          ...(stderrPath && { stderrLogPath: stderrPath }),
+          ...(info.debugLogPath && { debugLogPath: info.debugLogPath }),
+        })
+        if (diag.ok) {
+          tail = diag.tail
+          exitFileLines = diag.exitFileLines
+          stderrTail = diag.stderrTail
+          debugTail = diag.debugTail
+        } else {
+          process.stderr.write(`daemon: session ${info.tmuxName} diagnostics refused (${diag.reason})\n`)
+        }
+      } catch (err) {
+        process.stderr.write(`daemon: session ${info.tmuxName} diagnostics unavailable: ${err}\n`)
+      }
     }
+    // Re-check after awaiting pull: a reconnect or concurrent death check may have finished meanwhile.
+    if (transport.has(sessionId) || registry.get(sessionId) !== info) return
+    if (!markDead(info, 'died from crash')) return
     process.stderr.write(buildAutopsy(info, 'crashed (tmux dead, bridge disconnected)', tail, nowMs(), getVitalsSample(info.sessionId), { exitFileLines, stderrTail, debugTail, protocolContext: getProtocolContext(info.sessionId), resumeCount: info.resumeCount }) + '\n')
 
-    markDead(info, 'died from crash')
     clearInterceptsForSession(info.tmuxName)
     notifyParentOfEnd(info, 'died from crash', 'tmux dead, bridge disconnected')
 
@@ -612,7 +619,7 @@ export function serveBridgeConnection(socket: BridgeSocket, sourceHost: HostName
       conn.mainCloseRecorded = true
       mainBridge.disconnect(reason, nowMs())
     }
-    if (isOwner && conn.bridgePid) reportBridgeExit(conn.sessionId, conn.bridgePid)
+    if (isOwner && conn.bridgePid) reportBridgeExit(conn.sessionId, conn.bridgePid, conn.sourceHost)
     if (isOwner) {
       transport.delete(conn.sessionId)
     }

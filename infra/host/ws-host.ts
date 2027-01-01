@@ -17,7 +17,7 @@ import {
   type HostIdentity, type HostToDaemonFrame, type RpcChunkFrame, type WireArgs, type WireOp, type WireSnapshot, type WireValue,
 } from '../../shared/host-wire.js'
 import { capturedSpawnVars } from '../../shared/spawn-env.js'
-import type { VitalsSnapshot } from '../../shared/vitals-types.js'
+import { mergeClaudeStatus, type VitalsSnapshot } from '../../shared/vitals-types.js'
 import { CREATE_SESSION_TIMEOUT_MS, TMUX_TIMEOUT_MS } from '../tmux.js'
 import { snapshotFrom } from '../vitals-snapshot.js'
 import { CLEAN_SCRATCH_BUDGET_MS, CREATE_WORKTREE_BUDGET_MS, DESTROY_WORKTREE_BUDGET_MS, REMOVE_ADOPTED_BUDGET_MS } from '../worktree-manager.js'
@@ -224,9 +224,10 @@ export class WsHost implements Host {
   private identity: HostIdentity | undefined
   private pinnedStateDir: string | undefined
   private onDisconnected: ((host: HostName) => void) | undefined
-  private cached: { at: number; roots: ReadonlyMap<string, number> | undefined; freeRamMB?: number } | undefined
+  private cached: { at: number; snapshot: VitalsSnapshot } | undefined
   private changeSeq = 0
   private epoch = 0
+  private lastActivitySeq = -1
 
   constructor(opts: WsHostOptions) {
     this.config = opts.config
@@ -262,15 +263,22 @@ export class WsHost implements Host {
   }
 
   private liveness(tmuxName: string): SessionLiveness {
-    const c = this.cached
-    if (!this.active || !c?.roots || this.now() - c.at > SNAPSHOT_FRESH_MS) return 'unreachable'
-    return c.roots.has(tmuxName) ? 'alive' : 'dead'
+    const roots = this.cachedSnapshot()?.roots
+    if (!roots) return 'unreachable'
+    return roots.has(tmuxName) ? 'alive' : 'dead'
   }
 
   reading(): { freeRamMB?: number } | undefined {
+    const snap = this.cachedSnapshot()
+    if (!snap) return undefined
+    const free = snap.pressure.freeRamMB
+    return free === undefined ? {} : { freeRamMB: free }
+  }
+
+  cachedSnapshot(): VitalsSnapshot | undefined {
     const c = this.cached
     if (!this.active || !c || this.now() - c.at > SNAPSHOT_FRESH_MS) return undefined
-    return c.freeRamMB === undefined ? {} : { freeRamMB: c.freeRamMB }
+    return c.snapshot
   }
 
   /** Attaches an authenticated socket after identity pinning passes, superseding any prior socket with code `4009`. */
@@ -281,6 +289,7 @@ export class WsHost implements Host {
       try { prev.close(WS_CLOSE_CODE.SUPERSEDED, 'superseded') } catch {}
     }
     this.epoch++
+    this.lastActivitySeq = -1
     this.active = ws
     this.identity = identity
     this.chunks.clear()
@@ -294,6 +303,7 @@ export class WsHost implements Host {
   detachSocket(ws: RemoteSocket, reason: string, notify = true): boolean {
     if (this.active !== ws) return false
     this.epoch++
+    this.lastActivitySeq = -1
     this.active = undefined
     this.cached = undefined
     this.chunks.clear()
@@ -379,10 +389,36 @@ export class WsHost implements Host {
     return true
   }
 
-  private applySnapshot(wire: WireSnapshot, at: number, epoch: number, changeSeq: number): void {
-    if (epoch !== this.epoch || changeSeq !== this.changeSeq) return
+  /**
+   * Applies a lightweight `push_activity` delta without bumping snapshot freshness (`cached.at`) or
+   * touching `roots`/`procs`/`pressure`. Rejects stale sequence numbers.
+   */
+  applyPushActivity(seq: number, activities: Record<string, number>): boolean {
+    const c = this.cached
+    if (!c || seq <= this.lastActivitySeq) return false
+    this.lastActivitySeq = seq
+    const roots = c.snapshot.roots
+    if (!roots) return true
+    const next: Record<string, NonNullable<VitalsSnapshot['claudeStatus']>[string]> = { ...c.snapshot.claudeStatus }
+    let changed = false
+    for (const [name, sec] of Object.entries(activities)) {
+      if (!roots.has(name)) continue
+      const prev = next[name]
+      if (prev?.windowActivitySec === sec) continue
+      next[name] = { ...prev, windowActivitySec: sec }
+      changed = true
+    }
+    if (changed) c.snapshot = { ...c.snapshot, claudeStatus: next }
+    return true
+  }
+
+  private applySnapshot(wire: WireSnapshot, at: number, epoch: number, changeSeq: number): VitalsSnapshot | undefined {
+    if (epoch !== this.epoch || changeSeq !== this.changeSeq) return undefined
     const roots = wire.roots && new Map(wire.roots)
-    this.cached = { at, roots, freeRamMB: wire.pressure.freeRamMB }
+    const claudeStatus = mergeClaudeStatus(roots, wire.claudeStatus, this.cached?.snapshot.claudeStatus)
+    const snapshot = snapshotFrom(wire.procs && new Map(wire.procs), roots, wire.pressure, claudeStatus)
+    this.cached = { at, snapshot }
+    return snapshot
   }
 
   async snapshot(): Promise<VitalsSnapshot> {
@@ -402,8 +438,8 @@ export class WsHost implements Host {
           `answered by ${wire.hostname}:${wire.stateDir}, not ${this.identity?.hostname}:${this.identity?.stateDir}`,
         )
       }
-      this.applySnapshot(wire, at, epoch, changeSeq)
-      return snapshotFrom(wire.procs && new Map(wire.procs), wire.roots && new Map(wire.roots), wire.pressure)
+      const cached = this.applySnapshot(wire, at, epoch, changeSeq)
+      return cached ?? snapshotFrom(wire.procs && new Map(wire.procs), wire.roots && new Map(wire.roots), wire.pressure, wire.claudeStatus)
     } catch (err) {
       if (epoch === this.epoch) {
         this.cached = undefined
@@ -467,7 +503,7 @@ export class WsHost implements Host {
 
   async pull<R extends PullRequest>(req: R): Promise<PullAnswer[R['kind']]> {
     const answer = await this.call('pull', req) as PullAnswer[R['kind']]
-    if (answer.ok && answer.files.length > req.maxFiles) {
+    if (req.kind === 'confined' && answer.ok && 'files' in answer && answer.files.length > req.maxFiles) {
       throw new HostProtocolError(this.name, 'pull', `${answer.files.length} files for a request of at most ${req.maxFiles}`)
     }
     return answer
@@ -656,6 +692,9 @@ function handleHubFrame(
         return
       }
       opts.onPushStatus?.(host.name, frame.snapshot)
+      break
+    case 'push_activity':
+      host.applyPushActivity(frame.seq, frame.activities)
       break
     case 'push_transcript': opts.onPushTranscript?.(host.name, frame); break
     case 'ping':

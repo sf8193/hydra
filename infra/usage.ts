@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'fs'
 import { join } from 'path'
 import { claudeConfigDir, contextWindowOf } from '../shared/constants.js'
+import { resolveClaudeContext } from '../shared/context-footer.js'
 import { metered } from '../shared/loop-watch.js'
 import { isUnder } from './path-containment.js'
 import { keepRecent, unchangedRead } from './unchanged-read.js'
@@ -124,9 +125,6 @@ function readLastContextTurn(path: string): ContextTurn | null {
   }
 }
 
-// Window suffix and a trailing date stripped: `claude-x-5-20260101` and `claude-x-5[1m]` are the model `claude-x-5`.
-export const baseModel = (id: string): string => id.replace(/\[1m\]$/, '').replace(/-\d{8}$/, '')
-
 export type TranscriptContext = {
   usedTokens: number
   contextWindow: number
@@ -138,17 +136,13 @@ export type TranscriptContext = {
 }
 
 /**
- * The one reading of a Claude session's context from its transcript: the latest turn's tokens over the window of the model
- * the session was launched with. null when the transcript has no model turn or the launch model's window is unknown.
+ * The one reading of a Claude session's context from its transcript: delegates to `resolveClaudeContext`
+ * (`shared/context-footer.ts`). null when the transcript has no model turn or the launch model's window is unknown.
  */
 export function transcriptContext(path: string, launchModel: string | undefined): TranscriptContext | null {
-  const window = contextWindowOf(launchModel)
-  const turn = window ? lastContextTurn(path) : null
-  if (!window || !turn) return null
-  const a = baseModel(turn.model), b = baseModel(launchModel!)
-  const switched = a !== b || turn.tokens > window
-  const contextWindow = switched && turn.tokens > 200_000 ? Math.max(window, 1_000_000) : window
-  return { usedTokens: turn.tokens, contextWindow, percent: Math.min(100, Math.round(turn.tokens * 100 / contextWindow)), switched }
+  const turn = contextWindowOf(launchModel) ? lastContextTurn(path) : null
+  const r = resolveClaudeContext(launchModel, turn, null, contextWindowOf)
+  return r ? { usedTokens: r.usedTokens, contextWindow: r.contextWindow, percent: r.percent, switched: r.switched } : null
 }
 
 const int = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0)

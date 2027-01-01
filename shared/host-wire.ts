@@ -6,7 +6,7 @@ import type {
   WorktreeAnswer, WorktreeOp,
 } from './host-protocol.js'
 import { MAX_ATTACHMENT_BYTES } from './constants.js'
-import type { ProcStat, SystemPressure, VitalsSnapshot } from './vitals-types.js'
+import type { ProcStat, RemoteClaudeStatus, SystemPressure, VitalsSnapshot } from './vitals-types.js'
 
 export const WIRE_VERSION = 1
 
@@ -40,9 +40,21 @@ export type HostIdentity = {
 }
 
 /** What `snapshot` says as data: `VitalsSnapshot` without its derived readers (`snapshotFrom` rebuilds them), and who answered. */
-export type WireSnapshot = HostIdentity & { procs?: [number, ProcStat][]; roots?: [string, number][]; pressure: SystemPressure }
+export type WireSnapshot = HostIdentity & {
+  procs?: [number, ProcStat][]
+  roots?: [string, number][]
+  pressure: SystemPressure
+  claudeStatus?: Record<string, RemoteClaudeStatus>
+}
 
-export const snapshotToWire = (s: VitalsSnapshot, who: HostIdentity): WireSnapshot => ({ ...who, procs: s.procs && [...s.procs], roots: s.roots && [...s.roots], pressure: s.pressure })
+export const snapshotToWire = (s: VitalsSnapshot, who: HostIdentity): WireSnapshot => ({
+  ...who,
+  procs: s.procs && [...s.procs],
+  roots: s.roots && [...s.roots],
+  pressure: s.pressure,
+  // Never emit carried-over claudeStatus when roots failed; receiver owns cache preservation.
+  ...(s.roots !== undefined && s.claudeStatus !== undefined && { claudeStatus: s.claudeStatus }),
+})
 
 /** The arguments of each op. `put` carries bytes in memory; they are base64 on the wire (`encodeBytes`). */
 export type WireArgs = {
@@ -102,15 +114,27 @@ const argsFromJson: { [K in WireOp]: (j: unknown) => WireArgs[K] } = {
     return (a.kind === 'inbox_batch' ? { ...a, files: filesFromWire(a.files as WireFile[]) } : a) as unknown as PutRequest
   },
 }
-const valueToJson: { [K in WireOp]: (v: WireValue[K]) => unknown } = {
+const valueToJson: { [K in WireOp]: (v: WireValue[K], kind?: string) => unknown } = {
   snapshot: identity, start: identity, launch: identity, stop: identity, clean_launch_files: identity, screen: identity, interact: identity, worktree: identity, put: identity, task: identity,
-  pull: v => (v.ok ? { ...v, files: filesToWire(v.files) } : v),
+  pull: (v, kind) => {
+    switch (kind) {
+      case 'confined': return v.ok && 'files' in v ? { ...v, files: filesToWire(v.files) } : v
+      case 'diagnostics': return v
+      default: throw new Error(`unknown pull kind: ${String(kind)}`)
+    }
+  },
 }
-const valueFromJson: { [K in WireOp]: (j: unknown) => WireValue[K] } = {
+const valueFromJson: { [K in WireOp]: (j: unknown, kind?: string) => WireValue[K] } = {
   snapshot: asIs(), start: asIs(), launch: asIs(), stop: asIs(), clean_launch_files: asIs(), screen: asIs(), interact: asIs(), worktree: asIs(), put: asIs(), task: asIs(),
-  pull: j => {
-    const v = j as { ok: true; files: WireFile[] } | Refused
-    return v.ok ? { ...v, files: filesFromWire(v.files) } : v
+  pull: (j, kind) => {
+    switch (kind) {
+      case 'confined': {
+        const v = j as { ok: true; files: WireFile[] } | Refused
+        return v.ok ? { ...v, files: filesFromWire(v.files) } : v
+      }
+      case 'diagnostics': return j as PullAnswer['diagnostics']
+      default: throw new Error(`unknown pull kind: ${String(kind)}`)
+    }
   },
 }
 
@@ -158,6 +182,46 @@ const isRootTuples = (v: unknown): boolean =>
 const isProcTuples = (v: unknown): boolean =>
   Array.isArray(v) && v.every(e => Array.isArray(e) && e.length === 2 && typeof e[0] === 'number' && Number.isFinite(e[0]) && isObject(e[1]))
 
+const CLAUDE_LIVE_STATUS = fields({
+  sessionId: 'string',
+  status: 'string',
+  'statusUpdatedAt?': 'number',
+  'waitingFor?': 'string',
+  'cwd?': 'string',
+})
+
+const CONTEXT_FOOTER = fields({ percent: 'number', shape: 'string' })
+const REMOTE_CLAUDE_STATUS: Check = v => {
+  const bad = fields({
+    'claudeSessionId?': 'string',
+    'status?': 'object',
+    'windowActivitySec?': 'number',
+    'contextPct?': 'number',
+    'contextTokens?': 'number',
+    'contextFooter?': 'object',
+    'runningModel?': 'string',
+  })(v)
+  if (bad) return bad
+  const st = field(v, 'status')
+  if (st !== undefined) { const err = CLAUDE_LIVE_STATUS(st); if (err) return err }
+  const ft = field(v, 'contextFooter')
+  if (ft !== undefined) {
+    const err = CONTEXT_FOOTER(ft) ?? oneOf('ctx', 'bar')(field(ft, 'shape'))
+    if (err) return `contextFooter: ${err}`
+  }
+  return undefined
+}
+
+const checkClaudeStatusMap = (v: unknown): string | undefined => {
+  if (v === undefined) return undefined
+  if (!isObject(v)) return 'claudeStatus is not an object'
+  for (const [name, entry] of Object.entries(v)) {
+    const err = REMOTE_CLAUDE_STATUS(entry)
+    if (err) return `claudeStatus.${name}: ${err}`
+  }
+  return undefined
+}
+
 const IDENTITY_CHECK: Check = v =>
   fields({
     hostname: 'string',
@@ -178,12 +242,13 @@ const SNAPSHOT_CHECK: Check = v =>
     pressure: 'object',
     'procs?': 'array',
     'roots?': 'array',
+    'claudeStatus?': 'object',
   }, 'open')(v)
   ?? (!isNonEmptyStr(field(v, 'hostname')) ? 'hostname is empty'
     : !isNonEmptyStr(field(v, 'stateDir')) ? 'stateDir is empty'
       : (field(v, 'roots') !== undefined && !isRootTuples(field(v, 'roots'))) ? 'roots must be [string, number] tuples'
         : (field(v, 'procs') !== undefined && !isProcTuples(field(v, 'procs'))) ? 'procs must be [number, object] tuples'
-          : undefined)
+          : checkClaudeStatusMap(field(v, 'claudeStatus')))
 
 const TARGET = fields({ tmuxName: 'string', 'window?': 'string', 'exact?': 'boolean' })
 const ACTION = kinded({ keys: { keys: 'strings' }, literal: { text: 'string', 'trailingKey?': 'string' }, paste: { text: 'string' }, interrupt: {} })
@@ -205,6 +270,22 @@ const TASK = kinded({
 const SAFE_FILE_PART_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/
 /** True when `s` is safe as a single filename segment (no path separators, `..`, NUL, or leading dot/dash). */
 export const isSafeFilePart = (s: unknown): s is string => typeof s === 'string' && SAFE_FILE_PART_RE.test(s) && !s.includes('..')
+
+const isPositivePid = (v: unknown): boolean => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
+const BRIDGE_LIFE_EVENT = kinded({
+  start: { ts: 'number', pid: 'number', ppid: 'number', sessionId: 'string' },
+  wake: { ts: 'number', gapMs: 'number' },
+  stdin: { ts: 'number', ppid: 'number', detail: 'string' },
+  signal: { ts: 'number', ppid: 'number', detail: 'string' },
+  error: { ts: 'number', detail: 'string' },
+  exit: { ts: 'number', code: 'number' },
+})
+// `kinded` reads `.kind`; bridge-life events discriminate on `.ev`.
+const checkBridgeLifeEvent: Check = v => {
+  if (!isObject(v) || typeof v.ev !== 'string') return 'is not a bridge-life event'
+  const { ev, ...rest } = v
+  return BRIDGE_LIFE_EVENT({ ...rest, kind: ev })
+}
 
 const checkEach = (v: unknown, label: string, check: Check): string | undefined => {
   if (v === undefined) return undefined
@@ -296,7 +377,26 @@ const ARG_CHECKS: { [K in WireOp]: Check } = {
   interact: nested({ target: 'object', action: 'object' }, { target: TARGET, action: ACTION }),
   worktree: WORKTREE_CHECK,
   put: kinded({ inbox_batch: { target: 'object', files: 'files' }, text_file: { text: 'string', from: 'string', to: 'string' } }),
-  pull: kinded({ confined: { policy: 'object', files: 'array', maxFiles: 'number' } }),
+  pull: v => {
+    const bad = kinded({
+      confined: { policy: 'object', files: 'array', maxFiles: 'number' },
+      diagnostics: {
+        sessionId: 'string',
+        'pid?': 'number',
+        'unlinkDeadBridgeLife?': 'boolean',
+        'spawnLogPath?': 'string',
+        'exitFilePath?': 'string',
+        'stderrLogPath?': 'string',
+        'debugLogPath?': 'string',
+      },
+    })(v)
+    if (bad) return bad
+    const pid = field(v, 'pid')
+    if (field(v, 'kind') === 'diagnostics' && pid !== undefined && !isPositivePid(pid)) {
+      return 'pid must be a positive integer'
+    }
+    return undefined
+  },
   task: v => TASK(v) ?? (field(v, 'kind') === 'pre_handoff' ? SUBJECT(field(v, 'subject')) : undefined),
 }
 
@@ -333,7 +433,27 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
     },
   }),
   put: byKind({ inbox_batch: okOrRefused({ paths: 'strings' }), text_file: okOrRefused({ text: 'string', 'path?': 'string' }) }),
-  pull: byKind({ confined: okOrRefused({ files: 'files' }) }),
+  pull: byKind({
+    confined: okOrRefused({ files: 'files' }),
+    diagnostics: v => {
+      if (field(v, 'ok') === false) return fields({ ok: 'boolean', reason: 'string' })(v)
+      if (field(v, 'ok') !== true) return 'ok is not a boolean'
+      const bad = fields({
+        ok: 'boolean',
+        tail: 'strings',
+        'exitFileExists?': 'boolean',
+        'exitFileLines?': 'strings',
+        'stderrTail?': 'strings',
+        'debugTail?': 'strings',
+        'bridgeLife?': 'array',
+        'pidAlive?': 'boolean',
+        'bridgeLifePath?': 'string',
+      })(v)
+      if (bad) return bad
+      const lifeErr = checkEach(field(v, 'bridgeLife'), 'bridgeLife', checkBridgeLifeEvent)
+      return lifeErr
+    },
+  }),
   task: byKind({
     ask_fork: okOrRefused({ text: 'string' }),
     detect_pr: okOrRefused({ url: 'string' }),
@@ -367,14 +487,14 @@ export function decodeRpcRequest(op: unknown, args: unknown): { ok: true; reques
   }
 }
 
-export const encodeRpcValue = <K extends WireOp>(op: K, value: WireValue[K]): unknown =>
-  (valueToJson[op] as (v: WireValue[K]) => unknown)(value)
+export const encodeRpcValue = <K extends WireOp>(op: K, value: WireValue[K], kind?: string): unknown =>
+  (valueToJson[op] as (v: WireValue[K], k?: string) => unknown)(value, kind)
 
 export function decodeRpcValue<K extends WireOp>(op: K, value: unknown, kind?: string): { ok: true; value: WireValue[K] } | Refused {
   const bad = VALUE_CHECKS[op](value, kind)
   if (bad) return { ok: false, reason: `answer of ${op}: ${bad}` }
   try {
-    return { ok: true, value: valueFromJson[op](value) }
+    return { ok: true, value: valueFromJson[op](value, kind) }
   } catch (err) {
     return { ok: false, reason: `answer of ${op} is malformed: ${err instanceof Error ? err.message : String(err)}` }
   }
@@ -393,6 +513,7 @@ export type HostToDaemonFrame =
   | { v: typeof WIRE_VERSION; type: 'bridge_msg'; connId: number; line: string }
   | { v: typeof WIRE_VERSION; type: 'bridge_close'; connId: number; reason?: string }
   | { v: typeof WIRE_VERSION; type: 'push_status'; snapshot: WireSnapshot }
+  | { v: typeof WIRE_VERSION; type: 'push_activity'; seq: number; activities: Record<string, number> }
   | { v: typeof WIRE_VERSION; type: 'push_transcript'; claudeSessionId: string; offset: number; bytesB64: string; reset?: boolean }
   | { v: typeof WIRE_VERSION; type: 'ping'; seq: number }
   | { v: typeof WIRE_VERSION; type: 'pong'; seq: number }
@@ -550,6 +671,17 @@ export function parseHostFrame(raw: string): { ok: true; frame: HostToDaemonFram
     case 'push_status': {
       const snapBad = SNAPSHOT_CHECK(b.snapshot)
       if (snapBad) return { ok: false, reason: `push_status snapshot: ${snapBad}` }
+      return { ok: true, frame: b as HostToDaemonFrame }
+    }
+    case 'push_activity': {
+      if (typeof b.seq !== 'number' || !Number.isSafeInteger(b.seq) || b.seq < 0 || !isObject(b.activities)) {
+        return { ok: false, reason: 'push_activity invalid' }
+      }
+      for (const [k, val] of Object.entries(b.activities)) {
+        if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
+          return { ok: false, reason: `push_activity.${k} must be a non-negative number` }
+        }
+      }
       return { ok: true, frame: b as HostToDaemonFrame }
     }
     case 'push_transcript':

@@ -11,15 +11,16 @@ import { claudeConfigDir } from '../shared/constants.js'
 import { pidAlive } from '../infra/bridge-life-file.js'
 import { unchangedRead } from '../infra/unchanged-read.js'
 import { metered } from '../shared/loop-watch.js'
+import type { ClaudeLiveStatus } from '../shared/vitals-types.js'
 import type { LiveState } from './engine-adapter.js'
+
+export type { ClaudeLiveStatus }
 
 // Claude's status vocabulary: busy = a turn is running, idle, waiting. shell (idle with a background shell
 // running) and anything else map to null, so tmux pane activity decides.
 export function liveStateOf(status: string): LiveState | null {
   return status === 'busy' ? 'working' : status === 'idle' ? 'idle' : status === 'waiting' ? 'blocked' : null
 }
-
-export type ClaudeLiveStatus = { sessionId: string; status: string; statusUpdatedAt?: number; waitingFor?: string; cwd?: string }
 
 // Why Claude says it is stuck, exactly as it says it (no hardcoded list, so a new state shows up by itself),
 // cleaned for a chat message. null when it is not waiting, or the status is unreadable.
