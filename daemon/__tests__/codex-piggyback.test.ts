@@ -29,7 +29,8 @@ type DeliverTurn = (info: any, msg: any) => any
 /** A real Codex adapter over `piggyback` whose single-turn delivery is `deliverTurn`. */
 function codexAdapter(piggyback: CodexPiggyback, deliverTurn: DeliverTurn) {
   const adapter = fakeCodexAdapter({}, undefined, piggyback)
-  adapter.deliverTurn = deliverTurn
+  adapter.deliverTurn = (info: any, msg: any, prefixItems?: readonly string[]) =>
+    deliverTurn(info, prefixItems?.length ? { ...msg, content: `${prefixItems.join('\n\n')}\n\n---\n\n${msg.content}` } : msg)
   return adapter
 }
 

@@ -28,7 +28,7 @@ afterEach(() => {
   while (stateIds.length) rmSync(codexStateFile(stateIds.pop()!), { force: true })
 })
 
-function makeAdapter(claudeStop?: () => Promise<any>) {
+function makeAdapter(claudeStop?: () => Promise<any>, onLegacyRetire?: (rec: SessionInfo) => void) {
   const dir = tempDir()
   const pb = new CodexPiggyback(join(dir, 'pb.json'))
   const fakeClaude = {
@@ -39,7 +39,7 @@ function makeAdapter(claudeStop?: () => Promise<any>) {
     sendKeys: async () => ({ queued: false }),
     interrupt: async () => {},
   }
-  const adapter = new CodexEngineAdapter(fakeClaude as any, pb, registry, { install: () => {} }, { pollMs: 1 })
+  const adapter = new CodexEngineAdapter(fakeClaude as any, pb, registry, { install: () => {} }, { pollMs: 1 }, onLegacyRetire)
   return { adapter, pb }
 }
 
@@ -196,16 +196,40 @@ describe('CodexEngineAdapter real paths', () => {
     } finally { _setHydraConfigForTesting(undefined); interact.mockRestore() }
   })
 
-  test('start retires a pre-switch app-server record whose tmux session still holds hydra-anchor', async () => {
+  test('deliver preserves a real <hydra-message ...> mark when piggyback notices are prepended', async () => {
+    const sid = 'cx-pb-mark-1'
+    seedState(sid)
+    const { adapter, pb } = makeAdapter()
+    pb.buffer(sid, '/notice-from-piggyback')
+    const pasted: string[] = []
+    const interact = spyOn(hosts.local, 'interact').mockImplementation(async (_t, action) => {
+      if (action.kind === 'paste') pasted.push(action.text)
+    })
+    _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: true })
+    try {
+      await adapter.deliver(infoOf(sid), {
+        type: 'notification',
+        content: 'hello operator',
+        allowPiggyback: true,
+        meta: { operator: 'true', user: 'sam', user_id: 'u1', chat_id: 'c1', message_id: 'm1' },
+      })
+      expect(pasted).toHaveLength(1)
+      expect(pasted[0]).toContain('<hydra-message>\n/notice-from-piggyback\n</hydra-message>')
+      expect(readMark(pasted[0]!)).toMatchObject({ text: 'hello operator', meta: { operator: 'true', user: 'sam' } })
+    } finally { _setHydraConfigForTesting(undefined); interact.mockRestore() }
+  })
+
+  test('start retires a pre-switch app-server record via onLegacyRetire when hydra-anchor is present', async () => {
     const sid = 'cx-legacy-boot-1'
     const rec = { ...infoOf(sid), codexThreadId: 'T-legacy' } as SessionInfo
-    const { adapter } = makeAdapter()
+    const retired: SessionInfo[] = []
+    const { adapter } = makeAdapter(undefined, r => retired.push(r))
     const hostStop = spyOn(hosts.local, 'stop').mockResolvedValue('stopped')
     const sync = spyOn(tmux, 'tmuxSync').mockReturnValue('hydra-anchor\n' as any)
     try {
       await adapter.start([rec])
       expect(hostStop).toHaveBeenCalledWith(rec.tmuxName)
-      expect(rec.deadAt).toBeGreaterThan(0)
+      expect(retired).toEqual([rec])
     } finally { sync.mockRestore(); hostStop.mockRestore() }
   })
 

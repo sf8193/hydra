@@ -14,13 +14,27 @@ export const escape = (text: string): string => marks() ? escapeRaw(text) : text
 const attr = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('>', '&gt;').replaceAll('\n', ' ')
 
 /**
- * Ensure every pasted message starts with `<hydra-message` and ends outside `@name` picker range (bare text starting
- * with `/` runs as a Codex TUI command or sticks in the composer; short text ending in `@name` opens the file picker).
- * `readMark` matches `<hydra-message ` (with attributes), so bare `<hydra-message>` stays a non-operator notice in chat.
+ * Compose piggyback notices, body, sender mark, and trailing metadata lines for a Codex tmux paste.
+ * Never escapes a real `<hydra-message ...>` mark produced by `markForCodex`, while ensuring no pasted message starts
+ * with `/` (which runs as a Codex TUI command) or ends in `@name` (which opens the file picker).
  */
-export function wrapForCodexPaste(text: string): string {
-  if (text.startsWith(`<${TAG} `)) return text
-  return `<${TAG}>\n${escapeRaw(text)}\n</${TAG}>`
+export function formatCodexPaste(
+  prefixItems: readonly string[],
+  body: string,
+  meta: Record<string, string> = {},
+  trailingLines: readonly string[] = [],
+): string {
+  const marked = markForCodex(body, meta)
+  const hasRealMark = marked.startsWith(`<${TAG} `)
+  const prefix = prefixItems.length ? prefixItems.map(escapeRaw).join('\n\n') : ''
+  const suffix = trailingLines.length ? trailingLines.map(escapeRaw).join('\n\n') : ''
+  if (hasRealMark) {
+    const wrappedPrefix = prefix ? `<${TAG}>\n${prefix}\n</${TAG}>\n\n---\n\n` : ''
+    const tail = suffix ? `\n\n${suffix}` : ''
+    return `${wrappedPrefix}${marked}${tail}`
+  }
+  const inner = [prefix ? `${prefix}\n\n---` : '', escapeRaw(body), suffix].filter(Boolean).join('\n\n')
+  return `<${TAG}>\n${inner}\n</${TAG}>`
 }
 
 /** The text as Codex gets it: where the mark is read, marked with its sender when a person or a session wrote it, so hydra's own notices stay bare. */

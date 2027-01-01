@@ -16,8 +16,8 @@ import type {
   LaunchInput, LaunchResult, LogRecord, Notification,
   RecoveryPlan, RecoverySource, ResumeContinuation, StopResult, Turn,
 } from './engine-adapter.js'
-import { type SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
+import { LOCAL_HOST, type SessionLiveness } from '../shared/host-protocol.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
 import { PLATFORM, SOCK_PATH, SPAWN_LOGS_DIR, drawsPlan } from '../infra/config.js'
 import { removeSpawnPrompt, removeTokenFiles, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
@@ -31,8 +31,7 @@ import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
 import { readCodexChat } from './codex-chat.js'
 import { CODEX_HOOK_EVENTS } from './codex-events.js'
-import { nowMs } from '../shared/clock.js'
-import { escape, markForCodex, wrapForCodexPaste } from './codex-mark.js'
+import { escape, formatCodexPaste } from './codex-mark.js'
 import { codexContextUsage, codexContextUsageAtPath, codexLastTurn, findRollout } from './codex-rollout.js'
 import { codexHookState, codexState, codexStateDir, codexStateFile, codexTurn } from './codex-session.js'
 import { PanePaster } from './tmux-paste.js'
@@ -44,9 +43,18 @@ export function codexHomeDir(homeName: string): string {
 
 const codexPidPath = (homeName: string): string => join(codexHomeDir(homeName), 'hydra-app-server.pid')
 
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function listProcessLines(): string[] {
+  try {
+    return execFileSync('ps', ['eww', '-A', '-o', 'pid=,command='], { encoding: 'utf8', timeout: 5_000, killSignal: 'SIGKILL' }).split('\n')
+  } catch { return [] }
+}
+
 /** Stop any legacy detached `codex app-server` left behind by a pre-switch build for this CODEX_HOME. */
-export function stopOldCodexAppServer(homeName: string): boolean {
+export function stopOldCodexAppServer(homeName: string, psLines?: readonly string[]): boolean {
   const home = codexHomeDir(homeName)
+  const homeRe = new RegExp(`(?:^|\\s)CODEX_HOME=${escapeRegExp(home)}(?:\\s|$)`)
   let killed = false
   const pidPath = codexPidPath(homeName)
   if (existsSync(pidPath)) {
@@ -62,19 +70,17 @@ export function stopOldCodexAppServer(homeName: string): boolean {
       } catch {}
     }
   }
-  try {
-    const lines = execFileSync('ps', ['eww', '-A', '-o', 'pid=,command='], { encoding: 'utf8', timeout: 5_000, killSignal: 'SIGKILL' })
-    for (const line of lines.split('\n')) {
-      if (!line.includes('codex') || !line.includes('app-server') || !line.includes(`CODEX_HOME=${home}`)) continue
-      const orphanPid = Number.parseInt(line.trim(), 10)
-      if (!Number.isSafeInteger(orphanPid) || orphanPid <= 1) continue
-      try {
-        process.kill(orphanPid, 'SIGTERM')
-        process.stderr.write(`daemon: killed legacy codex app-server PID=${orphanPid} for ${homeName}\n`)
-        killed = true
-      } catch {}
-    }
-  } catch {}
+  const lines = psLines ?? listProcessLines()
+  for (const line of lines) {
+    if (!line.includes('codex') || !line.includes('app-server') || !homeRe.test(line)) continue
+    const orphanPid = Number.parseInt(line.trim(), 10)
+    if (!Number.isSafeInteger(orphanPid) || orphanPid <= 1) continue
+    try {
+      process.kill(orphanPid, 'SIGTERM')
+      process.stderr.write(`daemon: killed legacy codex app-server PID=${orphanPid} for ${homeName}\n`)
+      killed = true
+    } catch {}
+  }
   return killed
 }
 
@@ -124,11 +130,11 @@ export const codexConfigInstaller = { install: registerCodexConfig }
 
 /**
  * A Codex resume adopts the original CODEX_HOME: the record other than the one
- * being replaced that already owns that home, if any. Pure.
+ * being replaced (or the resumed session itself) that already owns that home, if any. Pure.
  */
-export function resumeHomeOwner(records: Iterable<SessionInfo>, resumeCodex: { homeName: string }, replacing: string | undefined): SessionInfo | undefined {
+export function resumeHomeOwner(records: Iterable<SessionInfo>, resumeCodex: { homeName: string }, replacing: string | undefined, selfId?: string): SessionInfo | undefined {
   const home = resumeCodex.homeName
-  return [...records].find(s => s.sessionId !== replacing && s.engine === 'codex' && (s.codexHomeName ?? s.tmuxName) === home)
+  return [...records].find(s => s.sessionId !== replacing && s.sessionId !== selfId && s.engine === 'codex' && (s.codexHomeName ?? s.tmuxName) === home)
 }
 
 /** Command-line arguments for launching interactive Codex in tmux. `resume <id>` must precede flags (codex-cli 0.162.0). */
@@ -154,27 +160,28 @@ export class CodexEngineAdapter implements EngineAdapter {
   constructor(
     private readonly claude: ClaudeEngine,
     private readonly piggyback: CodexPiggyback,
-    private readonly registry: Pick<SessionRegistry, 'get' | 'values'> & { debouncedPersist?: () => void },
+    private readonly registry: Pick<SessionRegistry, 'get' | 'values'>,
     private readonly installer: typeof codexConfigInstaller = codexConfigInstaller,
     timing: { pollMs?: number } = {},
+    private readonly onLegacyRetire?: (record: SessionInfo) => void,
   ) {
     this.paster = new PanePaster('codex', timing)
   }
 
-  /** On boot, retire any pre-switch app-server session (stop detached process, kill sleeping hydra-anchor, mark dead). */
+  /** On boot, retire any pre-switch app-server session (stop detached process, kill sleeping hydra-anchor, mark dead via markDead). */
   async start(records: readonly SessionInfo[]): Promise<void> {
-    let dirty = false
-    for (const record of records) {
-      if (codexHookState(record.sessionId)) continue
+    const candidates = records.filter(r => !codexHookState(r.sessionId))
+    if (!candidates.length) return
+    const psLines = listProcessLines()
+    for (const record of candidates) {
       const homeName = record.codexHomeName ?? record.tmuxName
-      const stoppedProc = stopOldCodexAppServer(homeName)
-      const hasAnchor = hasHydraAnchorWindow(record.tmuxName)
+      const stoppedProc = stopOldCodexAppServer(homeName, psLines)
+      const hasAnchor = hosts.of(record) === hosts.local && hasHydraAnchorWindow(record.tmuxName)
       if (!stoppedProc && !hasAnchor) continue
       if (hasAnchor) await hosts.of(record).stop(record.tmuxName).catch(() => {})
-      if (!record.deadAt) { record.deadAt = nowMs(); dirty = true }
+      this.onLegacyRetire?.(record)
       process.stderr.write(`daemon: retired legacy app-server codex session ${record.tmuxName} (type resume to continue in tmux)\n`)
     }
-    if (dirty) this.registry.debouncedPersist?.()
   }
 
   // Prefer the hook's live state; fall back to registry codexThreadId/codexHomeName for pre-switch history.
@@ -197,8 +204,9 @@ export class CodexEngineAdapter implements EngineAdapter {
     return this.rolloutPathOf(record)
   }
 
-  conversationNow(info: Pick<SessionInfo, 'tmuxName'>): string | undefined {
-    const rec = [...this.registry.values()].find(s => s.engine === 'codex' && s.tmuxName === info.tmuxName && this.liveness(s) === 'alive')
+  conversationNow(info: Pick<SessionInfo, 'tmuxName' | 'host'>): string | undefined {
+    const host = info.host ?? LOCAL_HOST
+    const rec = [...this.registry.values()].find(s => s.engine === 'codex' && (s.host ?? LOCAL_HOST) === host && s.tmuxName === info.tmuxName && this.liveness(s) === 'alive')
     return rec ? (codexHookState(rec.sessionId)?.threadId ?? rec.codexThreadId) : undefined
   }
 
@@ -208,17 +216,19 @@ export class CodexEngineAdapter implements EngineAdapter {
 
   resumeHome(resume: ResumeContinuation) {
     let home: string | undefined
+    let selfId: string | undefined
     if (resume.kind === 'resume-codex') home = resume.homeName
     else if (resume.kind === 'resume-session') {
-      const prior = codexHookState(resume.fromSessionId)
-      const prevRec = this.registry.get(resume.fromSessionId)
+      selfId = resume.fromSessionId
+      const prior = codexHookState(selfId)
+      const prevRec = this.registry.get(selfId)
       home = prior?.homeName ?? prevRec?.codexHomeName ?? prevRec?.tmuxName
     }
     if (!home) return undefined
     return {
       key: home,
       label: `codex home ${home}`,
-      owner: (records: Iterable<SessionInfo>, replacing: string | undefined) => resumeHomeOwner(records, { homeName: home }, replacing),
+      owner: (records: Iterable<SessionInfo>, replacing: string | undefined) => resumeHomeOwner(records, { homeName: home }, replacing, selfId),
     }
   }
 
@@ -263,8 +273,9 @@ export class CodexEngineAdapter implements EngineAdapter {
       codexHomeName = prior.homeName ?? prevRec?.codexHomeName ?? prevRec?.tmuxName ?? tmuxName
     }
     if (resumeCodex || resumeSession) {
-      const owner = resumeHomeOwner(this.registry.values(), { homeName: codexHomeName }, input.replacingSessionId ?? resumeSession?.fromSessionId)
-      if (owner) throw new Error(`codex home ${codexHomeName} is owned by ${owner.tmuxName} — cannot resume into it`)
+      const home = this.resumeHome(resumeCodex ?? resumeSession!)
+      const owner = home?.owner(this.registry.values(), input.replacingSessionId)
+      if (owner) throw new Error(`${home!.label} is owned by ${owner.tmuxName} — cannot resume into it`)
       stopOldCodexAppServer(codexHomeName)
     }
     const homeDir = codexHomeDir(codexHomeName)
@@ -317,16 +328,15 @@ export class CodexEngineAdapter implements EngineAdapter {
     return {
       provider: 'codex',
       model: model ?? 'codex-default',
-      identity: resumeCodex
-        ? { codexThreadId: resumeCodex.threadId, codexHomeName }
+      identity: threadId
+        ? { codexThreadId: threadId, codexHomeName }
         : (codexHomeName !== tmuxName ? { codexHomeName } : {}),
       stderrLogPath: stderrLog,
     }
   }
 
   // Every delivery is a priced turn, so the intents decide whether it gets one.
-  deliver(info: SessionInfo, raw: Notification): Promise<DeliveryResult> {
-    const msg = typeof raw.content === 'string' && raw.content ? { ...raw, content: markForCodex(raw.content, raw.meta) } : raw
+  deliver(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
     if (msg.optional === true) return Promise.resolve({ status: 'rejected', retryable: false, reason: 'optional delivery dropped for codex' })
     // Low-priority notices ride the next user-created turn (Sam, 2026-09-15).
     if (msg.lowPriority === true) {
@@ -339,7 +349,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     const sid = info.sessionId
     const finish = (result: DeliveryResult) => this.piggyback.finish(sid, prefix, result)
     try {
-      return this.deliverTurn(info, { ...msg, content: `${prefix.items.join('\n\n')}\n\n---\n\n${text}` })
+      return this.deliverTurn(info, msg, prefix.items)
         .then(finish, err => finish({ status: 'unknown', reason: String(err) }))
     } catch (err) {
       return Promise.resolve(finish({ status: 'unknown', reason: String(err) }))
@@ -347,19 +357,20 @@ export class CodexEngineAdapter implements EngineAdapter {
   }
 
   /** One turn's worth of delivery: bracketed paste + Enter via PanePaster (steers mid-turn). */
-  deliverTurn(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
+  deliverTurn(info: SessionInfo, msg: Notification, prefixItems: readonly string[] = []): Promise<DeliveryResult> {
     const text = msg.content
     if (typeof text !== 'string' || !text) return Promise.resolve({ status: 'rejected', retryable: false, reason: 'non-text content' })
     if (text === '[system] keepalive') return Promise.resolve({ status: 'rejected', retryable: false, reason: 'keepalive blocked for codex' })
 
-    let deliveryText = text
     const meta = msg.meta
+    const trailing: string[] = []
     const reply = meta ? replyContextLine(meta) : ''
-    if (reply) deliveryText += `\n\n[${escape(reply)}]`
-    if (meta?.downloaded_files) deliveryText += `\n\n[attachments: ${escape(meta.downloaded_files)}]`
-    if (meta?.active_holds) deliveryText += `\n\n[system — active holds on this thread: ${escape(meta.active_holds)}]`
-    if (meta?.pending_waits) deliveryText += `\n\n[system — waits pending on this thread: ${escape(meta.pending_waits)}]`
-    return this.paster.send(info, wrapForCodexPaste(deliveryText), () => codexHookState(info.sessionId) !== null)
+    if (reply) trailing.push(`[${escape(reply)}]`)
+    if (meta?.downloaded_files) trailing.push(`[attachments: ${escape(meta.downloaded_files)}]`)
+    if (meta?.active_holds) trailing.push(`[system — active holds on this thread: ${escape(meta.active_holds)}]`)
+    if (meta?.pending_waits) trailing.push(`[system — waits pending on this thread: ${escape(meta.pending_waits)}]`)
+    const deliveryText = formatCodexPaste(prefixItems, text, meta, trailing)
+    return this.paster.send(info, deliveryText, () => codexHookState(info.sessionId) !== null)
   }
 
   isConnected(info: SessionInfo): boolean { return this.claude.liveness(info) === 'alive' }

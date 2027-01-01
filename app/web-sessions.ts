@@ -13,7 +13,7 @@ import { occupancy } from '../sessions/session-reachability.js'
 import { operatorIds } from '../sessions/access.js'
 import { hosts } from '../infra/host/pool.js'
 import type { CitedFolders, HostName } from '../shared/host-protocol.js'
-import { resolveEngine } from '../sessions/engine-instances.js'
+import { conversationIdOf, resolveEngine } from '../sessions/engine-instances.js'
 import { mainTmux } from '../sessions/main.js'
 import { parentSessionOf, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
@@ -30,8 +30,7 @@ import type { ChatRecord } from './web-chat.js'
 /** Every conversation of a session that is running (`tmuxName`) or has ended (no `tmuxName`: its name may be another's by now). */
 function conversations(key: string, engine: ChatRecord['engine'], recorded: string | undefined, tmuxName?: string, host?: HostName): string[] {
   const live = tmuxName === undefined ? undefined : { tmuxName, host }
-  const adapter = resolveEngine(engine)
-  return conversationsOf(key, recorded, adapter.conversationOfSession?.(key) ?? (live ? adapter.conversationNow?.(live) : undefined))
+  return conversationsOf(key, recorded, conversationIdOf({ sessionId: key, engine }, live))
 }
 
 const mainConversations = (): string[] => conversations('main', 'claude', undefined, mainTmux())
@@ -116,7 +115,7 @@ export const crashedSessions = (): string[] => threadRegistry.unseenCrashes().ma
 /** Notes what each running session's conversation is now. Run on a timer, so a /clear between two reads of a chat is not missed. */
 export function noteConversations(): void {
   mainConversations()
-  for (const s of registry.values()) conversations(s.sessionId, s.engine, s.claudeSessionId, s.tmuxName, s.host)
+  for (const s of registry.values()) conversations(s.sessionId, s.engine, s.claudeSessionId ?? s.codexThreadId, s.tmuxName, s.host)
 }
 
 /** Main and every session hydra runs, each with the chat it talks in. */

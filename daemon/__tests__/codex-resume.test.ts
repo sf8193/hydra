@@ -78,7 +78,7 @@ describe('CodexEngineAdapter.launch', () => {
       expect(cmd).toContain(`export CODEX_HOME='${codexHomeDir('oldhome')}'`)
       expect(cmd).toContain(`export HYDRA_CODEX_HOME_NAME='oldhome'`)
       expect(cmd).toContain(`codex resume 'T-hook-orig' -m 'gpt'`)
-      expect(r.identity.codexThreadId).toBeUndefined()
+      expect(r.identity.codexThreadId).toBe('T-hook-orig')
       expect(r.identity.codexHomeName).toBe('oldhome')
 
       const ownerRec = { sessionId: 'other-owner', engine: 'codex', tmuxName: 'oldhome' } as SessionInfo

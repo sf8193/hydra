@@ -8,6 +8,7 @@ import { rmSync } from 'fs'
 import { join } from 'path'
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
 import { handleResumeIntercept, handleRespawnIntercept, handleForkIntercept, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/commands/thread.js'
+import { _activeResumeLocksForTesting } from '../../app/recovery.js'
 import { killSession } from '../../app/session-lifecycle.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo, ThreadSessionEntry } from '../../sessions/registry.js'
@@ -50,8 +51,8 @@ function stubDeps() {
     },
     doSpawnSession: async (topic: string, chatId?: string, messageId?: string, opts?: any) => {
       calls.push({ fn: 'doSpawnSession', args: [topic, chatId, messageId, opts] })
-      if (opts?.resumeCodex) reservedDuringSpawn.push(registry.reservedNames.has(opts.resumeCodex.homeName))
-      if (opts?.resumeSession) reservedDuringSpawn.push(registry.reservedNames.has(opts.resumeSession.fromSessionId))
+      if (opts?.resumeCodex) reservedDuringSpawn.push(registry.reservedNames.has(opts.resumeCodex.homeName) && _activeResumeLocksForTesting.has(`codex:${opts.resumeCodex.homeName}`))
+      if (opts?.resumeSession) reservedDuringSpawn.push(_activeResumeLocksForTesting.has(opts.resumeSession.fromSessionId))
       const kind = opts?.resumeCodex || opts?.resumeSession ? 'resume' : opts?.forkFrom ? 'fork' : 'fresh'
       if ((spawnFails as string[]).includes(kind)) throw new Error(`${kind} failed`)
       return { name: `${kind}-name`, sessionId: 's-new' } as any
@@ -409,8 +410,8 @@ for (const engine of ['omp', 'agy'] as const) describe(`resume tier matrix — $
 
   test('a resume already in progress on the dead session → bail, nothing spawned or respawned', async () => {
     const e = seedHistory({ engine })
-    registry.reservedNames.add(e.sessionId)
-    try { await handleResumeIntercept(msg()) } finally { registry.reservedNames.delete(e.sessionId) }
+    _activeResumeLocksForTesting.add(e.sessionId)
+    try { await handleResumeIntercept(msg()) } finally { _activeResumeLocksForTesting.delete(e.sessionId) }
     expect(calls).toEqual([])
     expect(sent.some(s => s.includes('A resume of this session is already in progress.'))).toBe(true)
   })
@@ -462,10 +463,10 @@ describe('resume tier matrix — Codex', () => {
 
   test('a resume already in progress on the home → bail, nothing spawned or respawned', async () => {
     seedHistory({ codexThreadId: 'T-1', codexHomeName: 'home-busy' }, { engine: 'codex' })
-    registry.reservedNames.add('home-busy')
+    _activeResumeLocksForTesting.add('codex:home-busy')
     try {
       await handleResumeIntercept(msg())
-    } finally { registry.reservedNames.delete('home-busy') }
+    } finally { _activeResumeLocksForTesting.delete('codex:home-busy') }
     expect(calls).toEqual([])
     expect(sent.some(s => s.includes('A resume of this session is already in progress.'))).toBe(true)
   })

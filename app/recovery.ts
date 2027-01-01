@@ -44,7 +44,8 @@ const defaultRecoveryDeps: RecoveryDeps = { tryResume, doSpawnSession, tryRespaw
 let recoveryDeps: RecoveryDeps = defaultRecoveryDeps
 export function _setRecoveryDeps(custom: Partial<RecoveryDeps>): void { recoveryDeps = { ...defaultRecoveryDeps, ...custom } }
 /** Concurrent-resume locks (fromSessionId and engine-scoped home), kept separate from `registry.reservedNames` so a session's own worktree reservation never self-deadlocks resume. */
-const activeResumeLocks = new Set<string>()
+export const _activeResumeLocksForTesting = new Set<string>()
+const activeResumeLocks = _activeResumeLocksForTesting
 export function _resetRecoveryDeps(): void { recoveryDeps = defaultRecoveryDeps }
 /** The executors in effect, for a fork (its own kind of spawn) that shares the test seam. */
 export function currentRecoveryDeps(): RecoveryDeps { return recoveryDeps }
@@ -284,8 +285,8 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       } else if (r && ('resumeSession' in r || 'resumeCodex' in r)) {
         const cont = 'resumeCodex' in r ? { kind: 'resume-codex' as const, ...r.resumeCodex } : { kind: 'resume-session' as const, fromSessionId: r.resumeSession.fromSessionId }
         const home = resolveEngine(engine).resumeHome?.(cont)
-        const homeKey = home?.key ?? ('resumeCodex' in r ? r.resumeCodex.homeName : undefined)
-        const locks = [...new Set([cont.kind === 'resume-session' ? cont.fromSessionId : `${engine}:${homeKey}`, ...(homeKey ? [`${engine}:${homeKey}`] : [])])]
+        const homeKey = home?.key
+        const locks = [...new Set([cont.kind === 'resume-session' ? cont.fromSessionId : undefined, homeKey ? `${engine}:${homeKey}` : undefined].filter((k): k is string => !!k))]
         if (locks.some(k => activeResumeLocks.has(k))) { busy = true; return undefined }
         for (const k of locks) activeResumeLocks.add(k)
         const reservedHome = homeKey && !registry.reservedNames.has(homeKey) ? reserve(homeKey) : false

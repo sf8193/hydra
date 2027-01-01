@@ -93,6 +93,10 @@ export class AgyEngine implements EngineAdapter {
     return agyState(record.sessionId)?.transcriptPath
   }
 
+  conversationOfSession(sessionId: string): string | undefined {
+    return agyState(sessionId)?.conversationId
+  }
+
   otherModel(record: { sessionId: string; model?: string }): ChatResponse['otherModel'] {
     return agyOtherModel(record.model, agyModel(record.sessionId))
   }

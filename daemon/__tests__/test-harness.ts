@@ -574,11 +574,11 @@ export function fakeCodexAdapter(engineOverrides: Record<string, unknown> = {}, 
   const adapter = codexAdapter(e, undefined, piggyback)
   adapter.isConnected = (info) => Boolean(e.isConnected(info.sessionId))
   adapter.liveness = (info) => e.isConnected(info.sessionId) ? 'alive' : 'dead'
-  adapter.deliverTurn = async (info, msg) => {
+  adapter.deliverTurn = async (info, msg, prefixItems?: readonly string[]) => {
     const text = msg.content
     if (typeof text !== 'string' || !text) return { status: 'rejected', retryable: false, reason: 'non-text content' }
     if (text === '[system] keepalive') return { status: 'rejected', retryable: false, reason: 'keepalive blocked for codex' }
-    let deliveryText = text
+    let deliveryText = prefixItems?.length ? `${prefixItems.join('\n\n')}\n\n---\n\n${text}` : text
     const meta = msg.meta
     if (meta?.downloaded_files) deliveryText += `\n\n[attachments: ${meta.downloaded_files}]`
     return e.steer(info.sessionId, deliveryText)
