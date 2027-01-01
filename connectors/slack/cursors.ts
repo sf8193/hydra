@@ -1,6 +1,6 @@
 import { appOfEntry, TOP_LEVEL, unscopeKey } from '../../shared/slack-conversation.js'
 import type { ConversationDeps, ConversationEntry } from './conversation-types.js'
-import { isDm, routedChannels } from './places.js'
+import { isDm, routedChannels, unresolvedPlaces } from './places.js'
 import { TS_RE, cmpTs, dayBefore, scoped } from './entries.js'
 
 /** The time of a tag in a store that kept none: older than any. */
@@ -52,7 +52,7 @@ export class Cursors {
   private readonly taggedIn = new Map<string, string>()
   /** Scoped keys of channels catch-up was last refused: nothing can be found there, so a full list is said only once one can be read. */
   private readonly unreadable = new Set<string>()
-  /** Scoped channel key to the ts of every message handled there, live or by a pass, that a later read may bring back (not a reply passed over for want of a conversation: `Intake.handle`). */
+  /** Scoped channel key to the ts of every message handled there, live or by a pass, that a later read may bring back (not every one passed over: `Intake.handle` says which). */
   private readonly heard = new Map<string, Heard>()
   /** Scoped channel key to how many of those the pass now going on read itself. */
   private readonly readByPass = new Map<string, number>()
@@ -182,6 +182,22 @@ export class Cursors {
       const cfg = this.host.deps.config(app)
       if (!cfg || routedChannels(cfg).includes(ch) || this.taggedChannels(app).includes(ch)) continue
       this.taggedIn.delete(key)
+      delete this.readCursors[key]
+      this.host.persist()
+    }
+  }
+
+  /**
+   * Forgets the cursor of a channel catch-up no longer reads (taken out of hydra.toml, no tag of the app there): put back, it is read from then on, not from
+   * where it was left. Not while the channel's name is unknown and a `#name` in hydra.toml is unresolved: it may be that one.
+   */
+  pruneUnread(app?: string): void {
+    const cfg = this.host.deps.config(app)
+    if (!cfg) return
+    const read = new Set([...routedChannels(cfg), ...this.taggedChannels(app)]), unresolved = unresolvedPlaces(cfg).length > 0
+    for (const key of Object.keys(this.readCursors)) {
+      const { app: of, rest: ch } = unscopeKey(key)
+      if (appOfEntry({ app: of }) !== appOfEntry({ app }) || isDm(ch) || read.has(ch) || (unresolved && !cfg.directory.nameOf(ch))) continue
       delete this.readCursors[key]
       this.host.persist()
     }

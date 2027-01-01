@@ -614,6 +614,7 @@ export class ConversationTable {
   channelUnreadable(channel: string, app?: string): void { this.cursors.noteUnreadable(channel, app) }
   /** An app's pass is over: what it heard and no read will bring back is forgotten, and a list still too long is cut. Its own alone: another app's pass may be half way. */
   passDone(app?: string): void {
+    this.cursors.pruneUnread(app)
     this.cursors.pruneHeard(this.deps.now(), appOfEntry({ app }))
     this.cursors.trimHeard(app)
   }

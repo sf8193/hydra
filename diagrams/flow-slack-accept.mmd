@@ -5,7 +5,7 @@
 flowchart TD
   in(["a Slack message, live or caught up,<br/>through the <b>App</b> that heard it"])
   g1{"1. the app connected,<br/>and the ts valid?"}
-  cur["noted as heard once judged, so catch-up<br/>passes over it if it reads it again; not noted:<br/>a reply with no <b>Conversation</b> to join, or one ignored<br/>where catch-up does not read now.<br/>A live message never moves a <b>Cursor</b>"]
+  cur["noted as heard once judged, so catch-up<br/>passes over it if it reads it again; not noted:<br/>a reply with no <b>Conversation</b> to join, or one ignored<br/>where catch-up does not read now<br/>(the bot's own DM always counts as read).<br/>A live message never moves a <b>Cursor</b>"]
   g2{"2. a message<br/>to take up?"}
   n2["not taken up:<br/>an edit, a delete, a join<br/>another hydra app's bot<br/>another app, unless [people] declares it<br/>one already in flight"]
   names["its <b>Place</b> names"]

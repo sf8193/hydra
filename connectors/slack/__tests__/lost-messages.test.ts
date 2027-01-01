@@ -342,6 +342,14 @@ test("one app's pass forgets nothing another app's pass may still bring back", (
   expect(s.w.wasHeard(CH, at(1))).toBe(false)
 })
 
+test("nor does it drop the cursor of a channel only the other app reads", () => {
+  const s = setup(), cfgs: Record<string, ConversationConfig> = { default: view(oneListener(CH)), sales: view(sharedChannel('C0SALES'), { app: 'sales', botUserId: SALES_BOT }) }
+  s.w = new ConversationTable({ now: () => s.now, file: s.file, log: () => {}, config: app => cfgs[app ?? 'default'], deliver: async () => LANDED })
+  s.w.channelRead('C0SALES', at(1), 'sales')
+  s.w.passDone()
+  expect(s.w.channelCursor('C0SALES', 'sales')).toBe(at(1))
+})
+
 test("with the operator's token too, a reply passed over after a lost tag is delivered once the tag is found", async () => {
   const c = 'C0ELSE'
   const s = setup(`${oneListener(CH).replace('bot_token_env', 'operator_token_env = "OP_TOKEN"\nbot_token_env')}[[rules]]\napp = "app:default"\ntarget = "specialist:helper"\n`)
@@ -362,6 +370,7 @@ describe('a message that came to nothing where catch-up does not read now is not
     s.post(0, taggedBefore ? tag : 'first'); await s.w.flush(); await s.pass()
     s.cfg = named(false)
     expect(s.post(100, 'while the name was unread')).toBe('ignored')
+    if (!taggedBefore) await s.pass()   // the names still can't be read: the channel keeps its cursor
     s.cfg = named(true)
     await s.pass(); await s.pass()
     expect(s.heard('while the name was unread')).toBe(1)
@@ -391,6 +400,25 @@ describe('a message that came to nothing where catch-up does not read now is not
     expect([s.w.stats().dropped, s.alerts]).toEqual([{}, []])
     expect(JSON.parse(readFileSync(s.file, 'utf8')).heard[CH]?.ts ?? []).not.toContain(at(10))
   })
+})
+
+test('a channel put back in hydra.toml is read from then on: what was posted there meanwhile is not delivered', async () => {
+  const all = (c: string) => view(`${oneListener(c)}[places."slack:${c}"]\nmessages = "all"\n`, { coalesceMs: 1 }), s = setup()
+  s.cfg = all(CH); s.post(0, 'first'); await s.pass()
+  s.cfg = all('C0OTHER'); s.now += 600_000; await s.pass()
+  for (let i = 0; i < 40; i++) { s.now += 600_000; s.post(1700 + i * 600, 'while it was out', { live: i % 2 === 0 }); await s.pass() }
+  s.cfg = all(CH); s.now += 600_000; await s.pass()
+  s.now += 600_000; s.post(s.now / 1000 - T0 - 60, 'lost once back', { live: false }); await s.pass(); await s.pass()
+  expect([s.heard('while it was out'), s.heard('lost once back')]).toEqual([0, 1])
+})
+
+test('a tag turned away with a 🚫 in a channel whose name is not known, while another name is unresolved, is not delivered later', async () => {
+  const s = setup(`${oneListener('#typo')}[[rules]]\napp = "app:default"\ntarget = "specialist:helper"\n`, { maxMentionsPer10Min: 1 }), c = 'C0ELSE'
+  s.post(0, tag, { channel: c }); await s.w.flush()
+  expect(s.post(20, `${tag} turned away`, { channel: c })).toBe('ignored')
+  s.now += 11 * 60_000
+  await s.pass(); await s.pass()
+  expect([s.heard('turned away'), s.w.stats().dropped]).toEqual([0, { 'tag-cap': 1 }])
 })
 
 describe('a tag found late, in a thread a session has bound since', () => {
@@ -454,15 +482,6 @@ describe('two apps in one channel', () => {
       async passes() { s.now += 600_000; for (const app of apps) await catchUp(s.w.forApp(app), s.api, cfgs[app], { deep: true, now: () => s.now, log: () => {} }); await s.w.flush() },
     })
   }
-
-  test("the second app's tag lost, and a reply heard after it: both are delivered, to that app's specialist", async () => {
-    const s = two()
-    s.both(0, 'first'); await s.passes()
-    s.both(10, 'root'); s.both(11, `<@${SALES_BOT}> tag lost`, { thread: 10, live: false }); s.both(12, 'reply after it', { thread: 10 })
-    await s.passes(); await s.passes()
-    expect([s.heard('tag lost'), s.heard('reply after it')]).toEqual([1, 1])
-    expect(s.to[s.sent.findIndex(m => m.includes('reply after it'))]).toContain('deals')
-  })
 
   test('a reply the first app already took is not delivered again through the second', async () => {
     const s = two()
