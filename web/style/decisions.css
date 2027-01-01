@@ -7,6 +7,10 @@
 .card .pick{margin-left:auto;padding:0 7px;border:1px solid color-mix(in oklab,var(--status-needs-you) 70%,transparent);border-radius:calc(var(--radius)*.85);font-size:calc(var(--text-size)*.76)}
 /* Putting it off stays quiet beside them. */
 .app :is(.ask,.remind) .btn.putoff{background:none;border-color:transparent;color:var(--text-muted)}.app :is(.ask,.remind) .btn.putoff:hover{border-color:transparent;color:var(--text)}
+/* When to ask again is no answer: named, and lighter than one. */
+.later:has(.snooze){align-items:center}.snooze{flex:none;color:var(--text-muted)}
+.app :is(.ask,.remind,.pk,.rest) .snooze~.btn:not(.pri){background:none;border-color:var(--border);color:var(--text-muted);font-weight:var(--weight-regular);font-size:calc(var(--text-size)*.9);padding-inline:6px}.app :is(.ask,.remind,.pk,.rest) .snooze~.btn:not(.pri):hover{border-color:var(--text-muted);color:var(--text)}
+.rest .snooze{padding-inline:10px 4px}.app .rest .later:has(.snooze):not(:has(.later-at)){gap:0}.app .rest .snooze~.btn:not(.pri){padding-inline:8px}
 /* The wait before a tap goes, and the letter that taps. */
 .left{flex:0 0 100%;height:2px;background:var(--text-muted);transform-origin:left;animation:left linear forwards}
 @keyframes left{to{transform:scaleX(0)}}

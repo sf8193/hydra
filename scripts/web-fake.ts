@@ -241,8 +241,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         // `files`: names its message carries, comma between; the request's body is what the ones that are no picture hold.
         if (m) { m.files = url.searchParams.get('files')?.split(',') ?? []; made.set(m.id, await req.text()); say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
         if (decision) (cards[`web-${id}`] ??= []).push({ id: decision, question: text, options: [{ choice: 'a', label: 'Today', pick: true }, { choice: 'b', label: 'Monday' }] })
-        const [verb, via] = url.searchParams.get('act')?.split('/') ?? [], moveUrl = url.searchParams.get('move'), direct = url.searchParams.get('direct'), key = url.searchParams.get('key'), builder = url.searchParams.get('builder')
-        asked.push({ session: { sessionId: id, name: id, url: '' }, text, ...(verb && { act: { verb, via } as Act }), ...(moveUrl && { moveUrl }), ...(direct && { direct: { url: direct, label: 'PR' } }), ...(key && { key }), ...(builder && { chip: { name: builder } }), since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
+        const [verb, via] = url.searchParams.get('act')?.split('/') ?? [], moveUrl = url.searchParams.get('move'), direct = url.searchParams.get('direct'), page = url.searchParams.get('page'), key = url.searchParams.get('key'), builder = url.searchParams.get('builder')
+        asked.push({ session: { sessionId: id, name: id, url: '' }, text, ...(verb && { act: { verb, via } as Act }), ...(moveUrl && { moveUrl }), ...(direct && { direct: { url: direct, label: 'PR' } }), ...(page && { url: page }), ...(key && { key }), ...(builder && { chip: { name: builder } }), since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
         emit({ type: 'board' })
         return Response.json({})
       }

@@ -3,7 +3,7 @@
  */
 
 import { stillOut } from '../shared/stop-error.js'
-import { STATE_DIR, drawsChats, gateway, PLATFORM } from '../infra/config.js'
+import { drawsChats, gateway, PLATFORM } from '../infra/config.js'
 import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { waitStatusText } from '../shared/wait-text.js'
 import { filterBoardWho, holdersOf } from '../shared/home-who.js'
@@ -16,9 +16,9 @@ import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { cardsByThread, cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, homeTroubleLabel, homeTroubleMove, needsOperator, openLines, standingProgress, withTurn, type CardsByThread } from '../infra/home-status.js'
-import { openCards, type Asked } from '../infra/decision-log.js'
-import { decisionsEnabled } from '../infra/hydra-config.js'
+import { cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, homeTroubleLabel, homeTroubleMove, needsOperator, openLines, standingProgress, withTurn, type CardsByThread } from '../infra/home-status.js'
+import type { Asked } from '../infra/decision-log.js'
+import { readCards } from './open-cards.js'
 import { effectiveTurnOf, lenderOf, progressOf } from './turn.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
@@ -161,22 +161,6 @@ export const listedStatuses = (sessions: SessionInfo[]): Promise<HomeStatus[]> =
 
 export const toBoardDecisions = (own: readonly Asked[], sessionName: string, urlOf?: (a: Asked) => string | undefined) =>
   own.map(a => { const url = urlOf?.(a); return { id: a.id, ...(a.session !== sessionName && { guest: true as const }), question: a.question, since: Date.parse(a.at), ...(a.case ? { case: a.case } : {}), ...(url ? { url } : {}) } })
-
-/** The decision cards open now, by thread: the decision log's open-cards index (infra/decision-log.ts: it reads no file unless the log changed). A log that cannot be read (readLog
- *  throws on anything but a missing file) leaves the board, `hydra list` and `list_sessions` working, with no card shown: said once. */
-let cardsUnreadable = false
-export function readCards(now: number): CardsByThread {
-  if (!decisionsEnabled()) return new Map()   // off: no card is drawn, no log is read
-  try {
-    const cards = cardsByThread(openCards(STATE_DIR, now))
-    cardsUnreadable = false
-    return cards
-  } catch (e) {
-    if (!cardsUnreadable) process.stderr.write(`daemon: decision cards not shown, decisions.jsonl unreadable: ${(e as Error).message}\n`)
-    cardsUnreadable = true
-    return new Map()
-  }
-}
 
 /** Rows for the first `limit` of `live`, each with its status read by `probe` and its thread's decision cards (`cards`, read by the caller that ordered `live` by them); and every session past `limit` whose turn is the operator's (holdsOperatorTurn, its decision cards read); the rest are counted, not read. `now` is the clock every row's ages are drawn against (a test fixes it). */
 async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, probe: Probe = sessionStatus, now: number = nowMs()): Promise<{ rows: SessionRow[]; more: number }> {

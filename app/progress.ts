@@ -3,12 +3,13 @@ import { registry, threadRegistry, type SessionInfo, type SessionProgress } from
 import { PROGRESS_IGNORED, type ReplyProgress } from '../shared/tool-args.js'
 import { readAct } from '../shared/acts.js'
 import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
-import { readNotes, turnNotes } from '../shared/overview-reads.js'
-import { answeredAt, turnSeenOf } from '../infra/home-status.js'
+import { deadAsk, readNotes, turnNotes, type Backing } from '../shared/overview-reads.js'
+import { answeredAt, cardsOf, turnSeenOf } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
 import { firstChars, progressField } from '../shared/text.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { nowMs } from '../shared/clock.js'
+import { readCards } from './open-cards.js'
 import { drawsChats } from '../infra/config.js'
 import { keepPlan } from './plan.js'
 import { emit } from '../infra/event-bus.js'
@@ -79,7 +80,7 @@ const sameItem = (a: { key: string; holder?: OverviewHolder; notStarted?: true }
   a.key.toLowerCase() === b.key.toLowerCase() && Boolean(a.notStarted) === Boolean(b.notStarted) && JSON.stringify(a.holder) === JSON.stringify(b.holder)
 
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
-function parseOverview(raw: unknown, at: number, prior?: ProgressOverview, resolveLink?: ProgressFrom['resolveLink']): { overview: ProgressOverview; note: string } | { why: string } {
+function parseOverview(raw: unknown, at: number, prior: ProgressOverview | undefined, resolveLink: ProgressFrom['resolveLink'], backing: (key: string, move: string) => Backing): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
   if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, label?, phase?, builder?, url?, move, act?, move_url?, holder?, not_started?, wait_until?, meanwhile?, since?, links? }] }; holder may be left out only on an item that names a builder (it then follows that session\'s turn) or sets not_started: true' }
   const dropped: LinkDrops = { bad: 0, why: [] }, badMoveUrls: LinkDrops = { bad: 0, why: [] }
@@ -129,6 +130,8 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview, resol
     if ('why' in stage) return { why: `item ${itemKey}: ${stage.why}` }
     // The same key with the same holder (or not_started), sent again, is the same item: it keeps the time hydra first saw it.
     const nextItem: SentItem = { key: itemKey, seen: at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(stage.phase ? { phase: stage.phase } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(read.act ? { act: read.act } : {}), ...(moveUrl ? { moveUrl } : {}), ...(holder ? { holder } : {}), ...(notStarted ? { notStarted: true as const } : {}), ...(waitParsed.ok && waitParsed.ms !== undefined ? { waitUntil: waitParsed.ms } : {}), ...(meanwhile ? { meanwhile } : {}), ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) }
+    const dead = deadAsk(nextItem, backing(itemKey, move))
+    if (dead) return { why: `item ${itemKey}: ${dead}` }
     const before = prior?.items.find(p => sameItem(p, nextItem))
     if (before) nextItem.seen = before.seen
     items.push(nextItem)
@@ -159,8 +162,8 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview, resol
  * The progress a reply carries, stamped `at`. Its overview: absent keeps `prior` (the session's last), null clears, an object replaces;
  * one that cannot be read leaves `prior` and the note says why. The schema asks for this shape; the model may still send another, so it is checked here.
  */
-/** What a progress arrives with besides its words: `askUrl`, the link of the reply message that carries it (and so each line and item it first carries) (a reply that posts has one; `set_progress` has none); `decisions`, whether the decision tool is on (a session is only pointed to a tool that is); `resolveLink`, the gateway's link resolver when present. */
-export type ProgressFrom = { askUrl?: string; /** That reply's id. */ askId?: string; decisions?: boolean; resolveLink?: (url: string) => { url: string } | { why: string } }
+/** What a progress arrives with besides its words: `askUrl`, the link of the reply message that carries it (and so each line and item it first carries) (a reply that posts has one; `set_progress` has none); `decisions`, whether the decision tool is on (a session is only pointed to a tool that is); `hasCard`, the thread's open cards; `resolveLink`, the gateway's link resolver when present. */
+export type ProgressFrom = { askUrl?: string; /** That reply's id. */ askId?: string; decisions?: boolean; /** Whether the session's thread has an open decision card filed under this key. */ hasCard?: (key: string) => boolean; resolveLink?: (url: string) => { url: string } | { why: string } }
 
 /** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
 export const readsAsChoice = (text: string): boolean => /\?|\bwhether\b|\bdefault:|\bor\b/i.test(text.replace(/https?:\/\/\S+/gi, ''))
@@ -204,6 +207,15 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const meanwhile = progressField(progress.meanwhile) || undefined
   // Keeping the exact same wait_until preserves when the session was last woken during this wait; a new or cleared wait starts fresh.
   const wokenAt = waitUntil !== undefined && prior?.waitUntil === waitUntil ? prior.wokenAt : undefined
+  // A line sent again keeps the time it was first seen; one the session stopped sending is forgotten.
+  // The next step of a declared turn of "you" is such a line too (holderNeed): it keeps its age while the same next is sent again.
+  const asked = (x: { holder?: OverviewHolder; next: string; needsYou: string[] }) => x.holder === 'you' && !x.needsYou.length && x.next ? [x.next] : []
+  const [lines, priorLines] = [[...needsYou, ...asked({ holder, next, needsYou })], prior ? [...prior.needsYou, ...asked(prior)] : []]
+  // The reply that first carries a line or an overview item (whoever holds it) is where the board links it; one carried before keeps its link, and one set without a message (set_progress) has none.
+  // Only a line or an item held by "you" is an ask: those are the ones read for a choice.
+  const asks = (lines: string[], ov: ProgressOverview | undefined) => [...lines.map(t => ({ k: lineAskKey(t), text: t, ask: true })), ...(ov?.items ?? []).map(i => ({ k: itemAskKey(i.key, i.move), text: i.move, ask: i.holder === 'you' }))]
+  const before = new Set(asks(priorLines, prior?.overview).map(a => a.k))
+  const carrier = (k: string, was: Record<string, string> | undefined, reply: string | undefined): string | undefined => was?.[k] ?? (before.has(k) ? undefined : reply)
   let overview = prior?.overview, note = [
     ...(nextDropped.bad ? [`next_url dropped: only ${URL_RULE} are kept`] : []),
     ...(nextDropped.why.length ? [`next_url dropped: ${nextDropped.why[0]}`] : []),
@@ -211,23 +223,17 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   ].join('; '), refused: string | undefined
   if (progress.overview === null) overview = undefined
   else if (progress.overview !== undefined) {
-    const r = parseOverview(progress.overview, at, prior?.overview, from.resolveLink)
+    const r = parseOverview(progress.overview, at, prior?.overview, from.resolveLink, (key, move) =>
+      ({ card: () => from.hasCard?.(key) ?? false, reply: !!carrier(itemAskKey(key, move), prior?.askUrls, from.askUrl), decisions: !!from.decisions }))
     if ('why' in r) refused = `overview refused, ${prior?.overview ? 'the last one stays' : 'none is set'}: ${r.why}`
     else { overview = r.overview; note = [note, r.note].filter(Boolean).join('; ') }
   }
   // The overview speaks for the operator's needs in the reply that sends it (linesAreNeeds): a line beside it is not shown, and the session is told.
   if (needsYou.length && overview && overview.at >= at) note = [note, 'needs_you is not shown beside an overview sent in the same reply; put it in the overview as an item held by "you"'].filter(Boolean).join('; ')
-  // A line sent again keeps the time it was first seen; one the session stopped sending is forgotten.
-  // The next step of a declared turn of "you" is such a line too (holderNeed): it keeps its age while the same next is sent again.
-  const asked = (x: { holder?: OverviewHolder; next: string; needsYou: string[] }) => x.holder === 'you' && !x.needsYou.length && x.next ? [x.next] : []
-  const [lines, priorLines] = [[...needsYou, ...asked({ holder, next, needsYou })], prior ? [...prior.needsYou, ...asked(prior)] : []]
   const needsSeen = Object.fromEntries(lines.map(t => [t.toLowerCase(), prior?.needsSeen?.[t.toLowerCase()] ?? (priorLines.some(p => p.toLowerCase() === t.toLowerCase()) ? prior!.at : at)]))
-  // The reply that first carries a line or an overview item (whoever holds it) is where the board links it; one carried before keeps its link, and one set without a message (set_progress) has none.
-  // Only a line or an item held by "you" is an ask: those are the ones read for a choice.
-  const asks = (lines: string[], ov: ProgressOverview | undefined) => [...lines.map(t => ({ k: lineAskKey(t), text: t, ask: true })), ...(ov?.items ?? []).map(i => ({ k: itemAskKey(i.key, i.move), text: i.move, ask: i.holder === 'you' }))]
-  const [now, before] = [asks(lines, overview), new Set(asks(priorLines, prior?.overview).map(a => a.k))]
+  const now = asks(lines, overview)
   const fresh = now.filter(a => !before.has(a.k))
-  const carriedBy = (was: Record<string, string> | undefined, reply: string | undefined) => Object.fromEntries(now.flatMap(a => { const by = was?.[a.k] ?? (before.has(a.k) ? undefined : reply); return by ? [[a.k, by]] : [] }))
+  const carriedBy = (was: Record<string, string> | undefined, reply: string | undefined) => Object.fromEntries(now.flatMap(a => { const by = carrier(a.k, was, reply); return by ? [[a.k, by]] : [] }))
   const askUrls = carriedBy(prior?.askUrls, from.askUrl), askIds = carriedBy(prior?.askIds, from.askId)
   const choices = from.decisions ? fresh.filter(a => a.ask && readsAsChoice(a.text)) : []
   if (choices.length) note = [note, `${choices.map(c => `"${firstChars(c.text, 40).trimEnd()}"`).slice(0, 2).join(', ')}${choices.length > 2 ? ` and ${choices.length - 2} more` : ''} read${choices.length === 1 ? 's' : ''} as a choice: put a choice to the operator with the decision tool (one call per question), not as a line`].filter(Boolean).join('; ')
@@ -266,7 +272,8 @@ function knownThreadUrl(channelId: string): string | undefined {
 /** Store a progress on the session when it replaces the last one, from a posted reply or from set_progress: the one place a session's progress is written. The caller refreshes what shows it. */
 export function applyProgress(info: SessionInfo, progress: ReplyProgress | null | undefined, from?: ProgressFrom): ProgressResult {
   const resolveLink = gateway.resolveLink ? (url: string) => gateway.resolveLink!(url, knownThreadUrl) : undefined
-  const r = parseProgress(progress, nowMs(), info.progress, { decisions: decisionsEnabled(), ...(resolveLink ? { resolveLink } : {}), ...from })
+  const hasCard = (key: string) => cardsOf(readCards(nowMs()), info).some(c => c.case?.toLowerCase() === key.toLowerCase())
+  const r = parseProgress(progress, nowMs(), info.progress, { decisions: decisionsEnabled(), hasCard, ...(resolveLink ? { resolveLink } : {}), ...from })
   if (r.kind === 'set') {
     // A guest's thread is its host's: it neither goes on from what was said there nor uses it up.
     const thread = info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)

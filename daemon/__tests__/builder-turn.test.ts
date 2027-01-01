@@ -233,7 +233,7 @@ describe('hydra list --json says what the board says', () => {
     const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: { external: 'legal' }, next: 'legal reviews', nextUrl: 'https://l.test/r' }) })
     const lenders = lendersOf([owner, b1], ['working', 'working'])
     const listed = itemsListed(owner, lenders, liveNamesOf([owner, b1])).items!
-    expect(listed[0]).toMatchObject({ key: 'T-1', name: 'Wire', label: 'stuck', holder: { external: 'legal' }, move: 'legal reviews', move_url: 'https://l.test/r', builder: 'b1', links: ['https://l.test/a'] })
+    expect(listed[0]).toMatchObject({ key: 'T-1', name: 'Wire', label: 'stuck', holder: { external: 'legal' }, move: 'legal reviews', move_url: 'https://l.test/r', url: 'https://l.test/t1', builder: 'b1', links: ['https://l.test/a'] })
     expect(typeof listed[0]!.since).toBe('number')
     expect(listed[1]).toMatchObject({ key: 'T-2', holder: 'me', heldBy: 'b1', move: 'with T-1' })   // b1's turn is T-1's; this one says so
     expect(listed[2]).toMatchObject({ key: 'T-3', holder: { external: 'bank' } })

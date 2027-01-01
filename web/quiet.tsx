@@ -70,13 +70,16 @@ export function Later({ board, thread, asks: only, about, set, letter }: { board
   }
   const now = mode === 'picking' ? nowMs() : 0
   const ok = mode === 'picking' && validPick(picked, now) !== undefined
-  return <div class="acts later" ref={box} onKeyDown={onKey}>
+  const snooze = <span class="sm snooze" aria-hidden="true">Snooze:</span>
+  return <div class="acts later" role="group" aria-label={label('Snooze') || 'Snooze'} ref={box} onKeyDown={onKey}>
     {until ? <><span class="sm">Later, back {clock(until)}</span><button key="back" class="btn" aria-label={label('Bring back')} onClick={() => put(0)}>Bring back</button></>
       : mode === 'picking' ? <>
+        {snooze}
         <input key="at" type="datetime-local" class="later-at" aria-label={label('Remind at') || 'Remind at'} min={toLocalInput(Math.ceil((now + MIN_LEAD_MS) / MIN_LEAD_MS) * MIN_LEAD_MS)} max={toLocalInput(now + LATER_MAX_MS)} value={picked} onInput={e => setPicked(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submit() } }} />
         <button key="set" class="btn pri" aria-label={label('Set time')} disabled={!ok} onClick={submit}>Set</button>
         <button key="cancel" class="btn" aria-label={label('Cancel')} onClick={() => go('closed')}>Cancel</button>
       </> : mode === 'choices' ? <>
+        {snooze}
         <button key="soon" class="btn" aria-label={label('In 2 hours')} onClick={() => put(nowMs() + SOON_MS)}>In 2 hours</button>
         <button key="morning" class="btn" aria-label={label(`Tomorrow ${MORNING}:00`)} onClick={() => put(morning())}>Tomorrow {MORNING}:00</button>
         <button key="pick" class="btn" aria-label={label('Pick time')} onClick={() => { setPicked(defaultPick()); go('picking') }}>Pick time…</button>
