@@ -104,7 +104,7 @@ skip_next=0
 for arg in "$@"; do
   if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
   case "$arg" in
-    -t|--test-name-pattern|--timings|--preload|--timeout|--max-concurrency) skip_next=1 ;;
+    -t|--test-name-pattern|--timings|--preload|--timeout|--max-concurrency|--shard|--rerun-each|--seed|--retry|--parallel-delay|--reporter|--reporter-outfile|--coverage-reporter|--coverage-dir|--path-ignore-patterns) skip_next=1 ;;
     -*) ;;
     .|./|*browser-*|web|./web|web/|./web/|web/__tests__|./web/__tests__|web/__tests__/|./web/__tests__/) need_chrome=1; has_targets=1 ;;
     *) has_targets=1 ;;

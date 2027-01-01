@@ -194,10 +194,15 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await say('Second while away')
     await fresh('#/s/web-otter')
     await until(`${after}?.includes('First while away')`)
-    await fresh('#/s/web-otter')
-    await until(`${log}?.getAttribute('aria-busy') === 'false' && performance.getEntriesByType('resource').some(e => e.name.endsWith('/api/reader') && e.responseEnd > 0)`)
-    await frames(2)
-    expect(await js(`!!document.querySelector('.m.new')`)).toBe(false)
+    const { identifier: readerHook } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `window.__readerRead = false; const __rf = window.fetch; window.fetch = async (u, o) => { const m = String(u).endsWith('/api/reader') && (o?.method ?? 'GET').toUpperCase() === 'GET'; try { const r = await __rf(u, o); if (m) await r.clone().text().catch(() => ''); return r } finally { if (m) window.__readerRead = true } }` })
+    try {
+      await fresh('#/s/web-otter')
+      await until(`${log}?.getAttribute('aria-busy') === 'false' && window.__readerRead`)
+      await frames(2)
+      expect(await js(`!!document.querySelector('.m.new')`)).toBe(false)
+    } finally {
+      await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: readerHook })
+    }
     await hide(true)
     await say('While hidden')
     await hide(false)

@@ -2,11 +2,11 @@
 // Each file calling describeBrowser() runs on its own fake server and isolated CDP context (shared Chrome via HYDRA_TEST_CHROME_WS, or its own Chrome when standalone/unpaced).
 import { afterAll, afterEach, beforeAll, describe, expect } from 'bun:test'
 import { startFake } from '../../scripts/web-fake.js'
-import { findChrome, openBrowserPage } from '../../scripts/web-browser.js'
+import { envIsCI, findChrome, openBrowserPage } from '../../scripts/web-browser.js'
 
 const chrome = findChrome()
 // CI's runner has Chrome, so there its absence is a failure; a machine without it skips.
-if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
+if (!chrome && envIsCI()) throw new Error('no Chrome found: set CHROME')
 
 /**
  * `unpaced`: frames drawn as soon as asked for, not at a screen's rate, so every touch Chrome answers is that much sooner. Opt-in: specs

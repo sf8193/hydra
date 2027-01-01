@@ -18,7 +18,7 @@ const isExecutableFile = (p: string): boolean => {
   } catch { return false }
 }
 
-const envIsCI = () => Boolean(process.env.CI && process.env.CI !== '0' && process.env.CI !== 'false')
+export const envIsCI = () => Boolean(process.env.CI && process.env.CI !== '0' && process.env.CI !== 'false')
 
 export const findChrome = () =>
   [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && isExecutableFile(p))

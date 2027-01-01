@@ -181,8 +181,7 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
     // Counted in the page: the browser itself holds back a second request for one address.
     await js(`window.asks = 0; const real = window.fetch; window.fetch = (url, init) => { if (String(url).endsWith('/screen')) window.asks++; return real(url, init) }`)
     await make('hold')
-    const prevAsks = await js(`window.asks`)
-    await until(`window.asks > ${prevAsks}`)
+    await h.waitFor(() => h.fake.screenHeld(), 'a held screen read')
     const held = await js(`window.asks`)
     await Bun.sleep(300)
     expect(await js(`window.asks`)).toBe(held)
