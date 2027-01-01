@@ -162,11 +162,7 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
   const name = board?.nameOf(thread) ?? gone?.name ?? 'session'
   // A guest's under its name: an answer typed here goes to the session.
   // A card's is left to the card, also once it is tapped and the board still lists it.
-  const items = needs.flatMap(w => {
-    const beside = board!.besideCards(w)
-    // Each with the board's line behind it: two may say the same words.
-    return w.asks.map((ask, i) => ({ w, ask, line: w.lines[i], text: w.id === owner ? ask : `${w.name}: ${ask}` })).filter(n => beside.includes(n.ask))
-  })
+  const items = needs.flatMap(w => board!.besideCards(w).map(({ ask, line }) => ({ w, ask, line, text: w.id === owner ? ask : `${w.name}: ${ask}` })))
   const asks = items.map(n => n.text)
   const { command, mute } = sessionActions(thread, live, panel, send, hush)
   const call = !!board?.callIn(thread), stuck = needs.some(w => w.mark === 'stuck'), later = !!board?.quietIn(thread)

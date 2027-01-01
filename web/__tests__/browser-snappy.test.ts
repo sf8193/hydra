@@ -405,7 +405,7 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
     }` })
     try {
-      // Three waiting chats, so three reads ahead; with nothing said, the question screen has none of its own.
+      // More waiting chats than the three read ahead; the question screen reads the one it shows (birch, the longest wait) and the next, no other.
       for (const id of ['lead', 'pixel', 'sparrow']) {
         await make(`answered?id=${id}`)
         await make(`ask?id=${id}&text=Which+way%3F`)
@@ -419,7 +419,11 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
       await until(`due.size === 2`)
       await js(`location.hash = '#/turn'`)
       await until(`due.size === 0`)
-      expect(h.fake.reads.filter(p => /^\/api\/chats\/[^/]+$/.test(p)).length).toBeLessThanOrEqual(1)
+      const reads = () => h.fake.reads.filter(p => /^\/api\/chats\/[^/]+$/.test(p))
+      await h.waitFor(() => new Set(reads()).size >= 2, 'the question screen read its two chats')
+      await frames(3)
+      // The one read ahead is read again as it is shown.
+      expect([reads().length <= 3, [...new Set(reads())].sort()]).toEqual([true, ['/api/chats/web-birch', '/api/chats/web-lead']])
     } finally { await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }) }
   }, 20_000)
 

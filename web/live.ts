@@ -35,9 +35,12 @@ const PREFETCH_FRESH_MS = 15_000
 const WARM_CHATS = 3
 const WARM_STAGGER_MS = 150
 
-/** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `warm`: chats may be read ahead unasked. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
-export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, warm: boolean, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>, reader: { sync: () => void; read: () => void }) {
+/** `shown`: this hydra is the one on screen. `routed`: the chat the page is at. `warm`: chats may be read ahead unasked. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
+export function useLive(hydra: Hydra, shown: boolean, routed: string | undefined, warm: boolean, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>, reader: { sync: () => void; read: () => void }) {
   const { call } = hydra
+  const [looked, look] = useState<string>()
+  /** The chat on screen: read as it comes, and again whenever it may be behind. */
+  const thread = routed ?? looked
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
   const [saved] = useState(() => savedBoard(hydra))
   const [data, setData] = useState<BoardResponse | undefined>(saved?.data)
@@ -384,6 +387,8 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     loadBoard,
     /** A read someone asked to see: only `prefetch` reads in the background. */
     loadChat: (id: string) => loadChat(id),
+    /** The chat a screen with no chat of its own shows words of; undefined as it leaves. */
+    look,
     loadEarlier,
     loadingEarlier,
     prefetch,

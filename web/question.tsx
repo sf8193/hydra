@@ -7,13 +7,17 @@ import type { BoardNeed } from '../shared/home-board.js'
 import { Restart, type Fix } from './act.js'
 import { Asked, Others, type Deck } from './cards.js'
 
+/** What kind of act a line is, in the words drawn ahead of it. */
+export const needVerb = (line: BoardNeed | undefined): string | undefined => actFace(line?.act, '')?.label
+/** Where a line is done, ahead of the message that says it. Only a web address is ever a link. */
+export const needUrl = (line: BoardNeed | undefined): string | undefined => [line?.direct?.url, line?.moveUrl, line?.url].find(u => u && /^https?:\/\//i.test(u))
+
 /** Plain reminders, with no card or merge to choose: a slim line each, with its own Later and Done, so it is not taken for a decision with its buttons missing. */
 export function Reminder({ items, later }: { items: { text: string; /** The board's line for it, where it lists one. */ line: BoardNeed | undefined; /** Its Later. */ put: ComponentChildren; /** It is put off. */ off: boolean; /** Absent where it would clear nothing. */ done: (() => void) | undefined }[]; /** Every one is put off. */ later: boolean }) {
   return <section class="remind" data-s={later ? 'later' : 'you'} aria-label={later ? CALLED.later : 'Reminder'}>
     <ul>{items.map(({ text, line, put, off, done }) => {
-      // Where it is done, ahead of the message that says it. Only a web address is ever a link.
-      const url = [line?.direct?.url, line?.moveUrl, line?.url].find(u => u && /^https?:\/\//i.test(u))
-      return <li data-s={off ? 'later' : 'you'}><b>{actFace(line?.act, '')?.label ?? (off ? CALLED.later : 'Reminder')}</b>
+      const url = needUrl(line)
+      return <li data-s={off ? 'later' : 'you'}><b>{needVerb(line) ?? (off ? CALLED.later : 'Reminder')}</b>
         {url ? <a href={url} target="_blank" rel="noreferrer noopener"><span>{text}</span> <span aria-hidden="true">↗</span></a> : <span>{text}</span>}
         <div class="ends">{put}{done && <button class="btn" aria-label={`Done: ${text}`} onClick={done}>Done</button>}</div></li>
     })}</ul>

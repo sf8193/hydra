@@ -4,7 +4,7 @@
 import type { Act, BoardResponse, ShownItem, WrittenTo } from '../shared/web-api.js'
 import { itemAskKey, lineAskKey, type BoardNeed } from '../shared/home-board.js'
 import { doneClears } from '../shared/quiet.js'
-import { everyRow, hoist, rows, waiting, type Row, type Waiting } from './tree.js'
+import { everyRow, hoist, linesFor, rows, waiting, type AskLine, type Row, type Waiting } from './tree.js'
 
 /** The sessions running in a chat: a crashed one is not. */
 const runningIn = (board: BoardResponse, thread: string): string[] =>
@@ -49,12 +49,14 @@ export function boardOf(whole: BoardResponse) {
   const held = (w: (typeof all)[number]) => puttable(w).filter(a => later[res.threads?.[w.id]!]?.[a])
   const owed = all.flatMap(w => {
     const off = held(w)
-    return !off.length ? [w] : off.length < w.asks.length ? [{ ...w, asks: w.asks.filter(a => !off.includes(a)), lines: w.lines.filter((_, i) => !off.includes(w.asks[i]!)) }] : []
+    return !off.length ? [w] : off.length < w.asks.length ? [{ ...w, asks: w.asks.filter(a => !off.includes(a)), lines: w.lines.filter(n => !off.includes(n.text)) }] : []
   })
   /** What waits on the operator in a chat: its own session's, and any guest's. */
   const needsIn = (thread: string) => all.filter(w => res.threads[w.id] === thread)
   /** The board's lines a card is for: its own, or an item's it is filed under. */
   const isFor = (n: BoardNeed, id: string) => n.decision === id || !!n.cards?.includes(id)
+  /** Of a session's lines, those one card asks. */
+  const linesOf = (w: Waiting, card: string) => linesFor(w).filter(({ line }) => line && isFor(line, card))
   const askingFor = (thread: string, id: string) => needsIn(thread).flatMap(w => w.lines.filter(n => isFor(n, id)))
   /** When a chat's questions come back, if every one that can be put off is; `only`: counting just these. */
   const laterIn = (thread: string, only?: readonly string[]): number | undefined => {
@@ -154,19 +156,19 @@ export function boardOf(whole: BoardResponse) {
       const gone = w.lines.filter(n => { const of = n.cards ?? (n.decision ? [n.decision] : []); return of.length > 0 && of.every(id => cards.has(id)) }).map(n => n.text)
       return w.asks.filter(a => !gone.includes(a))
     },
+    linesOf,
     /** Of a session's questions, those no decision card in its chat asks. */
-    besideCards: (w: Waiting): string[] => {
+    besideCards: (w: Waiting): AskLine[] => {
       const cards = res.cards?.[res.threads[w.id]!] ?? []
-      // By its words: a stuck session's asks are not in step with its lines.
-      const ofCards = new Set(all.find(x => x.id === w.id)?.lines.filter(n => cards.some(c => isFor(n, c.id))).map(n => n.text))
-      return w.asks.filter(a => !ofCards.has(a))
+      // A row's has no lines of its own (waitingOf).
+      return linesFor({ ...w, lines: all.find(x => x.id === w.id)?.lines ?? [] }).filter(({ line }) => !line || !cards.some(c => isFor(line, c.id)))
     },
-    /** What a session said as it asked each of its questions: that reply's id, or for a card when it was posted (ms). Undefined where hydra doesn't know. */
-    askedWith: (w: Waiting): AskedWith[] => w.asks.filter(a => w.answers.includes(a)).map(a => {
-      const line = w.lines.find(n => n.text === a && !n.state)
-      if (!line || !res.own.includes(w.id)) return undefined
+    /** What a session said as it asked each of its questions: that reply's id, or for a card when it was posted (ms). Undefined where hydra doesn't know. `card`: only what that one asks. */
+    askedWith: (w: Waiting, card?: string): AskedWith[] => (card === undefined ? linesFor(w) : linesOf(w, card)).flatMap(({ line }): AskedWith[] => {
+      if (!line || line.state) return []
+      if (!res.own.includes(w.id)) return [undefined]
       const id = res.askedIn?.[w.id]?.[line.key ? itemAskKey(line.key, line.text) : lineAskKey(line.text)]
-      return id ? { id } : line.decision ? { near: line.since } : undefined
+      return [id ? { id } : line.decision ? { near: line.since } : undefined]
     }),
     /** The status a restart would be asked from, if the session still has one. */
     statusOf: (id: string): string | undefined => every.find(r => r.s.sessionId === id)?.s.status.state ?? (crashed.has(id) ? 'crashed' : undefined),

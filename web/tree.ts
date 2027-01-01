@@ -158,6 +158,17 @@ export type Waiting = {
   work: string
 }
 
+/** A question, and the board's line behind it: none for a stuck session's status word. */
+export type AskLine = { ask: string; line: BoardNeed | undefined }
+/** Each of its `asks` with its own line: two may say the same words. Paired from the last, as the status word comes first. */
+export const linesFor = (w: Waiting): AskLine[] => {
+  let end = w.lines.length
+  return w.asks.toReversed().map((ask): AskLine => {
+    const at = w.lines.slice(0, end).findLastIndex(n => n.text === ask)
+    return { ask, line: at < 0 ? undefined : w.lines[end = at] }
+  }).reverse()
+}
+
 export const waitingOf = (r: Row): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, answers: r.answers, lines: [], row: r, work: r.s.description })
 
 export const MAIN_WORK = 'hydra\'s main session'

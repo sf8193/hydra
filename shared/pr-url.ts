@@ -18,3 +18,6 @@ export function canonicalPr(raw: string): { prUrl: string; prNumber: number } | 
   if (!parsed) return null
   return { prUrl: `https://github.com/${parsed.owner.toLowerCase()}/${parsed.repo.toLowerCase()}/pull/${parsed.prNumber}`, prNumber: parsed.prNumber }
 }
+
+/** Whether an address is the PR's own page, or its /files: not a comment or a commit in it. */
+export const isPrPage = (url: string): boolean => /\/pull\/\d+(\/files)?\/*$/.test(url)

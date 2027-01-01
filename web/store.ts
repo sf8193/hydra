@@ -157,9 +157,21 @@ export const unshown = (outbox: Outgoing[], thread: string, entries: Entry[]): O
 /** How far from its card's posting what a session said about it may be. */
 const CARD_WITHIN_MS = 2 * 60_000
 
+/** What the session itself posted: no status line left as a turn ended. */
+const sessionMessages = (entries: readonly Entry[]): ChatMessage[] =>
+  entries.filter((e): e is ChatMessage => 'from' in e && e.from.who === 'session' && !!e.text && !(e.latest && !e.unsent))
+
+/** The last thing this session said, for a question whose own message can't be told. Never to be called what it said when it asked. What came
+ * before another session's end is that one's: a chat holds every session it has had. Its own end cuts nothing: one that crashed still asks. */
+export function latestFromSession(chat: Chat | undefined, sessionId: string): ChatMessage | undefined {
+  const entries = chat?.entries ?? []
+  const ended = entries.findLastIndex(e => 'notice' in e && e.ended !== undefined && e.ended !== sessionId)
+  return sessionMessages(entries.slice(ended + 1)).at(-1)
+}
+
 /** What the session said when it asked (board.ts, askedWith): the one message all its questions came with. Undefined where there is none or it can't be told, since another would pass for the reason. */
 export function askedBy(asked: readonly AskedWith[], chat: Chat | undefined): ChatMessage | undefined {
-  const said = chat?.entries.filter((e): e is ChatMessage => 'from' in e && e.from.who === 'session' && !!e.text && !(e.latest && !e.unsent)) ?? []
+  const said = sessionMessages(chat?.entries ?? [])
   const [first, ...rest] = asked.map(a => {
     if (!a || 'id' in a) return a && said.find(m => m.id === a.id)
     const far = (m: ChatMessage) => Math.abs(Date.parse(m.at) - a.near)
