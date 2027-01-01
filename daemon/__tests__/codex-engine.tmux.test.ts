@@ -145,7 +145,7 @@ test.skipIf(!run)('a resumed codex session continues the dead session\'s thread 
     await engine.launch({
       host: LOCAL_HOST, sessionId: second.sessionId, tmuxName: second.tmuxName,
       cwd, originalCwd: cwd, model: MODEL,
-      continuation: { kind: 'resume-codex', threadId: threadId!, homeName: first.tmuxName },
+      continuation: { kind: 'resume-session', fromSessionId: first.sessionId },
       prompt: 'What was the secret word? Call the hydra reply tool with chat_id "1" and just that word as text.',
     })
     await must(() => replies().some(t => t.toUpperCase().includes('MANGO')), 90_000)
