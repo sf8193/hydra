@@ -70,9 +70,9 @@ describe('scratchpad worktree cleanup', () => {
     expect(readFileSync(marker, 'utf8').trim().split('\n')).toEqual(['proj-dir-name args=0', 'scratch-dir-name args=0'])
   })
 
-  function installHookOnMain(repo: string, body: string): void {
+  function installHookOnMain(repo: string, body: string, mode = 0o755): void {
     mkdirSync(join(repo, 'bin', 'dev'), { recursive: true })
-    writeFileSync(join(repo, 'bin', 'dev', 'on-worktree-remove.sh'), body, { mode: 0o755 })
+    writeFileSync(join(repo, 'bin', 'dev', 'on-worktree-remove.sh'), body, { mode })
     git(repo, 'add', 'bin/dev/on-worktree-remove.sh')
     gitCommit(repo, 'hook')
     git(repo, 'push', '-q', 'origin', 'main')
@@ -133,16 +133,20 @@ describe('scratchpad worktree cleanup', () => {
     expect(await destroyWorktree(repo, wtLink, 'wt/link-hook', true)).toBeNull()
     expect(existsSync(marker)).toBe(false)
 
-    // Symlinked parent directory (`bin` -> outside dir) holding a regular file.
+    // Symlinked parent directory (`bin` -> outside dir) holding the exact trusted bytes (isolates `real(script) !== realScript` from `hash-object`).
     const wtParentLink = join(root, 'wt-parent-link')
+    const parentMarker = join(root, 'parent-link-ran')
+    const parentRepo = repoWithRemote()
+    const trustedBody = `#!/bin/sh\ntouch ${parentMarker}\n`
+    installHookOnMain(parentRepo, trustedBody)
     const extBin = join(root, 'ext-bin')
     mkdirSync(join(extBin, 'dev'), { recursive: true })
-    writeFileSync(join(extBin, 'dev', 'on-worktree-remove.sh'), evil, { mode: 0o755 })
-    git(repo, 'worktree', 'add', '-q', '-b', 'wt/parent-link', wtParentLink, 'origin/main')
+    writeFileSync(join(extBin, 'dev', 'on-worktree-remove.sh'), trustedBody, { mode: 0o755 })
+    git(parentRepo, 'worktree', 'add', '-q', '-b', 'wt/parent-link', wtParentLink, 'origin/main')
     rmSync(join(wtParentLink, 'bin'), { recursive: true })
     symlinkSync(extBin, join(wtParentLink, 'bin'))
-    expect(await destroyWorktree(repo, wtParentLink, 'wt/parent-link', true)).toBeNull()
-    expect(existsSync(marker)).toBe(false)
+    expect(await destroyWorktree(parentRepo, wtParentLink, 'wt/parent-link', true)).toBeNull()
+    expect(existsSync(parentMarker)).toBe(false)
 
     // Staged modification hidden behind trusted working-tree bytes (catches deleting `status --porcelain`).
     const wtStaged = join(root, 'wt-staged-hook')
@@ -159,9 +163,7 @@ describe('scratchpad worktree cleanup', () => {
     // Non-executable (100644) hook on default branch is skipped (never fails EACCES while lifting a hook lock).
     const modeMarker = join(root, 'mode-ran')
     const modeRepo = repoWithRemote()
-    mkdirSync(join(modeRepo, 'bin', 'dev'), { recursive: true })
-    writeFileSync(join(modeRepo, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${modeMarker}\n`, { mode: 0o644 })
-    git(modeRepo, 'add', 'bin/dev/on-worktree-remove.sh'); gitCommit(modeRepo, 'non-exec hook'); git(modeRepo, 'push', '-q', 'origin', 'main')
+    installHookOnMain(modeRepo, `#!/bin/sh\ntouch ${modeMarker}\n`, 0o644)
     const wtMode = join(root, 'wt-nonexec-hook')
     git(modeRepo, 'worktree', 'add', '-q', '-b', 'wt/nonexec', wtMode, 'origin/main')
     git(modeRepo, 'worktree', 'lock', '--reason', 'bin/dev/on-worktree-remove.sh unlocks', wtMode)

@@ -232,7 +232,7 @@ export async function reattachWorktree(repoDir: string, worktreePath: string, br
 // A hook stops and removes a docker database stack, which takes seconds; destroyWorktree holds the
 // repo lock meanwhile, so this bounds how long one kill can stall other spawns on the same repo.
 const CLEANUP_HOOK_TIMEOUT_MS = 60_000
-/** A repo's own teardown script, run before its worktree is removed. A lock whose reason names it is that script's, not a "keep this": the script lifts it, or destroyWorktree's `--force --force` does. */
+/** A repo's own teardown script, run before its worktree is removed. A lock whose reason names it is lifted only when the hook is trusted and executable (`--force --force` runs only when `hook.kind === 'run'`); missing/skipped hooks keep the lock. */
 const CLEANUP_HOOK = 'bin/dev/on-worktree-remove.sh'
 
 let cleanupHookTimeoutMs = CLEANUP_HOOK_TIMEOUT_MS
@@ -252,11 +252,12 @@ async function originDefaultCandidates(repoDir: string): Promise<string[]> {
 /** Local default-branch ref for trusting hooks (no fetch, never the current branch): origin/HEAD → origin/{main,master}; local {main,master} only with no remotes. */
 async function defaultBranchRef(repoDir: string): Promise<string | null> {
   const git = (...args: string[]) => execAsync('git', ['-C', repoDir, ...args], { timeout: 5_000 })
-  const exists = (ref: string) => git('rev-parse', '--verify', '--quiet', ref).then(() => true, () => false)
   const remotes = await git('remote').then(r => r.stdout.trim().split('\n').filter(Boolean), () => null)
   if (!remotes) return null
-  const refs = remotes.includes('origin') ? (await originDefaultCandidates(repoDir)).map(n => `refs/remotes/origin/${n}`) : remotes.length === 0 ? ['refs/heads/main', 'refs/heads/master'] : []
-  for (const ref of refs) if (await exists(ref)) return ref
+  let refs: string[] = []
+  if (remotes.includes('origin')) refs = (await originDefaultCandidates(repoDir)).map(n => `refs/remotes/origin/${n}`)
+  else if (remotes.length === 0) refs = ['refs/heads/main', 'refs/heads/master']
+  for (const ref of refs) if (await git('rev-parse', '--verify', '--quiet', ref).then(() => true, () => false)) return ref
   return null
 }
 
@@ -268,7 +269,7 @@ async function cleanupHookDecision(repoDir: string, worktreePath: string, blocks
   try { st = lstatSync(script) } catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'missing' } : skip('unreadable') }
   if (!st.isFile() || !(st.mode & 0o111)) return skip('not an executable regular file')
   const realWt = real(worktreePath), realScript = join(realWt, CLEANUP_HOOK)
-  if (real(script) !== realScript) return skip('path resolves outside the worktree')
+  if (real(script) !== realScript) return skip('path resolves through a symlink')
   const git = (cwd: string, ...args: string[]) => execAsync('git', ['-C', cwd, ...args], { timeout: 5_000 }).then(r => r.stdout)
   try {
     if (real((await git(worktreePath, 'rev-parse', '--show-toplevel')).trim()) !== realWt) return skip('not a git worktree root')
@@ -307,7 +308,7 @@ function execCleanupHook(script: string, cwd: string, timeoutMs: number): Promis
 
 /**
  * Run the repo's own `bin/dev/on-worktree-remove.sh` (drops the worktree's databases, removes its
- * docker stack) only when it is a clean tracked regular file byte-identical to the repo's default
+ * docker stack) only when it is a clean tracked executable regular file byte-identical to the repo's default
  * branch and no sibling worktree shares this directory's basename. No argument: the script names
  * the worktree from its own directory, as the repo's Makefile does. Skips and failures are logged
  * and removal goes on. A scratch worktree is cleaned before it is removed, so a hook that dirties
@@ -343,7 +344,8 @@ export async function destroyWorktree(repoDir: string, worktreePath: string, bra
     // Skip if worktree dir is genuinely gone (ENOENT); other errors (e.g. EACCES) keep it.
     let gone = false
     try { lstatSync(worktreePath) } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return `could not inspect ${worktreePath}: ${(err as NodeJS.ErrnoException).code}`
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT') { const msg = `could not inspect ${worktreePath}: ${code}`; process.stderr.write(`daemon: worktree: kept ${worktreePath} (${branch}): ${msg}\n`); return msg }
       gone = true
     }
     if (gone) {
@@ -617,14 +619,12 @@ async function inspectLock(repoDir: string, worktreePath: string, rawOnly = fals
     return { reason: `the worktree is locked${reason ? ` (${reason})` : ''}`, hookLocked }
   } catch (err) { return { reason: `could not read git's worktree list (${err instanceof Error ? err.message.split('\n')[0] : err})` } }
 }
-const lockedReason = async (repoDir: string, worktreePath: string): Promise<string | null> => (await inspectLock(repoDir, worktreePath)).reason
-
 /**
  * The one decision for a worktree a session made itself: why it would be kept, or null when removing it loses nothing. Kill
  * (with a `wait`) and `hydra worktrees` (reading lsof once for all rows, through `cwdsOf`) both ask it. Work at risk is destroyWorktree's own check, run again under the repo lock there.
  */
 export async function adoptedKeepReason(wt: AdoptedWorktree, usedBy: readonly string[], wait?: Wait, cwdsOf: () => Promise<string[] | undefined> = processCwds, force?: boolean): Promise<string | null> {
-  return staleReason(wt) ?? await lockedReason(wt.repo, wt.path) ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? (force ? null : await workAtRisk(wt.repo, wt.path))
+  return staleReason(wt) ?? (await inspectLock(wt.repo, wt.path)).reason ?? await inUseNow(wt, usedBy, wait, cwdsOf) ?? (force ? null : await workAtRisk(wt.repo, wt.path))
 }
 
 /** Kill's step for a worktree the session made itself: removed when adoptedKeepReason says nothing keeps it; the branch always stays. `force` (the session's forceWorktreeCleanup) skips only the work-at-risk check: a locked, replaced or used folder is still kept. Returns why it was kept, else null. */
