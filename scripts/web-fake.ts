@@ -582,7 +582,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return res
     },
   })
-  return { transcriptions, strays, looks, unlooked: (on = true) => { unlooked = on }, wears: (now: typeof icon) => { icon = now }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, screenHeld: () => held !== undefined, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => { transcribeGate?.resolve(); transcribeGate = undefined; server.stop(true) } }
+  return { later, transcriptions, strays, looks, unlooked: (on = true) => { unlooked = on }, wears: (now: typeof icon) => { icon = now }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, screenHeld: () => held !== undefined, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => { transcribeGate?.resolve(); transcribeGate = undefined; server.stop(true) } }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)
