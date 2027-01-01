@@ -60,10 +60,12 @@ export function Sidebar({ hydras, starred: top, rest, every, groups, shut, toggl
 }) {
   const peek = usePeek([...top, ...rest], slim)
   const intent = useIntent()
-  const line = (r: Row) => { const starred = star(r); return <div key={r.s.sessionId} class="srow">
+  const line = (r: Row) => { const starred = star(r), task = r.s.description.trim(); return <div key={r.s.sessionId} class="srow">
     <button class={current === r.s.sessionId ? 'row on' : 'row'} aria-current={current === r.s.sessionId}
       style={`--_depth:${r.depth}`} {...intent(() => ahead(r), peek.on(r))} onClick={() => { peek.hide(); open(r) }}>
-      <span class="em" aria-hidden="true">{r.s.emoji}</span><span class="sid">{r.s.name}</span>{r.muted !== undefined && <Muted />}
+      <span class="em" aria-hidden="true">{r.s.emoji}</span>
+      <span class="named"><span class="sid">{r.s.name}</span>{r.muted !== undefined && <Muted />}</span>
+      {!slim && task && task !== r.s.name && <span class="task">{task}</span>}
       <span class="dot end" data-s={r.mark} role="img" aria-label={r.hiddenNeeds ? `${r.status}, ${r.hiddenNeeds} under it need you` : r.status} />
     </button>
     {starred && <button class="starbtn" aria-label={`Star ${r.s.name}: keep at the top`} aria-pressed={starred.on} title={starred.on ? 'Starred: kept at the top' : 'Keep at the top'}
