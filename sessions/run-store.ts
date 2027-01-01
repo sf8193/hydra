@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSyn
 import { join } from 'path'
 import { STATE_DIR, STATE_WRITABLE } from '../infra/config.js'
 import { tmuxSync } from '../infra/tmux.js'
+import { exactTarget } from '../infra/tmux-target.js'
 import { atomicWriteFileSync } from '../infra/util.js'
 import { LOCAL_HOST, type HostName } from '../shared/host-protocol.js'
 
@@ -187,7 +188,7 @@ export function keepGuest(info: { sessionId: string; tmuxName: string; claudeSes
     return false
   }
   // Raw on purpose: this runs inside the registry's synchronous boot load (its rewrite is open as #1189), where no host call can be awaited.
-  if (STATE_WRITABLE) try { tmuxSync(['kill-session', '-t', info.tmuxName]) } catch {}
+  if (STATE_WRITABLE) try { tmuxSync(['kill-session', '-t', exactTarget(info.tmuxName)]) } catch {}
   return false
 }
 

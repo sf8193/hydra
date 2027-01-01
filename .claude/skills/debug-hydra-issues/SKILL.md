@@ -39,7 +39,7 @@ Before any daemon check. Every daemon instrument can read green while the backin
 **Codex sessions** — pane-probe skips Codex entirely (`pane-probe.ts:524`). Instead: (1) check socket exists: `[ -S ~/.codex/hydra-<name>/app-server-control/app-server-control.sock ]`, (2) check process alive: `ps aux | grep codex`, (3) check for watchdog timeout in daemon log — `CodexEngine` fires after `WATCHDOG_MS` if a turn stalls (`codex-engine.ts`). If all three are clean but the session is silent, the issue is upstream (daemon/bridge).
 
 ```bash
-tmux capture-pane -t <session-name> -p -J | tail -30
+tmux capture-pane -t '=<session-name>:' -p -J | tail -30
 ```
 
 **What to look for:**
@@ -159,7 +159,7 @@ cat /tmp/probe.txt
 | `hydra health` | Daemon diagnostics — sessions, bridges, connections |
 | `hydra list` | Active sessions with status and context % |
 | `hydra peek <name>` | Read a session's terminal output (non-intrusive) |
-| `tmux capture-pane -t <name> -p` | Direct pane capture |
+| `tmux capture-pane -t '=<name>:' -p` | Direct pane capture |
 | `ps aux \| grep -E "claude\|codex\|bun server.ts"` | Find orphaned processes |
 
 From chat: `health`, `list sessions`, `peek <name>`.

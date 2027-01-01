@@ -19,10 +19,10 @@ test('Claude: raw keys are sent as separate keys, text is typed literally then i
   await engine().sendKeys(info, '/model', { trailingKey: 'Tab' })
   await engine().interrupt(info)
   expect(sent()).toEqual([
-    'send-keys -t c1 Down Enter',
-    'send-keys -t c1 -l /status', 'send-keys -t c1 Enter',
-    'send-keys -t c1 -l /model', 'send-keys -t c1 Tab',
-    'send-keys -t c1 Escape',
+    'send-keys -t =c1: Down Enter',
+    'send-keys -t =c1: -l /status', 'send-keys -t =c1: Enter',
+    'send-keys -t =c1: -l /model', 'send-keys -t =c1: Tab',
+    'send-keys -t =c1: Escape',
   ])
 })
 
@@ -30,5 +30,5 @@ test('a typed-input paste into the pane is followed by its Enter, after the past
   tmux.pane('p1', '❯ \nctx: 1%')
   const info = { tmuxName: 'p1', adapter: fakeAdapter({ detectBlockingState: () => null }) } as any
   expect(await pasteTypedInput(info, 'hello')).toBe(true)
-  expect(sent()).toEqual(['load-buffer -b B', 'paste-buffer -p -d -b B -t p1', 'send-keys -t p1 Enter'])
+  expect(sent()).toEqual(['load-buffer -b B', 'paste-buffer -p -d -b B -t =p1:', 'send-keys -t =p1: Enter'])
 })

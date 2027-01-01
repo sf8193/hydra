@@ -35,7 +35,7 @@ describe('start', () => {
   test('a create that times out leaves no session: it is killed and the timeout thrown', async () => {
     const calls = fake(args => { if (args[0] === 'new-session') timeout(); if (args[0] === 'display-message') missing() })
     await expect(host.start({ tmuxName: 's', command: 'sleep 60' })).rejects.toThrow('ETIMEDOUT')
-    expect(calls.at(-1)).toEqual(['kill-session', '-t', '=s'])
+    expect(calls.at(-1)).toEqual(['kill-session', '-t', '=s:'])
   })
 })
 
@@ -50,9 +50,9 @@ describe('stop', () => {
 echo "$*" >> "$(dirname "$0")/calls"
 case "$*" in
   *hang*) exec sleep 5 ;;
-  kill-session*gone) exit 1 ;;
-  kill-session*stuck) exit 1 ;;
-  has-session*stuck) exit 0 ;;
+  kill-session*gone:) exit 1 ;;
+  kill-session*stuck:) exit 1 ;;
+  has-session*stuck:) exit 0 ;;
   has-session*) exit 1 ;;
 esac
 `)
@@ -72,7 +72,7 @@ esac
 
   test('the kill names the session exactly, so otter does not end otter-2', async () => {
     await host.stop('otter')
-    expect(readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n')).toContain('kill-session -t =otter')
+    expect(readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n')).toContain('kill-session -t =otter:')
   })
 
   test('a session that is not there is stopped; one the kill failed on and tmux still lists is still running', async () => {

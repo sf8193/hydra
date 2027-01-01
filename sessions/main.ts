@@ -2,6 +2,7 @@ import { PLATFORM, STATE_DIR } from '../infra/config.js'
 import { byteTmuxName } from '../shared/constants.js'
 import { readMainRecord } from '../infra/main-record.js'
 import { tmuxSync } from '../infra/tmux.js'
+import { exactTarget } from '../infra/tmux-target.js'
 import { claudeEngine } from './engine-instances.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 import { nowMs } from '../shared/clock.js'
@@ -32,7 +33,7 @@ export function mainContext(): string | null {
 /** When the byte's tmux session started, in ms; undefined if tmux won't say. */
 export function mainCreatedAt(): number | undefined {
   try {
-    const sec = Number(tmuxSync(['display-message', '-p', '-t', mainTmux(), '#{session_created}']))
+    const sec = Number(tmuxSync(['display-message', '-p', '-t', exactTarget(mainTmux()), '#{session_created}']))
     if (sec > 0) return sec * 1000
   } catch {}
   return undefined

@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'fs'
 import { join } from 'path'
 import { execFileSync, spawnSync } from 'child_process'
 import assert from 'assert/strict'
+import { exactTarget } from '../infra/tmux-target.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 import type { CodexConn } from '../engines/codex-engine.js'
 // Opt-in acceptance test: real app-server processes and two short model turns.
@@ -67,13 +68,13 @@ try {
  const identity = { homeName: info.codexHomeName!, threadId: info.codexThreadId! }
  assert(info.sessionMetadata!.model !== 'codex-default')
  console.log('PASS spawn:', info.sessionMetadata!.model)
- execFileSync('tmux', ['kill-session', '-t', parent.name])
+ execFileSync('tmux', ['kill-session', '-t', exactTarget(parent.name)])
  await handleResumeIntercept(msg(parent.threadId))
  assert.equal(registry.getByThread(parent.threadId), parent.sessionId)
  assert.equal(starts.length, 1)
- execFileSync('tmux', ['has-session', '-t', parent.name])
+ execFileSync('tmux', ['has-session', '-t', exactTarget(parent.name)])
  console.log('PASS missing UI resume repairs same runtime without another turn')
- execFileSync('tmux', ['kill-session', '-t', parent.name])
+ execFileSync('tmux', ['kill-session', '-t', exactTarget(parent.name)])
  await handleRespawnIntercept(msg(parent.threadId))
  assert.equal(starts.length, 1)
  assert(sent.some(s => s.includes('live session')))

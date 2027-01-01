@@ -21,7 +21,8 @@ import { removeLaunchFiles } from '../launch-files.js'
 import { INBOX_DIR, SOCK_PATH, STATE_DIR, STATE_WRITABLE } from '../state-dir.js'
 import { discardInboxFiles, prepareConfinedInbox, writeInboxFile } from '../confined-inbox.js'
 import { spillIfLong } from '../quiet-send.js'
-import { exactSession, tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut, exactSessionPane } from '../tmux.js'
+import { tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut } from '../tmux.js'
+import { exactTarget } from '../tmux-target.js'
 import {
   adoptedKeepReason, checkUnpushedCommits, claimUsesWorktree, cleanScratchWorktrees, createWorktree, destroyWorktree,
   linkedWorktreeAt, processCwds, reattachWorktree, removeAdoptedWorktree, sessionScratchpads, staleReason, workAtRisk,
@@ -47,9 +48,6 @@ export const keyTiming = { settleMs: 250 }
 export const localTimeouts = { interactMs: INTERACT_TIMEOUT_MS, killMs: KILL_TIMEOUT_MS }
 
 const run = (args: string[]): Promise<string> => tmuxAsync(args, localTimeouts.interactMs)
-
-/** What tmux is given for a pane: it matches a bare session name by prefix too. */
-const tmuxTarget = (t: PaneTarget): string => (t.exact ? exactSessionPane(t.tmuxName) + (t.window ?? '') : paneName(t))
 
 export type LocalHostOptions = {
   stateDir?: string
@@ -237,7 +235,7 @@ export class LocalHost implements Host {
     const collected = await collectClaudeStatus(
       snap.roots,
       this.configDirSource(),
-      tmuxName => tmuxAsync(['capture-pane', '-t', exactSessionPane(tmuxName), '-p'], 2_000),
+      tmuxName => tmuxAsync(['capture-pane', '-t', exactTarget(tmuxName), '-p'], 2_000),
       this.lastSnapshot?.claudeStatus,
       prevActivities,
     )
@@ -274,7 +272,7 @@ export class LocalHost implements Host {
    */
   async stop(tmuxName: string): Promise<StopOutcome> {
     try {
-      await tmuxAsync(['kill-session', '-t', exactSession(tmuxName)], localTimeouts.killMs)
+      await tmuxAsync(['kill-session', '-t', exactTarget(tmuxName)], localTimeouts.killMs)
       this.forgetHydraSession(tmuxName)
       return 'stopped'
     } catch (err) {
@@ -323,9 +321,9 @@ export class LocalHost implements Host {
 
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
   screen(target: PaneTarget, opts: ScreenOpts = {}): Promise<string> {
-    const pane = tmuxTarget(target)
+    const exactPane = exactTarget(paneName(target))
     return tmuxAsync(
-      ['capture-pane', '-t', pane, ...(opts.ansi ? ['-e'] : []), '-p', ...(opts.joinWrapped ? ['-J'] : []), ...(opts.lines ? ['-S', `-${opts.lines}`] : [])],
+      ['capture-pane', '-t', exactPane, ...(opts.ansi ? ['-e'] : []), '-p', ...(opts.joinWrapped ? ['-J'] : []), ...(opts.lines ? ['-S', `-${opts.lines}`] : [])],
       SCREEN_TIMEOUT_MS,
     )
   }
@@ -335,12 +333,12 @@ export class LocalHost implements Host {
    * `interrupt` goes at once. Rejects when tmux fails or does not answer in 3 s, or when a pinned pane was replaced.
    */
   interact(target: PaneTarget, action: LocalInteractAction): Promise<void> {
-    const queue = paneName(target), pane = tmuxTarget(target)
-    if (action.kind === 'interrupt') return this.panes.submit(queue, 'interrupt', () => run(['send-keys', '-t', pane, 'Escape']).then(() => {}))
+    const queue = paneName(target), exactPane = exactTarget(paneName(target))
+    if (action.kind === 'interrupt') return this.panes.submit(queue, 'interrupt', () => run(['send-keys', '-t', exactPane, 'Escape']).then(() => {}))
     return this.panes.submit(queue, action.kind === 'literal' && !action.pinned ? 'pair' : 'queued', async () => {
       // `exact` is the web page's write. A pane scrolled back (tmux copy mode) takes keys as tmux commands, so it is left first.
-      if (target.exact) await run(['copy-mode', '-q', '-t', pane])
-      await perform(pane, action)
+      if (target.exact) await run(['copy-mode', '-q', '-t', exactPane])
+      await perform(exactPane, action)
     })
   }
 }
@@ -510,10 +508,10 @@ const taskAnswers: { [K in HostTask['kind']]: (task: Extract<HostTask, { kind: K
   },
 }
 
-async function perform(pane: string, action: Exclude<LocalInteractAction, { kind: 'interrupt' }>): Promise<void> {
+async function perform(exactPane: string, action: Exclude<LocalInteractAction, { kind: 'interrupt' }>): Promise<void> {
   switch (action.kind) {
     case 'keys':
-      await run(['send-keys', '-t', pane, ...action.keys])
+      await run(['send-keys', '-t', exactPane, ...action.keys])
       return
     case 'paste': {
       // tmux refuses a command line past about 16 KB, so the text reaches the buffer by file (private to this call).
@@ -525,7 +523,7 @@ async function perform(pane: string, action: Exclude<LocalInteractAction, { kind
         await run(['load-buffer', '-b', buffer, file])
       } finally { await rm(dir, { recursive: true, force: true }) }
       // -d deletes the buffer only after a successful paste, so a failed paste removes it here.
-      try { await run(['paste-buffer', '-p', '-d', '-b', buffer, '-t', pane]) } catch (err) {
+      try { await run(['paste-buffer', '-p', '-d', '-b', buffer, '-t', exactPane]) } catch (err) {
         await run(['delete-buffer', '-b', buffer]).catch(() => {})
         throw err
       }
@@ -534,33 +532,33 @@ async function perform(pane: string, action: Exclude<LocalInteractAction, { kind
     case 'literal': {
       const trailingKey = action.trailingKey ?? 'Enter'
       if (!action.pinned) {
-        await run(['send-keys', '-t', pane, '-l', action.text])
-        await run(['send-keys', '-t', pane, trailingKey])
+        await run(['send-keys', '-t', exactPane, '-l', action.text])
+        await run(['send-keys', '-t', exactPane, trailingKey])
         return
       }
       // Window names can be reused during surface repair. Pin both the pane and its process so neither a replacement nor a
       // respawn receives this action's remainder.
-      const pinned = await paneIdentity(pane)
-      await action.pinned.ready(pinned.id)
+      const pinned = await paneIdentity(exactPane)
+      await action.pinned.ready(pinned.paneId)
       await assertSamePane(pinned)
-      await run(['send-keys', '-t', pinned.id, '-l', action.text])
+      await run(['send-keys', '-t', pinned.paneId, '-l', action.text])
       await Bun.sleep(keyTiming.settleMs)
       await assertSamePane(pinned)
-      await run(['send-keys', '-t', pinned.id, trailingKey])
+      await run(['send-keys', '-t', pinned.paneId, trailingKey])
     }
   }
 }
 
-async function paneIdentity(target: string): Promise<{ id: string; pid: string }> {
-  const stdout = await run(['display-message', '-p', '-t', target, '#{pane_id} #{pane_pid} #{pane_dead}'])
+async function paneIdentity(exactPane: string): Promise<{ paneId: string; pid: string }> {
+  const stdout = await run(['display-message', '-p', '-t', exactPane, '#{pane_id} #{pane_pid} #{pane_dead}'])
   const match = /^(%\d+) (\d+) 0$/.exec(stdout.trim())
-  if (!match) throw new Error(`Codex key target is unavailable: ${target}`)
-  return { id: match[1]!, pid: match[2]! }
+  if (!match) throw new Error(`Codex key target is unavailable: ${exactPane}`)
+  return { paneId: match[1]!, pid: match[2]! }
 }
 
-async function assertSamePane(pane: { id: string; pid: string }): Promise<void> {
-  const current = await paneIdentity(pane.id)
-  if (current.id !== pane.id || current.pid !== pane.pid) {
+async function assertSamePane(pane: { paneId: string; pid: string }): Promise<void> {
+  const current = await paneIdentity(pane.paneId)
+  if (current.paneId !== pane.paneId || current.pid !== pane.pid) {
     throw new Error('Codex key target changed during submission; remaining keys were not sent')
   }
 }

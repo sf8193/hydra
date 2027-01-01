@@ -103,7 +103,7 @@ describe('G1: killSession discovers a missing Claude id', () => {
     const info = seed('claude')
     await killSession(info, 'session ended')
 
-    expect(listPanes()).toEqual([`list-panes -t ${info.tmuxName} -F #{pane_pid}`])
+    expect(listPanes()).toEqual([`list-panes -t =${info.tmuxName}: -F #{pane_pid}`])
     const c = tmux.calls()
     expect(c.findIndex(x => x.startsWith('list-panes'))).toBeLessThan(c.findIndex(x => x.startsWith('kill-session')))
     expect(info.claudeSessionId).toBe(SID)
@@ -148,7 +148,7 @@ describe('G2: handleForkIntercept discovers only for Claude→Claude', () => {
     const info = seed('claude')
     await handleForkIntercept(forkMsg(info), undefined, undefined, { engine: 'claude' })
 
-    expect(listPanes()).toEqual([`list-panes -t ${info.tmuxName} -F #{pane_pid}`])
+    expect(listPanes()).toEqual([`list-panes -t =${info.tmuxName}: -F #{pane_pid}`])
     expect(info.claudeSessionId).toBe(SID)
     expect(registryPersists).toBe(1)
     expect(sent.some(t => t.includes('Cannot fork'))).toBe(true)
@@ -293,7 +293,7 @@ describe('killSession keepRecord: ended the way a crash leaves it', () => {
     killTiming.deferredKillMs = 20
     try {
       await killSession(info, 'idle 7d, ended', { keepRecord: true })
-      const killCount = () => tmux.calls().filter(c => c === `kill-session -t =${info.tmuxName}`).length
+      const killCount = () => tmux.calls().filter(c => c === `kill-session -t =${info.tmuxName}:`).length
       for (let i = 0; i < 100 && killCount() < 2; i++) await Bun.sleep(10)
       expect(killCount()).toBe(2)
     } finally { killTiming.deferredKillMs = saved }

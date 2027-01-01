@@ -6,6 +6,7 @@
 
 import { execFileSync, execFile } from 'child_process'
 import { NEW_SESSION_TIMEOUT_MS, TmuxEnvSweepError, tmuxNewSession } from './tmux-session.js'
+import { exactTarget } from './tmux-target.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { nowMs } from '../shared/clock.js'
 import { metered } from '../shared/loop-watch.js'
@@ -102,15 +103,10 @@ const exitedWithStatus = (err: unknown): boolean => typeof (err as { status?: un
 /** tmux answered and said no, whether it ran synchronously (`status`) or not (`code`). */
 export const tmuxExitedWithStatus = (err: unknown): boolean => exitedWithStatus(err) || typeof (err as { code?: unknown }).code === 'number'
 
-// A session named exactly this: a bare `-t name` also matches a session whose name only starts with it.
-// display-message needs the trailing colon; `-t =name` there prints nothing, even for no such session.
-export const exactSession = (name: string) => `=${name}`
-export const exactSessionPane = (name: string) => `=${name}:`
-
 /** A session as tmux reports it: `dead` only when tmux answered that it isn't there (see tmuxSync's `ignoreHold`). */
 export function tmuxSessionState(name: string, opts: { ignoreHold?: boolean } = {}): 'alive' | 'dead' | 'not responding' {
   try {
-    tmuxSync(['has-session', '-t', exactSession(name)], opts)
+    tmuxSync(['has-session', '-t', exactTarget(name)], opts)
     return 'alive'
   } catch (err) {
     return exitedWithStatus(err) ? 'dead' : 'not responding'
@@ -142,7 +138,7 @@ export function tmuxCreateSession(name: string, args: string[], opts?: Parameter
   } catch (err) {
     if (err instanceof TmuxEnvSweepError || !tmuxTimedOut(err)) throw err
     if (createdSince(name, since)) return 'alive'
-    try { tmuxSync(['kill-session', '-t', exactSession(name)]) } catch {}
+    try { tmuxSync(['kill-session', '-t', exactTarget(name)]) } catch {}
     throw err
   }
   return tmuxLiveness(name, { ignoreHold: true })
@@ -151,7 +147,7 @@ export function tmuxCreateSession(name: string, args: string[], opts?: Parameter
 /** tmux made a session of exactly this name at `epochSec` or later. False if tmux can't say. */
 function createdSince(name: string, epochSec: number): boolean {
   try {
-    return Number(tmuxSync(['display-message', '-p', '-t', exactSessionPane(name), '#{session_created}'], { ignoreHold: true }).trim()) >= epochSec
+    return Number(tmuxSync(['display-message', '-p', '-t', exactTarget(name), '#{session_created}'], { ignoreHold: true }).trim()) >= epochSec
   } catch { return false }
 }
 
@@ -180,20 +176,19 @@ export function renderPaneScreenshot(ansi: string, outPath: string): void {
   execFileSync('freeze', ['-o', outPath, '--language', 'bash'], { input: ansi, stdio: 'pipe', timeout: 10_000, killSignal: 'SIGKILL' })
 }
 
-const windowActivityArgs = (target: string) => ['display-message', '-t', target, '-p', '#{window_activity}']
+const windowActivityArgs = (target: string) => ['display-message', '-t', exactTarget(target), '-p', '#{window_activity}']
 
-/** tmux window_activity (epoch seconds) of a target; 0 if unparsable. Throws if tmux fails. */
+/** tmux window_activity (epoch seconds) of a target. Throws if tmux fails, or answers with no time, which is how it answers for a session that is not there. */
 export function tmuxWindowActivity(target: string): number {
-  return parseInt(tmuxSync(windowActivityArgs(target)).trim()) || 0
+  const epoch = parseInt(tmuxSync(windowActivityArgs(target)).trim(), 10)
+  if (isNaN(epoch)) throw new Error(`tmux gave no window activity for ${target}`)
+  return epoch
 }
 
 // window_activity epoch (seconds) of a tmux target, or null when tmux could not answer (error,
 // timeout, unparsable). Callers decide what "unknown" means.
 function windowActivitySync(name: string): number | null {
-  try {
-    const epoch = parseInt(tmuxSync(windowActivityArgs(name)).trim(), 10)
-    return isNaN(epoch) ? null : epoch
-  } catch { return null }
+  try { return tmuxWindowActivity(name) } catch { return null }
 }
 
 /**

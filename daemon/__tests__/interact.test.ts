@@ -24,7 +24,7 @@ if ($ARGV[0] eq 'load-buffer') { select(undef, undef, undef, 0.15); system('cp',
 if ($ARGV[0] eq 'paste-buffer') { select(undef, undef, undef, 0.15); system("cat '${dir}/buf-$ARGV[4]' >> '${dir}/pane-$ARGV[6]'"); }
 select(undef, undef, undef, 0.3) if grep { $_ eq 'SLOW' } @ARGV;
 print "%1 100 0\\n" if $ARGV[0] eq 'display-message';
-exec 'sleep', '5' if grep { $_ eq 'hang' } @ARGV;
+exec 'sleep', '5' if grep { $_ eq '=hang:' } @ARGV;
 `)
   chmodSync(join(dir, 'tmux'), 0o755)
   process.env.PATH = `${dir}:${savedPath}`
@@ -38,8 +38,8 @@ test('a paste of any length reaches the named pane through a buffer and a file t
   const [load, paste] = calls()
   expect(load!.slice(0, 2)).toEqual(['load-buffer', '-b'])
   expect(paste!.slice(0, 4)).toEqual(['paste-buffer', '-p', '-d', '-b'])
-  expect(paste!.slice(5)).toEqual(['-t', 's:w'])
-  expect(paneLog('s:w')).toBe('x'.repeat(40_000))
+  expect(paste!.slice(5)).toEqual(['-t', '=s:w'])
+  expect(paneLog('=s:w')).toBe('x'.repeat(40_000))
   expect(existsSync(load![3]!)).toBe(false)
 })
 
@@ -55,7 +55,7 @@ test('two concurrent pastes to two panes each reach their own pane', async () =>
     host.interact({ tmuxName: 'one' }, { kind: 'paste', text: 'ONE' }),
     host.interact({ tmuxName: 'two' }, { kind: 'paste', text: 'TWO' }),
   ])
-  expect([paneLog('one'), paneLog('two')]).toEqual(['ONE', 'TWO'])
+  expect([paneLog('=one:'), paneLog('=two:')]).toEqual(['ONE', 'TWO'])
 })
 
 test('two typed messages to one pane never interleave, and an interrupt does not wait behind them', async () => {
@@ -63,12 +63,12 @@ test('two typed messages to one pane never interleave, and an interrupt does not
   const held = new Promise<void>(r => { release = r })
   const first = host.interact({ tmuxName: 'p' }, { kind: 'literal', text: 'A', pinned: { ready: () => held } })
   await host.interact({ tmuxName: 'p' }, { kind: 'interrupt' })
-  expect(calls().filter(c => c[0] === 'send-keys')).toEqual([['send-keys', '-t', 'p', 'Escape']])
+  expect(calls().filter(c => c[0] === 'send-keys')).toEqual([['send-keys', '-t', '=p:', 'Escape']])
   release()
   const second = host.interact({ tmuxName: 'p' }, { kind: 'literal', text: 'B', trailingKey: 'Tab' })
   await Promise.all([first, second])
   // The pinned text and its Enter go to the pane id the pin found, never the window name; unpinned sends go to the name.
-  expect(calls().filter(c => c[0] === 'send-keys').map(c => c.slice(2))).toEqual([['p', 'Escape'], ['%1', '-l', 'A'], ['%1', 'Enter'], ['p', '-l', 'B'], ['p', 'Tab']])
+  expect(calls().filter(c => c[0] === 'send-keys').map(c => c.slice(2))).toEqual([['=p:', 'Escape'], ['%1', '-l', 'A'], ['%1', 'Enter'], ['=p:', '-l', 'B'], ['=p:', 'Tab']])
 })
 
 test('an interrupt does not land between a typed message and its Enter', async () => {
@@ -76,7 +76,7 @@ test('an interrupt does not land between a typed message and its Enter', async (
   await Bun.sleep(100)
   await host.interact({ tmuxName: 'p' }, { kind: 'interrupt' })
   await sending
-  expect(calls().filter(c => c[0] === 'send-keys').map(c => c.slice(2))).toEqual([['p', '-l', 'SLOW'], ['p', 'Enter'], ['p', 'Escape']])
+  expect(calls().filter(c => c[0] === 'send-keys').map(c => c.slice(2))).toEqual([['=p:', '-l', 'SLOW'], ['=p:', 'Enter'], ['=p:', 'Escape']])
 })
 
 test('a tmux that does not answer is a failed send within the bound, not a hang', async () => {

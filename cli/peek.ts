@@ -1,5 +1,6 @@
 import { execSync } from 'child_process'
 import { tmuxNewSession } from '../infra/tmux-session.js'
+import { exactTarget } from '../infra/tmux-target.js'
 import { randomUUID } from 'crypto'
 import { resolveSocket, sendRequest, shq, tmuxExists, tmuxKill } from './helpers.js'
 import type { CLIRequest, CLIResponseView } from '../shared/cli-protocol.js'
@@ -44,17 +45,16 @@ function attachSession(session: SessionEntry): void {
     console.error(`error: tmux session "${session.name}" not found`)
     peekIO.exit(1)
   }
-  const target = session.tmuxTarget ?? session.name
-  try { tmux(`tmux select-window -t ${shq(target)}`) } catch {}
+  try { tmux(`tmux select-window -t ${shq(exactTarget(session.tmuxTarget ?? session.name))}`) } catch {}
   console.log(`\x1b[2m(detach: ctrl+b d)\x1b[0m`)
   try {
-    peekIO.execSync(`tmux attach-session -t ${shq(session.name)}`, { stdio: 'inherit' })
+    peekIO.execSync(`tmux attach-session -t ${shq(exactTarget(session.name))}`, { stdio: 'inherit' })
   } catch {}
 }
 
 function buildPeekSession(sessions: SessionEntry[]): void {
   const peekName = 'hydra-peek'
-  const p = shq(peekName)
+  const exactPeek = (window = '') => shq(exactTarget(`${peekName}:${window}`))
 
   // Kill existing peek session
   peekIO.tmuxKill(peekName)
@@ -63,22 +63,22 @@ function buildPeekSession(sessions: SessionEntry[]): void {
 
   // Create peek session and set window-size so linked windows expand to peek's terminal size
   peekIO.tmuxNewSession(['-d', '-s', peekName])
-  tmux(`tmux set-option -t ${p} window-size largest`)
+  tmux(`tmux set-option -t ${exactPeek()} window-size largest`)
 
   // Link each session's window, tracking which ones succeed and their tmux window index
   const linked: Array<{ session: SessionEntry; windowIndex: string }> = []
   for (const s of sessions) {
     if (!peekIO.tmuxExists(s.name)) continue
     try {
-      tmux(`tmux link-window -s ${shq(s.tmuxTarget ?? `${s.name}:0`)} -t ${p}`)
-      const idx = tmuxRead(`tmux list-windows -t ${p} -F '#{window_index}' | tail -1`)
+      tmux(`tmux link-window -s ${shq(exactTarget(s.tmuxTarget ?? `${s.name}:0`))} -t ${exactPeek()}`)
+      const idx = tmuxRead(`tmux list-windows -t ${exactPeek()} -F '#{window_index}' | tail -1`)
       linked.push({ session: s, windowIndex: idx })
     } catch {}
   }
 
   // Remove the empty initial window (only if we linked at least one)
   if (linked.length > 0) {
-    try { tmux(`tmux kill-window -t ${p}:0`) } catch {}
+    try { tmux(`tmux kill-window -t ${exactPeek('0')}`) } catch {}
   }
 
   if (linked.length === 0) {
@@ -89,27 +89,27 @@ function buildPeekSession(sessions: SessionEntry[]): void {
 
   // Rename windows using the tracked indices (avoids index/name mismatch)
   for (const { session, windowIndex } of linked) {
-    try { tmux(`tmux rename-window -t ${p}:${windowIndex} ${shq(windowName(session))}`) } catch {}
+    try { tmux(`tmux rename-window -t ${exactPeek(windowIndex)} ${shq(windowName(session))}`) } catch {}
   }
 
-  tmux(`tmux set-option -t ${p} allow-rename off`)
+  tmux(`tmux set-option -t ${exactPeek()} allow-rename off`)
 
   // Set window-size largest on source sessions so shared windows expand
   for (const { session } of linked) {
-    try { tmux(`tmux set-option -t ${shq(session.name)} window-size largest`) } catch {}
+    try { tmux(`tmux set-option -t ${shq(exactTarget(session.name))} window-size largest`) } catch {}
   }
 
   // Custom status bar
-  tmux(`tmux set-option -t ${p} status-style 'bg=colour235,fg=colour248'`)
-  tmux(`tmux set-option -t ${p} status-left '#[fg=colour16,bg=colour214,bold] PEEK #[default] '`)
-  tmux(`tmux set-option -t ${p} status-left-length 10`)
-  tmux(`tmux set-option -t ${p} status-right ' #[fg=colour248]n/p:switch  w:list  d:exit '`)
-  tmux(`tmux set-option -t ${p} status-right-length 30`)
-  tmux(`tmux set-option -t ${p} window-status-format ' #[fg=colour248]#W '`)
-  tmux(`tmux set-option -t ${p} window-status-current-format ' #[fg=colour214,bold]#W '`)
+  tmux(`tmux set-option -t ${exactPeek()} status-style 'bg=colour235,fg=colour248'`)
+  tmux(`tmux set-option -t ${exactPeek()} status-left '#[fg=colour16,bg=colour214,bold] PEEK #[default] '`)
+  tmux(`tmux set-option -t ${exactPeek()} status-left-length 10`)
+  tmux(`tmux set-option -t ${exactPeek()} status-right ' #[fg=colour248]n/p:switch  w:list  d:exit '`)
+  tmux(`tmux set-option -t ${exactPeek()} status-right-length 30`)
+  tmux(`tmux set-option -t ${exactPeek()} window-status-format ' #[fg=colour248]#W '`)
+  tmux(`tmux set-option -t ${exactPeek()} window-status-current-format ' #[fg=colour214,bold]#W '`)
 
   // Select first window (most recently active)
-  tmux(`tmux select-window -t ${p}:${linked[0].windowIndex}`)
+  tmux(`tmux select-window -t ${exactPeek(linked[0].windowIndex)}`)
 
   // Attach and open chooser (filtered to only peek windows)
   // Not using -r (read-only) because it blocks all keybindings including ctrl+b n/p navigation.
@@ -117,12 +117,12 @@ function buildPeekSession(sessions: SessionEntry[]): void {
   // from the peek client has no effect on agent behavior.
   console.log(`\x1b[2m(${linked.length} sessions · sorted by most recent)\x1b[0m`)
   try {
-    peekIO.execSync(`tmux attach-session -t ${p} \\; choose-tree -wf '#{==:#{session_name},hydra-peek}'`, { stdio: 'inherit' })
+    peekIO.execSync(`tmux attach-session -t ${exactPeek()} \\; choose-tree -wf '#{==:#{session_name},hydra-peek}'`, { stdio: 'inherit' })
   } catch (err) {
     process.stderr.write(`peek: attach failed: ${err instanceof Error ? err.message : String(err)}\n`)
   } finally {
     for (const { session } of linked) {
-      try { tmux(`tmux set-option -u -t ${shq(session.name)} window-size`) } catch {}
+      try { tmux(`tmux set-option -u -t ${shq(exactTarget(session.name))} window-size`) } catch {}
     }
     peekIO.tmuxKill(peekName)
   }

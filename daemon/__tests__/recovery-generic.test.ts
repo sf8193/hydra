@@ -17,7 +17,7 @@ import { STATE_DIR } from '../../infra/config.js'
 import { _reloadSpecialists } from '../../sessions/specialists.js'
 import { rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
+import { namedBy, withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
 
 let fake: FakeTmux
@@ -108,7 +108,7 @@ function autoRecoverEnv() {
     lines: () => lines.filter(l => l.includes('auto-recover')), armed,
     /** tmux times out for the names in `slow`, and says "no such session" for the rest. */
     tmux: (slow: string[]) => _setTmuxForTesting({ exec: ((_f: string, args: string[]) => {
-      throw Object.assign(new Error('tmux'), slow.includes(args[2]!.replace(/^=/, '')) ? { code: 'ETIMEDOUT' } : { status: 1 })
+      throw Object.assign(new Error('tmux'), slow.includes(namedBy(args[2])!) ? { code: 'ETIMEDOUT' } : { status: 1 })
     }) as any }),
     done: () => {
       _setTmuxForTesting()

@@ -62,14 +62,14 @@ test('peek with a hung tmux reports the failed capture, not an empty pane', asyn
 test("peek reads the surface's own window, so a Codex session shows its chat pane", async () => {
   threadSession('scr:hydra-chat'); tmux.alive('scr'); tmux.pane('scr:hydra-chat', 'codex chat\n')
   await peek()
-  expect(tmux.calls().some(c => c.startsWith('capture-pane -t scr:hydra-chat '))).toBe(true)
-  expect(tmux.calls().some(c => c.startsWith('capture-pane -t scr '))).toBe(false)
+  expect(tmux.calls().some(c => c.startsWith('capture-pane -t =scr:hydra-chat '))).toBe(true)
+  expect(tmux.calls().some(c => c.startsWith('capture-pane -t =scr: '))).toBe(false)
 })
 
 test('the pane probe reads a hung tmux as null and a live pane as trimmed, joined-wrapped scrollback', async () => {
   tmux.pane('scr', 'login\n\n')
   expect(await paneProbeSeams.capturePaneTail('scr', 30)).toBe('login')
-  expect(tmux.calls().some(c => /^capture-pane -t scr .*-J .*-S -30$/.test(c))).toBe(true)
+  expect(tmux.calls().some(c => /^capture-pane -t =scr: .*-J .*-S -30$/.test(c))).toBe(true)
   tmux.hang()
   expect(await paneProbeSeams.capturePaneTail('scr', 30)).toBeNull()
 })
@@ -78,7 +78,7 @@ test('the reply guard relays a live pane as text, and a hung tmux sends nothing 
   tmux.pane('main', 'stuck on a prompt\n')
   await mainSilent()
   expect(sent.some(t => t.includes('stuck on a prompt'))).toBe(true)
-  expect(tmux.calls().some(c => /^capture-pane -t main -p -S -50$/.test(c))).toBe(true)
+  expect(tmux.calls().some(c => /^capture-pane -t =main: -p -S -50$/.test(c))).toBe(true)
 
   sent.length = 0; _resetReplyGuardForTesting(); tmux.hang()
   await mainSilent()
@@ -89,11 +89,11 @@ test('a screenshot is made from the pane with its colors: -e reaches the capture
   freeze = true; tmux.alive('scr'); tmux.pane('scr', 'x\n')
   threadSession('scr')
   await peek()
-  expect(tmux.calls().some(c => /^capture-pane -t scr -e /.test(c))).toBe(true)
+  expect(tmux.calls().some(c => /^capture-pane -t =scr: -e /.test(c))).toBe(true)
 
   tmux.pane('main', 'y\n')
   await mainSilent()
-  expect(tmux.calls().some(c => /^capture-pane -t main -e /.test(c))).toBe(true)
+  expect(tmux.calls().some(c => /^capture-pane -t =main: -e /.test(c))).toBe(true)
 })
 
 test('a hold started by a sync read does not refuse a pane read: the probe keeps seeing the pane', async () => {

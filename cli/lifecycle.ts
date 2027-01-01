@@ -14,6 +14,7 @@ import { installCLILink, launchConfig, linuxToolIssue } from './launch-tools.js'
 import { restartRefusedBy } from './restart-guard.js'
 import { CLAUDE_OAUTH_TOKEN_VAR, isKnownModel } from '../shared/constants.js'
 import { claudeSignInSync, describeSignIn } from '../infra/claude-signin.js'
+import { exactTarget } from '../infra/tmux-target.js'
 import { byteAuthExport, mainSignInVerdict, signInReport } from './main-signin.js'
 import { ensureBridgePlugin } from './init-claude.js'
 import { FALLBACK_TOKEN_VAR } from '../shared/claude-signin.js'
@@ -351,7 +352,7 @@ async function validateModuleGraph(cfg: HydraConfig): Promise<{ ok: boolean; err
     if (!socketReady) {
       let paneOutput = ''
       try {
-        paneOutput = execFileSync('tmux', ['capture-pane', '-t', probeTmux, '-p'],
+        paneOutput = execFileSync('tmux', ['capture-pane', '-t', exactTarget(probeTmux), '-p'],
           { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
       } catch {}
       const lastLine = paneOutput.split('\n').filter(l => l.trim()).pop() ?? 'probe failed to start'

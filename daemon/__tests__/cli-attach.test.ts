@@ -1,6 +1,6 @@
 // Z1: `hydra attach <name>` end to end. The real CLI runs as a subprocess against
 // a unix socket served by the real handleCLIRequest; tmux is the fake shim, which
-// logs `attach -t <target>` instead of attaching.
+// logs `attach-session -t <target>` instead of attaching.
 
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
@@ -65,7 +65,7 @@ describe('hydra attach (Z1)', () => {
   test('claude session → tmux attach to its session', async () => {
     const name = seed('claude'); fake.alive(name)
     const r = await attach(name)
-    expect(r.attached).toEqual([`attach -t ${name}`])
+    expect(r.attached).toEqual([`attach-session -t =${name}:`])
     expect(r.code).toBe(0)
   })
 
@@ -74,7 +74,7 @@ describe('hydra attach (Z1)', () => {
   test('codex session → tmux attach to its hydra-chat window', async () => {
     const name = seed('codex', { codexThreadId: 'T-z1', adapter: codexAdapter(true) }); fake.alive(name)
     const r = await attach(name)
-    expect(r.attached).toEqual([`attach -t ${name}:hydra-chat`])
+    expect(r.attached).toEqual([`attach-session -t =${name}:hydra-chat`])
     expect(r.code).toBe(0)
   })
 
@@ -119,7 +119,7 @@ describe('hydra attach (Z1)', () => {
       const r = await attach(name, `${bin}:${process.env.PATH}`)
       expect(r.code).toBe(0)
       expect(r.attached).toEqual([])
-      expect((await Bun.file(out).text()).trim().split('\n')).toEqual(['-t', '-o', 'StrictHostKeyChecking=yes', '--', 'u@mini2', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', 'tmux', 'attach', '-t', `'${name}'`])
+      expect((await Bun.file(out).text()).trim().split('\n')).toEqual(['-t', '-o', 'StrictHostKeyChecking=yes', '--', 'u@mini2', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', 'tmux', 'attach-session', '-t', `'=${name}:'`])
     } finally { hosts.configure([]) }
   }, 15000)
 
@@ -155,6 +155,6 @@ describe('hydra attach (Z1)', () => {
 
   // Regression: the far login shell re-reads the attach command line, so a tmux name is quoted, not trusted to be tame.
   test('attachArgv quotes the tmux name for the far shell', () => {
-    expect(attachArgv('u@h', "a b;c'd").at(-1)).toBe(`'a b;c'\\''d'`)
+    expect(attachArgv('u@h', "a b;c'd").at(-1)).toBe(`'=a b;c'\\''d:'`)
   })
 })

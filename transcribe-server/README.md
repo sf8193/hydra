@@ -50,7 +50,7 @@ Supervision details:
 - **A crashed server parks instead of exiting** (bad port, missing ffmpeg,
   failed model download): the session stays alive showing the error, so the
   watchdog can't respawn-with-model-load every 120s. Fix the cause, then
-  `tmux kill-session -t hydra-transcribe` to let it restart.
+  `tmux kill-session -t '=hydra-transcribe:'` to let it restart.
 - **The mock backend is never auto-supervised** — it runs manually (or with an
   explicit `HYDRA_TRANSCRIBE_AUTOSTART=1`), so leftover test config can't keep
   canned transcripts flowing into real messages.

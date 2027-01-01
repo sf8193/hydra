@@ -7,6 +7,7 @@ import { execSync, execFileSync } from 'child_process'
 import { engineOfModel, mainDefaultModel, resolveLaunchModel, TRANSCRIBE_TMUX, byteTmuxName, claudeConfigDir, platformStateDir } from '../shared/constants.js'
 import { captureSpawnVars, withRaisedFdLimit } from '../shared/spawn-env.js'
 import { tmuxNewSession } from '../infra/tmux-session.js'
+import { exactTarget } from '../infra/tmux-target.js'
 import { callerClaim } from '../shared/caller.js'
 import { parseCLIResponse, type HeldEntry, type CLIRequest, type CLIRequestFor, type CLIResponse, type CLIResponseView } from '../shared/cli-protocol.js'
 import { scrubTokenVarsInFile } from '../infra/token-vars-file.js'
@@ -202,13 +203,13 @@ function execEnv(): Record<string, string | undefined> {
 
 export function tmuxExists(name: string): boolean {
   try {
-    execFileSync('tmux', ['has-session', '-t', name], { stdio: 'pipe', env: execEnv() })
+    execFileSync('tmux', ['has-session', '-t', exactTarget(name)], { stdio: 'pipe', env: execEnv() })
     return true
   } catch { return false }
 }
 
 export function tmuxKill(name: string): void {
-  try { execFileSync('tmux', ['kill-session', '-t', name], { stdio: 'pipe', env: execEnv() }) } catch {}
+  try { execFileSync('tmux', ['kill-session', '-t', exactTarget(name)], { stdio: 'pipe', env: execEnv() }) } catch {}
 }
 
 export function tmuxSpawn(name: string, command: string, env?: NodeJS.ProcessEnv): void {
@@ -219,15 +220,15 @@ export function tmuxSpawn(name: string, command: string, env?: NodeJS.ProcessEnv
 /** The pid of the process tmux started in session `name`'s first pane; undefined when there is no such session. */
 export function tmuxPanePid(name: string): number | undefined {
   try {
-    const out = execFileSync('tmux', ['list-panes', '-t', name, '-F', '#{pane_pid}'], { stdio: ['pipe', 'pipe', 'pipe'], encoding: 'utf-8', env: execEnv(), timeout: 5_000, killSignal: 'SIGKILL' })
+    const out = execFileSync('tmux', ['list-panes', '-t', exactTarget(name), '-F', '#{pane_pid}'], { stdio: ['pipe', 'pipe', 'pipe'], encoding: 'utf-8', env: execEnv(), timeout: 5_000, killSignal: 'SIGKILL' })
     return parseInt(out.split('\n')[0]!, 10) || undefined
   } catch { return undefined }
 }
 
 export function tmuxSessionAge(name: string): number | null {
   try {
-    const created = execFileSync('tmux', ['display-message', '-t', name, '-p', '#{session_created}'], { stdio: ['pipe', 'pipe', 'pipe'], encoding: 'utf-8', env: execEnv() }).trim()
-    return Math.floor(nowMs() / 1000) - parseInt(created)
+    const created = execFileSync('tmux', ['display-message', '-t', exactTarget(name), '-p', '#{session_created}'], { stdio: ['pipe', 'pipe', 'pipe'], encoding: 'utf-8', env: execEnv() }).trim()
+    return created ? Math.floor(nowMs() / 1000) - parseInt(created) : null
   } catch { return null }
 }
 

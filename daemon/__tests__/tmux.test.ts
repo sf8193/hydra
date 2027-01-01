@@ -79,7 +79,7 @@ describe('tmuxSync and the hold', () => {
       expect(tmuxServerState()).toBe('not responding')
       expect(() => tmuxWindowActivity('c')).toThrow('not asked')
       expect(() => tmuxSync(['show-options', '-g'])).toThrow('not asked')   // anything not listed as an act waits
-      expect(f.calls).toEqual([['has-session', '-t', '=a']])
+      expect(f.calls).toEqual([['has-session', '-t', '=a:']])
       expect(() => tmuxSync(['kill-session', '-t', 'd'])).toThrow()   // acts are still tried
       expect(f.calls).toHaveLength(2)
       hung = false
@@ -139,7 +139,7 @@ describe('tmuxSync and the hold', () => {
     try {
       expect(tmuxCreateSession('made', ['sleep 60'])).toBe('alive')
       expect(f.calls.map(c => c[0])).toEqual(['set-environment', 'new-session', 'has-session'])
-      expect(f.calls[2]).toEqual(['has-session', '-t', '=made'])
+      expect(f.calls[2]).toEqual(['has-session', '-t', '=made:'])
     } finally { f.done() }
   })
 
@@ -157,7 +157,7 @@ describe('tmuxSync and the hold', () => {
     f.clock.now = NOW_S * 1000
     try {
       expect(() => tmuxCreateSession('stale', ['sleep 60'])).toThrow('ETIMEDOUT')
-      expect(f.calls.slice(-2)).toEqual([['display-message', '-p', '-t', '=stale:', '#{session_created}'], ['kill-session', '-t', '=stale']])
+      expect(f.calls.slice(-2)).toEqual([['display-message', '-p', '-t', '=stale:', '#{session_created}'], ['kill-session', '-t', '=stale:']])
     } finally { f.done() }
   })
 

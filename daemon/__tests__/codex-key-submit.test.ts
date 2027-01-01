@@ -97,7 +97,7 @@ describe('Codex key submission', () => {
       const waiting = new Promise<void>(resolve => { release = resolve })
       const first = literal('a', '/status', { ready: () => waiting })
       await raw('b', 'Escape')
-      expect(calls().map(call => call.args[2])).toEqual(['b'])
+      expect(calls().map(call => call.args[2])).toEqual(['=b:'])
       release()
       await first
     })
@@ -153,7 +153,7 @@ describe('Codex key submission', () => {
       pane('Unrecognized dialog\n')
       const adapter = fakeCodexAdapter()
       await adapter.sendKeys({ tmuxName: 'a' } as any, 'Down Enter', { raw: true })
-      expect(calls().map(call => call.args)).toEqual([['send-keys', '-t', 'a:hydra-chat', 'Down', 'Enter']])
+      expect(calls().map(call => call.args)).toEqual([['send-keys', '-t', '=a:hydra-chat', 'Down', 'Enter']])
     })
   })
 
