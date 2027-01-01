@@ -1,3 +1,4 @@
+import { noteDeletedPost } from '../sessions/deleted-posts.js'
 import { gateway, PERMISSION_REPLY_RE } from '../infra/config.js'
 import { keepCommand } from './protocol/run-posts.js'
 import { attachmentStore, tellsSaveFailure } from './attachment-target.js'
@@ -221,6 +222,7 @@ export function bindRouter(): void {
   gateway.onThreadDelete(onThreadDeleted)
 
   gateway.onMessageDelete((messageId, threadId) => {
+    noteDeletedPost(threadId, messageId)
     const sessionId = registry.getByThread(threadId)
     if (!sessionId) return
     const info = registry.get(sessionId)

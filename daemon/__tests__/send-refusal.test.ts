@@ -409,7 +409,7 @@ describe('a send whose text links an operator message', () => {
     const FORM = 'https://discord.com/channels/@me/<chat_id>/<message_id>'
     expect(OPERATOR_QUOTE_HOWTO).toContain(FORM)
     configure(); watch()
-    const channelOf = async () => ({ messages: { fetch: async (id: string) => ({ id, author: { id: OP, username: 'op' }, content: 'ship it', attachments: { size: 0 }, createdAt: new Date('2026-12-04T06:14:00Z') }) as any } })
+    const channelOf = async () => ({ messages: { fetch: async (o: { message: string }) => ({ id: o.message, author: { id: OP, username: 'op' }, content: 'ship it', attachments: { size: 0 }, createdAt: new Date('2026-12-04T06:14:00Z') }) } }) as any
     ;(gateway as any).readLinkedMessage = (url: string, within: string) => readDiscordLink(url, within, channelOf)
     const { got, target } = seen(); const from = sender('oq-dc', { threadId: '222' })
     const link = (thread: string) => FORM.replace('<chat_id>', thread).replace('<message_id>', '444')
@@ -453,7 +453,7 @@ describe('a send whose text links an operator message', () => {
     const answered = (before: unknown[] | (() => Promise<never>), over: Record<string, unknown> = {}, byId: Record<string, unknown> = {}, older = false) => {
       reads.length = 0
       Object.assign(gateway, {
-        readLinkedMessage: async () => post('op', 'yes', 100, { authorId: OP, ...over }),
+        readLinkedMessage: async () => post('100', 'yes', 100, { authorId: OP, ...over }),
         fetchMessagesBefore: async (thread: string, id: string) => { reads.push(`before ${thread} ${id}`); return typeof before === 'function' ? before() : { messages: before, older } },
         fetchMessageById: async (thread: string, id: string) => { reads.push(`one ${thread} ${id}`); return byId[id] ?? null },
       })
@@ -475,7 +475,7 @@ describe('a send whose text links an operator message', () => {
       expect(Object.fromEntries(Object.entries(m.meta).filter(([k]) => k.startsWith('operator')))).toEqual({
         operator_id: OP, operator_quote: 'yes', operator_quote_at: '2026-12-04T06:01:40.000Z', operator_quote_context: 'May I rebase?',
       })
-      expect(reads).toEqual(['before ctx-thread op'])
+      expect(reads).toEqual(['before ctx-thread 100'])
     })
     test('nothing the sender writes supplies or changes the context', async () => {
       answered([post('2', 'May I rebase?', 90)])
@@ -488,14 +488,18 @@ describe('a send whose text links an operator message', () => {
       answered([post('3', 'May I merge?', 95)], { repliesTo: '2' })
       expect(await context()).toEqual(['yes', undefined, 'the message the operator replied to is deleted'])
     })
-    test('otherwise it is every post since the operator\'s message before, in order; a long one keeps its newest text and shows the cut', async () => {
+    test('otherwise it is every post since the operator\'s message before, in order; what is cut or not read is said, and the operator\'s own message ends the read', async () => {
       answered([post('0', 'May I merge?', 1), post('1', 'no', 2, { authorId: OP }), post('2', 'Two parts.', 80), post('3', 'May I rebase?', 81)])
       expect(await context()).toEqual(['yes', 'Two parts.\n\nMay I rebase?', undefined])
       answered([post('2', `OLDEST${'x'.repeat(7000)}`, 80), post('3', 'May I rebase?', 81)])
-      const [, long] = await context()
-      expect(long).toStartWith('…x'); expect(long).toEndWith('\n\nMay I rebase?'); expect(long).toHaveLength(6001)
+      const [, long, longMissing] = await context()
+      expect(long).toStartWith('x'); expect(long).toEndWith('\n\nMay I rebase?'); expect(long).toHaveLength(6000)
+      expect(longMissing).toBe('earlier text cut')
       answered([post('3', 'May I rebase?', 81)], {}, {}, true)
-      expect(await context()).toEqual(['yes', '…May I rebase?', undefined])
+      expect(await context()).toEqual(['yes', 'May I rebase?', 'earlier posts not read'])
+      // Older posts stand behind the operator's own message before: nothing of what this one answered is unread.
+      answered([post('1', 'no', 2, { authorId: OP }), post('3', 'May I rebase?', 81)], {}, {}, true)
+      expect(await context()).toEqual(['yes', 'May I rebase?', undefined])
     })
     test('a post edited after the operator wrote is left out and said to be, one edited before is kept, and the same second counts as after', async () => {
       const LEFT = '1 left out: edited after the operator wrote'
@@ -518,6 +522,8 @@ describe('a send whose text links an operator message', () => {
       expect(await context()).toEqual(['yes', undefined, 'nothing was posted just before the operator wrote'])
       answered([post('3', '\u200b', 90, { attachmentCount: 1 })])
       expect(await context()).toEqual(['yes', undefined, '1 left out: no text in it'])
+      answered([post('3', 'May I send this?', 90, { attachmentCount: 1 })])
+      expect(await context()).toEqual(['yes', 'May I send this?', 'the files of 1 not read'])
     })
     test('one deadline covers the links and the context: when it passes, the quote goes without its context', async () => {
       const real = AbortSignal.timeout, clock = new AbortController(), set: number[] = []

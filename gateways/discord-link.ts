@@ -1,13 +1,12 @@
-import type { Message } from 'discord.js'
-import { fetchedFromDiscord } from './discord-history.js'
+import { readDiscordMessage, type Readable } from './discord-history.js'
 import type { FetchedMessage } from './gateway.js'
 
 /** The message a Discord message link names, when it lies in `within` (a thread or channel id); undefined for any other link or a message that cannot be read. */
-export async function readDiscordLink(url: string, within: string, channelOf: (id: string) => Promise<{ messages: { fetch: (id: string) => Promise<Message> } }>): Promise<FetchedMessage | undefined> {
+export async function readDiscordLink(url: string, within: string, channelOf: (id: string) => Promise<Readable>): Promise<FetchedMessage | undefined> {
   const link = url.match(/^https:\/\/discord\.com\/channels\/(?:\d+|@me)\/(\d+)\/(\d+)$/)
   if (!link || link[1] !== within) return undefined
   try {
-    return fetchedFromDiscord(await (await channelOf(within)).messages.fetch(link[2]))
+    return await readDiscordMessage(channelOf(within), link[2]) ?? undefined
   } catch { return undefined }
 }
 

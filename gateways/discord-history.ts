@@ -12,7 +12,7 @@ const UNKNOWN_MESSAGE = 10008
 const REPLY_TYPE = 19
 
 /** What reading needs of a text channel: discord.js returns its messages newest first. */
-type Readable = { messages: {
+export type Readable = { messages: {
   fetch(opts: { limit: number; before?: string }): Promise<{ values(): IterableIterator<Message> }>
   fetch(opts: { message: string; force: true }): Promise<Message>
 } }

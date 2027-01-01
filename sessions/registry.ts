@@ -261,7 +261,7 @@ export type ThreadMetadata = {
   forkedFrom?: { thread: string; /** When the turn it was cut after ended. */ at: string }
   /** The chat ids its conversation was held under before it was moved here: its messages under them are this chat's. */
   formerThreadIds?: string[]
-  endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]; waits?: Wait[]; plan?: import('../shared/plan.js').Plan  // endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts); waits: what the thread waits for (shared/waits.ts, app/waits.ts)
+  endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]; waits?: Wait[]; deletedPosts?: string[]; plan?: import('../shared/plan.js').Plan  // deletedPosts: ids of posts deleted from it (sessions/deleted-posts.ts); endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts); waits: what the thread waits for (shared/waits.ts, app/waits.ts)
   listenOverride?: boolean
   /** The operator's move of this chat to a web-app group: a group id, or '' for none, which no rule or guess then changes. */
   group?: string

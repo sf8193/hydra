@@ -3,6 +3,7 @@ import { gateway } from '../infra/config.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { fromOperator } from '../sessions/access.js'
 import type { SessionInfo } from '../sessions/registry.js'
+import { deletedBetween } from '../sessions/deleted-posts.js'
 import { isRestrictedSession } from '../sessions/tool-surface.js'
 import { clean } from '../shared/untrusted-text.js'
 
@@ -23,33 +24,39 @@ const EDIT_MARK_STEP_MS = 1000
 type Context = { text?: string; missing?: string }
 
 /**
- * The text of the posts the operator was answering, newest kept. A session can edit its own posts, so one changed after the operator wrote is
- * left out: the operator did not answer what it says now. Text cut for length, or posts before these not read (`older`), shows as a leading `…`.
+ * The text of the posts the operator was answering, newest kept, and what of them is not in it: `gaps`, as the reader found them, and what is
+ * left out here. A session can edit its own posts, so one changed after the operator wrote is left out: the operator did not answer what it says now.
  */
-function contextOf(posts: FetchedMessage[], answer: FetchedMessage, older: boolean): Context {
+function contextOf(posts: FetchedMessage[], answer: FetchedMessage, gaps: readonly (string | false)[] = []): Context {
   const edited = posts.filter(p => p.editedAt && p.editedAt.getTime() + EDIT_MARK_STEP_MS > answer.createdAt.getTime())
-  const texts = posts.filter(p => !edited.includes(p)).map(p => clean(p.content).trim())
-  const wordless = texts.filter(t => !t).length
-  const chars = Array.from(texts.filter(Boolean).join('\n\n'))
+  const read = posts.filter(p => !edited.includes(p)).map(p => ({ text: clean(p.content).trim(), files: p.attachmentCount > 0 }))
+  const wordless = read.filter(p => !p.text).length
+  const withFiles = read.filter(p => p.text && p.files).length
+  const chars = Array.from(read.flatMap(p => p.text || []).join('\n\n'))
   const text = chars.slice(-CONTEXT_CHARS).join('')
-  const cut = older || chars.length > CONTEXT_CHARS
   const missing = [
+    ...gaps,
     edited.length && `${edited.length} left out: edited after the operator wrote`,
     wordless && `${wordless} left out: no text in it`,
+    withFiles && `the files of ${withFiles} not read`,
+    chars.length > CONTEXT_CHARS && 'earlier text cut',
   ].filter(Boolean).join('; ')
-  return { ...(text && { text: cut ? `…${text}` : text }), ...(missing && { missing }) }
+  return { ...(text && { text }), ...(missing && { missing }) }
 }
 
 /** What `answer`, the operator's message in `thread`, was answering: the message it replies to, else what was posted since the operator's message before it. */
 async function readContext(answer: FetchedMessage, thread: string): Promise<Context> {
   if (answer.repliesTo) {
     const post = await gateway.fetchMessageById(thread, answer.repliesTo)
-    return post ? contextOf([post], answer, false) : { missing: 'the message the operator replied to is deleted' }
+    return post ? contextOf([post], answer) : { missing: 'the message the operator replied to is deleted' }
   }
-  const before = await gateway.fetchMessagesBefore(thread, answer.id, CONTEXT_POSTS)
-  const last = before.messages.findLastIndex(fromOperator)
-  const posts = before.messages.slice(last + 1)
-  return posts.length ? contextOf(posts, answer, last < 0 && before.older) : { missing: 'nothing was posted just before the operator wrote' }
+  const { messages, older } = await gateway.fetchMessagesBefore(thread, answer.id, CONTEXT_POSTS)
+  const last = messages.findLastIndex(fromOperator)
+  const context = contextOf(messages.slice(last + 1), answer, [
+    last < 0 && older && 'earlier posts not read',
+    deletedBetween(thread, messages[last]?.id, answer.id) && 'a post made before the operator wrote is deleted',
+  ])
+  return context.text || context.missing ? context : { missing: 'nothing was posted just before the operator wrote' }
 }
 
 /**
