@@ -3,14 +3,13 @@
 // in the file HYDRA_CODEX_STATE names, where the daemon reads it (engines/codex-session.ts). Mirrors engines/agy-hook.ts:
 // answers `{}` first so codex is never left waiting, keeps only `{ pid, threadId, transcriptPath, live, model }` (the rollout
 // owns completion, timestamps, answers, and tokens), and ignores child `codex` runs inheriting HYDRA_CODEX_STATE.
-// A background command's PostToolUse can fire after Stop (proven on codex-cli 0.162.0), so PostToolUse is ignored.
 import { readFileSync, renameSync, writeFileSync } from 'fs'
+import { isCodexHookEvent } from './codex-events.js'
 
 const event = process.argv[2]
 const file = process.env.HYDRA_CODEX_STATE
 process.stdout.write('{}')   // first: nothing below may leave codex unanswered
-if (!file) process.exit(0)
-if (event !== 'SessionStart' && event !== 'UserPromptSubmit' && event !== 'PreToolUse' && event !== 'Stop') process.exit(0)
+if (!file || !isCodexHookEvent(event)) process.exit(0)
 
 let input: { session_id?: unknown; transcript_path?: unknown; model?: unknown }
 try { input = JSON.parse(readFileSync(0, 'utf8')) } catch { process.exit(0) }

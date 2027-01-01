@@ -2,12 +2,16 @@
 // fork-strategy.test.ts (canNativeFork); the cross-engine half now lives in
 // handleForkIntercept (thread-recovery.test.ts "cross-engine: continuation…").
 
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, test, afterEach } from 'bun:test'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
+import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { fakeCodexAdapter } from './test-harness.js'
 
 const claude = new ClaudeEngine({} as any)
 const codex = fakeCodexAdapter()
+const stateIds: string[] = []
+afterEach(() => { while (stateIds.length) rmSync(codexStateFile(stateIds.pop()!), { force: true }) })
 
 describe('native fork (ported from canNativeFork)', () => {
   test('only Claude forks natively; Codex has forkable: false', () => {
@@ -30,7 +34,19 @@ describe('recoveryPlan', () => {
     })
   })
 
-  test('Codex: generic recovery, resume at launch in the original home, no fork', () => {
+  test('Codex: post-switch session with hook state resumes by sessionId (matching agy/omp)', () => {
+    const sid = 'rp-codex-hook-1'
+    stateIds.push(sid)
+    mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
+    writeFileSync(codexStateFile(sid), JSON.stringify({ threadId: 'T-hook', transcriptPath: '/tmp/r.jsonl', live: 'idle' }))
+    expect(codex.recoveryPlan({ tmuxName: 'dead', sessionId: sid, codexThreadId: 'T-old', codexHomeName: 'home' })).toEqual({
+      generic: true,
+      resume: { kind: 'at-launch', resumeSession: { fromSessionId: sid } },
+      fork: null,
+    })
+  })
+
+  test('Codex: pre-switch record without hook state resumes at launch in the original home, no fork', () => {
     expect(codex.recoveryPlan({ tmuxName: 'dead', codexThreadId: 'T', codexHomeName: 'home' })).toEqual({
       generic: true,
       resume: { kind: 'at-launch', resumeCodex: { threadId: 'T', homeName: 'home' } },

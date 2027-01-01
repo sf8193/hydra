@@ -47,14 +47,14 @@ describe('engine adapters fail closed on foreign LaunchContinuation kinds', () =
       .rejects.toThrow('claude engine: unsupported launch continuation "resume-session"')
   })
 
-  test('CodexEngineAdapter rejects claude and session continuations', async () => {
+  test('CodexEngineAdapter rejects claude continuations and resume-session without hook state', async () => {
     const codex = new CodexEngineAdapter({} as any, {} as any, { values: () => new Map().values(), get: () => undefined }, { install: () => {} })
     await expect(codex.launch({ ...base, continuation: { kind: 'resume-claude', claudeSessionId: 'C-1' } }))
       .rejects.toThrow('codex engine: unsupported launch continuation "resume-claude"')
     await expect(codex.launch({ ...base, continuation: { kind: 'fork-claude', claudeSessionId: 'C-1' } }))
       .rejects.toThrow('codex engine: unsupported launch continuation "fork-claude"')
-    await expect(codex.launch({ ...base, continuation: { kind: 'resume-session', fromSessionId: 'S-1' } }))
-      .rejects.toThrow('codex engine: unsupported launch continuation "resume-session"')
+    await expect(codex.launch({ ...base, continuation: { kind: 'resume-session', fromSessionId: 'S-missing' } }))
+      .rejects.toThrow('codex session S-missing has no conversation to resume')
   })
 
   test('OmpEngine rejects claude and codex continuations', async () => {

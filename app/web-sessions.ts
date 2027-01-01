@@ -180,7 +180,7 @@ export function sessionsOf(thread: string): ChatRecord[] {
     conversations(v.sessionId, v.engine, undefined, registry.get(v.sessionId)?.tmuxName, v.host)))
   if (thread === DEFAULT_SESSION_CHANNEL) return [...main, ...others]
   const own = (threadRegistry.get(thread)?.sessionHistory ?? []).flatMap(h =>
-    expand(h, conversations(h.sessionId, h.engine, h.claudeSessionId ?? h.codexThreadId, h.endedAt == null ? registry.get(h.sessionId)?.tmuxName : undefined, h.host)))
+    expand(h, conversations(h.sessionId, h.engine, h.claudeSessionId ?? h.codexThreadId ?? resolveEngine(h.engine).storedConversation?.(h.sessionId), h.endedAt == null ? registry.get(h.sessionId)?.tmuxName : undefined, h.host)))
   return [...own, ...main.map(r => ({ ...r, visitor: true as const })), ...others]
 }
 

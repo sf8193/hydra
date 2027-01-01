@@ -19,7 +19,7 @@ import type {
 import { type SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
-import { FRESH_START_MS, PLATFORM, SOCK_PATH, SPAWN_LOGS_DIR, drawsPlan } from '../infra/config.js'
+import { PLATFORM, SOCK_PATH, SPAWN_LOGS_DIR, drawsPlan } from '../infra/config.js'
 import { removeSpawnPrompt, removeTokenFiles, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxWindowActivity } from '../infra/tmux.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
@@ -27,16 +27,22 @@ import { codexRoot } from '../shared/constants.js'
 import { SESSION_TOKEN_VAR } from '../shared/caller.js'
 import { replyContextLine } from '../shared/reply-context.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
-import { nowMs } from '../shared/clock.js'
 import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
 import { readCodexChat } from './codex-chat.js'
+import { CODEX_HOOK_EVENTS } from './codex-events.js'
 import { escape, markForCodex } from './codex-mark.js'
 import { codexContextUsage, codexContextUsageAtPath, codexLastTurn, findRollout } from './codex-rollout.js'
-import { codexSnapshot, codexState, codexStateDir, codexStateFile } from './codex-session.js'
+import { codexState, codexStateDir, codexStateFile, codexTurn } from './codex-session.js'
+import { PanePaster } from './tmux-paste.js'
 
 /** Per-session CODEX_HOME directory under `codexRoot()`. */
 export function codexHomeDir(homeName: string): string {
   return join(codexRoot(), `hydra-${homeName}`)
+}
+
+/** Extract `homeName` from a rollout path inside `<codexRoot>/hydra-<homeName>/sessions/...`, if present. */
+function homeNameFromRollout(path: string | undefined): string | undefined {
+  return path ? /\/hydra-([^/]+)\/sessions\//.exec(path)?.[1] : undefined
 }
 
 /** The stdio MCP server Codex runs for hydra tools; it sits beside this file. */
@@ -44,15 +50,11 @@ export const CODEX_MCP_SERVER = join(import.meta.dir, 'codex-mcp-server.ts')
 /** The hook script Codex runs for session state; it sits beside this file. */
 export const CODEX_HOOK = join(import.meta.dir, 'codex-hook.ts')
 
-const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Stop'] as const
-// A session still in FRESH_START_MS may be starting up: wait for its first hook event before pasting.
-const READY_WAIT_MS = 60_000
-
-/** Write per-session CODEX_HOME/hooks.json registering codex-hook.ts (PostToolUse is intentionally omitted). */
+/** Write per-session CODEX_HOME/hooks.json registering codex-hook.ts (events owned by CODEX_HOOK_EVENTS). */
 export function writeCodexHooks(homeDir: string): void {
   mkdirSync(homeDir, { recursive: true, mode: 0o700 })
   const hooks: Record<string, { hooks: { type: 'command'; command: string }[] }[]> = {}
-  for (const event of HOOK_EVENTS) {
+  for (const event of CODEX_HOOK_EVENTS) {
     hooks[event] = [{ hooks: [{ type: 'command', command: `bun ${shq(CODEX_HOOK)} ${event}` }] }]
   }
   const path = join(homeDir, 'hooks.json')
@@ -107,14 +109,17 @@ export function codexLaunchArgs(opts: { model?: string; promptRef?: string; thre
 export class CodexEngineAdapter implements EngineAdapter {
   readonly provider = 'codex' as const
   readonly channel = 'engine' as const
-  readonly conversationField = 'codexThreadId'
+  readonly conversationField = 'codexThreadId' as const
+  private readonly paster: PanePaster
   constructor(
     private readonly claude: ClaudeEngine,
     private readonly piggyback: CodexPiggyback,
     private readonly registry: Pick<SessionRegistry, 'get' | 'values'>,
     private readonly installer: typeof codexConfigInstaller = codexConfigInstaller,
-    private readonly timing: { pollMs?: number } = {},
-  ) {}
+    timing: { pollMs?: number } = {},
+  ) {
+    this.paster = new PanePaster('codex', timing)
+  }
 
   async start(): Promise<void> {}
 
@@ -145,31 +150,50 @@ export class CodexEngineAdapter implements EngineAdapter {
     return codexState(rec.sessionId)?.threadId ?? rec.codexThreadId
   }
 
+  storedConversation(sessionId: string): string | undefined {
+    return codexState(sessionId)?.threadId
+  }
+
   turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {
     const state = codexState(info.sessionId)
-    if (state?.live === 'idle') return state.endedAt
+    if (state) return state.live === 'idle' ? state.endedAt : undefined
     const s = this.registry.get(info.sessionId)
     const last = s?.codexThreadId ? codexLastTurn(codexHomeDir(s.codexHomeName ?? s.tmuxName), s.codexThreadId) : null
     return last?.boundary === 'closed' ? last.at ?? undefined : undefined
   }
 
+  // Post-switch sessions resume by sessionId (matching agy/omp: codexState owns threadId); pre-switch records with no
+  // hook state file fall back to resume-codex using the stored codexThreadId / codexHomeName.
   recoveryPlan(src: RecoverySource): RecoveryPlan {
-    const threadId = (src.sessionId ? codexState(src.sessionId)?.threadId : undefined) ?? src.codexThreadId
-    if (!threadId) return { generic: true, resume: null, fork: null }
-    return {
-      generic: true,
-      resume: { kind: 'at-launch', resumeCodex: { threadId, homeName: src.codexHomeName ?? src.tmuxName } },
-      fork: null,
+    if (src.sessionId && codexState(src.sessionId)?.threadId) {
+      return { generic: true, resume: { kind: 'at-launch', resumeSession: { fromSessionId: src.sessionId } }, fork: null }
     }
+    if (src.codexThreadId) {
+      return {
+        generic: true,
+        resume: { kind: 'at-launch', resumeCodex: { threadId: src.codexThreadId, homeName: src.codexHomeName ?? src.tmuxName } },
+        fork: null,
+      }
+    }
+    return { generic: true, resume: null, fork: null }
   }
 
   async launch(input: LaunchInput): Promise<LaunchResult> {
     const { sessionId, tmuxName, model, prompt, continuation } = input
-    if (continuation && continuation.kind !== 'resume-codex') {
+    if (continuation && continuation.kind !== 'resume-codex' && continuation.kind !== 'resume-session') {
       throw new Error(`codex engine: unsupported launch continuation "${continuation.kind}"`)
     }
     const resumeCodex = continuation?.kind === 'resume-codex' ? continuation : undefined
-    const codexHomeName = resumeCodex?.homeName ?? tmuxName
+    const resumeSession = continuation?.kind === 'resume-session' ? continuation : undefined
+    let threadId = resumeCodex?.threadId
+    let codexHomeName = resumeCodex?.homeName ?? tmuxName
+    if (resumeSession) {
+      const prior = codexState(resumeSession.fromSessionId)
+      if (!prior?.threadId) throw new Error(`codex session ${resumeSession.fromSessionId} has no conversation to resume`)
+      const prevRec = this.registry.get(resumeSession.fromSessionId)
+      threadId = prior.threadId
+      codexHomeName = homeNameFromRollout(prior.transcriptPath) ?? prevRec?.codexHomeName ?? prevRec?.tmuxName ?? tmuxName
+    }
     const homeDir = codexHomeDir(codexHomeName)
 
     this.installer.install(homeDir, sessionId, tmuxName, drawsPlan(input))
@@ -189,7 +213,7 @@ export class CodexEngineAdapter implements EngineAdapter {
       throw err
     }
 
-    const args = codexLaunchArgs({ model, promptRef: promptFile?.ref, threadId: resumeCodex?.threadId })
+    const args = codexLaunchArgs({ model, promptRef: promptFile?.ref, threadId })
     const inner = [
       `cd ${shq(input.cwd)}`,
       `export CODEX_HOME=${shq(homeDir)}`,
@@ -219,7 +243,9 @@ export class CodexEngineAdapter implements EngineAdapter {
     return {
       provider: 'codex',
       model: model ?? 'codex-default',
-      identity: resumeCodex ? { codexThreadId: resumeCodex.threadId, codexHomeName } : {},
+      identity: resumeCodex
+        ? { codexThreadId: resumeCodex.threadId, codexHomeName }
+        : (codexHomeName !== tmuxName ? { codexHomeName } : {}),
       stderrLogPath: stderrLog,
     }
   }
@@ -246,20 +272,11 @@ export class CodexEngineAdapter implements EngineAdapter {
     }
   }
 
-  // One message at a time per session: two pastes before the first Enter would land as one turn.
-  private readonly sending = new Map<string, Promise<unknown>>()
-  /** One turn's worth of delivery: bracketed paste + Enter, matching agy-engine.ts (steers mid-turn). */
+  /** One turn's worth of delivery: bracketed paste + Enter via PanePaster (steers mid-turn). */
   deliverTurn(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
-    const run = (this.sending.get(info.sessionId) ?? Promise.resolve()).then(() => this.paste(info, msg))
-    const tail = run.catch(() => {}).then(() => { if (this.sending.get(info.sessionId) === tail) this.sending.delete(info.sessionId) })
-    this.sending.set(info.sessionId, tail)
-    return run
-  }
-
-  private async paste(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
     const text = msg.content
-    if (typeof text !== 'string' || !text) return { status: 'rejected', retryable: false, reason: 'non-text content' }
-    if (text === '[system] keepalive') return { status: 'rejected', retryable: false, reason: 'keepalive blocked for codex' }
+    if (typeof text !== 'string' || !text) return Promise.resolve({ status: 'rejected', retryable: false, reason: 'non-text content' })
+    if (text === '[system] keepalive') return Promise.resolve({ status: 'rejected', retryable: false, reason: 'keepalive blocked for codex' })
 
     let deliveryText = text
     const meta = msg.meta
@@ -268,30 +285,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     if (meta?.downloaded_files) deliveryText += `\n\n[attachments: ${escape(meta.downloaded_files)}]`
     if (meta?.active_holds) deliveryText += `\n\n[system — active holds on this thread: ${escape(meta.active_holds)}]`
     if (meta?.pending_waits) deliveryText += `\n\n[system — waits pending on this thread: ${escape(meta.pending_waits)}]`
-
-    const pollMs = this.timing.pollMs ?? 250
-    if (nowMs() - info.createdAt < FRESH_START_MS) {
-      for (const start = nowMs(); codexState(info.sessionId) === null; await Bun.sleep(pollMs)) {
-        if (nowMs() - start > READY_WAIT_MS) {
-          return { status: 'rejected', retryable: true, reason: `${info.tmuxName} has not finished starting: codex has sent no first event` }
-        }
-      }
-    }
-
-    const host = hosts.of(info), target = { tmuxName: info.tmuxName }
-    try {
-      await host.interact(target, { kind: 'paste', text: deliveryText })
-    } catch (err) {
-      return { status: 'rejected', retryable: true, reason: `tmux paste into ${info.tmuxName} failed: ${err instanceof Error ? err.message : err}` }
-    }
-    // The text is in codex's input now: a failed Enter must not be retried as a whole message, or it would paste twice.
-    try {
-      await Bun.sleep(150)
-      await host.interact(target, { kind: 'keys', keys: ['Enter'] })
-    } catch (err) {
-      return { status: 'rejected', retryable: false, mayHaveLanded: true, reason: `the message was pasted into ${info.tmuxName} but Enter failed: ${err instanceof Error ? err.message : err}` }
-    }
-    return { status: 'accepted', via: 'tmux-paste' }
+    return this.paster.send(info, deliveryText, () => codexState(info.sessionId) !== null)
   }
 
   isConnected(info: SessionInfo): boolean { return this.claude.liveness(info) === 'alive' }
@@ -308,11 +302,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   interrupt(info: SessionInfo): Promise<void> { return this.claude.interrupt(info) }
 
   turn(info: SessionInfo, sinceMs: number): Turn {
-    const snap = codexSnapshot(info.sessionId)
-    const state = snap?.state ?? null
-    const last = snap?.last ?? null
-    const complete = state?.live === 'idle' && last?.boundary === 'closed' && last.at != null && last.at >= sinceMs
-    const text = complete ? last.answer : null
+    const { state, complete, text } = codexTurn(info.sessionId, sinceMs)
     return {
       confirmedComplete: complete,
       answer: () => (complete && text?.trim() ? text : null),

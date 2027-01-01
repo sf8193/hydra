@@ -44,28 +44,21 @@ function resolveSnapshot(sessionId: string): { state: CodexState; last: CodexLas
   return { state: said, last }
 }
 
-export function codexSnapshot(sessionId: string): { state: CodexState; last: CodexLastTurn | null } | null {
-  return resolveSnapshot(sessionId)
-}
-
 /** The hook's record for a session, read as idle once Escape/turn_aborted or task_complete closes the turn after the last hook. Null before codex's first event. */
 export function codexState(sessionId: string): CodexState | null {
   return resolveSnapshot(sessionId)?.state ?? null
 }
 
-/** The model codex's hook file last reported, without reading the rollout. */
-export function codexModel(sessionId: string): string | undefined {
-  try { return (JSON.parse(readFileSync(codexStateFile(sessionId), 'utf8')) as CodexState).model } catch { return undefined }
-}
-
 /**
- * Is the turn answering a message delivered at `sinceMs` over, and what did it say?
- * Over when codex is idle and the rollout ends in a closed boundary (task_complete / turn_aborted) at or after `sinceMs`.
+ * Single read of hook state + rollout tail for `turn()`: over when codex is idle and the rollout ends in a closed
+ * boundary (task_complete / turn_aborted) at or after `sinceMs`.
  */
-export function codexTurn(sessionId: string, sinceMs: number): { complete: boolean; text: string | null } {
+export function codexTurn(sessionId: string, sinceMs: number): { state: CodexState | null; complete: boolean; text: string | null } {
   const snap = resolveSnapshot(sessionId)
-  if (!snap || snap.state.live !== 'idle') return { complete: false, text: null }
-  const { last } = snap
-  if (last?.boundary !== 'closed' || last.at == null || last.at < sinceMs) return { complete: false, text: null }
-  return { complete: true, text: last.answer }
+  if (!snap) return { state: null, complete: false, text: null }
+  const { state, last } = snap
+  if (state.live !== 'idle' || last?.boundary !== 'closed' || last.at == null || last.at < sinceMs) {
+    return { state, complete: false, text: null }
+  }
+  return { state, complete: true, text: last.answer }
 }

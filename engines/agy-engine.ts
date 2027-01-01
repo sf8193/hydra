@@ -19,7 +19,8 @@ import type { BlockingState } from './engine-adapter.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
-import { drawsChats, FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR, drawsPlan } from '../infra/config.js'
+import { drawsChats, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR, drawsPlan } from '../infra/config.js'
+import { PanePaster } from './tmux-paste.js'
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxWindowActivity } from '../infra/tmux.js'
 import { currentHydraConfig, decisionsEnabled, hydraConfigLoadedOk } from '../infra/hydra-config.js'
@@ -42,8 +43,7 @@ function agyApiKeyMode(): boolean {
   if (statSync(AGY_API_KEY_FILE).mode & 0o077) throw new Error(`${AGY_API_KEY_FILE} is readable by other users: chmod 600 it`)
   return true
 }
-// A session still in FRESH_START_MS may be on agy's boot, login or folder-trust screen: its first hook event (turn().live is null until then) says agy takes input.
-const READY_WAIT_MS = 60_000
+// Used by agyApiKeyMode; ready-wait lives in PanePaster (engines/tmux-paste.ts).
 
 /** agy's model flags for hydra's id. With an API key agy does not know `gemini-helium-high`, and starts another model without a word. */
 const modelFlags = (model: string, apiKeyMode: boolean): string[] =>
@@ -67,11 +67,14 @@ export function agyClassifyRun(dir: string, prompt: string): { args: string[]; e
 export class AgyEngine implements EngineAdapter {
   readonly provider = 'agy' as const
   readonly channel = 'engine' as const
+  private readonly paster: PanePaster
   constructor(
     private readonly claude: ClaudeEngine,
     private readonly configDir = AGY_CONFIG,
-    private readonly timing: { pollMs?: number } = {},
-  ) {}
+    timing: { pollMs?: number } = {},
+  ) {
+    this.paster = new PanePaster('agy', timing)
+  }
 
   async start(): Promise<void> {}
 
@@ -158,42 +161,12 @@ export class AgyEngine implements EngineAdapter {
     return { provider: 'agy', model, identity: {}, stderrLogPath: stderrLog }
   }
 
-  // One message at a time per session: two pastes before the first Enter would reach agy as one turn.
-  private readonly sending = new Map<string, Promise<unknown>>()
   deliver(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
-    const run = (this.sending.get(info.sessionId) ?? Promise.resolve()).then(() => this.paste(info, msg))
-    const tail = run.catch(() => {}).then(() => { if (this.sending.get(info.sessionId) === tail) this.sending.delete(info.sessionId) })
-    this.sending.set(info.sessionId, tail)
-    return run
-  }
-
-  // Paste the message into the pane as one bracketed paste, then Enter. Both reaching tmux counts as delivered: agy's screen is not read back, so a
-  // message agy ignores (behind a dialog, say) is not noticed.
-  private async paste(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
     const { content, meta } = withoutIntents(msg)
     // Where hydra draws the chat, no text may look like an envelope of its own: the chat reader takes each one as a message hydra sent (agy-chat.ts).
     const clean = (s: unknown) => drawsChats() ? String(s).replace(/<(\/?)channel/gi, '<\\$1channel') : String(s)
     const text = formatNotification(typeof content === 'string' ? clean(content) : content, Object.fromEntries(Object.entries(meta ?? {}).map(([k, v]) => [k, clean(v)])))
-    const pollMs = this.timing.pollMs ?? 250
-    if (nowMs() - info.createdAt < FRESH_START_MS) {
-      for (const start = nowMs(); this.turn(info, 0).live === null; await Bun.sleep(pollMs)) {
-        if (nowMs() - start > READY_WAIT_MS) return { status: 'rejected', retryable: true, reason: `${info.tmuxName} has not finished starting: agy has sent no first event` }
-      }
-    }
-    const host = hosts.of(info), target = { tmuxName: info.tmuxName }
-    try {
-      await host.interact(target, { kind: 'paste', text })
-    } catch (err) {
-      return { status: 'rejected', retryable: true, reason: `tmux paste into ${info.tmuxName} failed: ${err instanceof Error ? err.message : err}` }
-    }
-    // The text is in agy's input now: a failed Enter must not be retried as a whole message, or it would be pasted twice. A caller retries an `unknown` (targets.ts `outcomeOf`), so this is a non-retryable rejection.
-    try {
-      await Bun.sleep(150)   // the pane takes the paste before the Enter that sends it
-      await host.interact(target, { kind: 'keys', keys: ['Enter'] })
-    } catch (err) {
-      return { status: 'rejected', retryable: false, mayHaveLanded: true, reason: `the message was pasted into ${info.tmuxName} but Enter failed: ${err instanceof Error ? err.message : err}` }
-    }
-    return { status: 'accepted', via: 'tmux-paste' }
+    return this.paster.send(info, text, () => this.turn(info, 0).live !== null)
   }
   isConnected(info: SessionInfo): boolean { return this.claude.liveness(info) === 'alive' }
   stop(info: SessionInfo): Promise<StopResult> { return this.claude.stop(info) }

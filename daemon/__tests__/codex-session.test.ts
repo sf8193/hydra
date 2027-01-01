@@ -2,7 +2,7 @@ import { describe, expect, test, afterEach, setSystemTime } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { codexModel, codexState, codexStateDir, codexStateFile, codexTurn } from '../../engines/codex-session.js'
+import { codexState, codexStateDir, codexStateFile, codexTurn } from '../../engines/codex-session.js'
 import { codexContextUsageAtPath } from '../../engines/codex-rollout.js'
 
 const HOOK = join(import.meta.dir, '..', '..', 'engines', 'codex-hook.ts')
@@ -102,7 +102,6 @@ describe('codex-session.ts', () => {
 
     writeState('esc-newer', { threadId: 'th-1', transcriptPath: rollout, live: 'working', model: 'gpt-5.6-luna' }, t0 + 1000)
     expect(codexState('esc-newer')).toMatchObject({ live: 'idle', endedAt: tAbort })
-    expect(codexModel('esc-newer')).toBe('gpt-5.6-luna')
 
     // Hook updated after the old abort: still working.
     writeState('esc-older', { threadId: 'th-1', transcriptPath: rollout, live: 'working' }, tAbort + 5000)
@@ -123,12 +122,12 @@ describe('codex-session.ts', () => {
     // When idle and rollout has a closed boundary, endedAt comes from the rollout timestamp, not the file mtime.
     writeState('turn-ok', { threadId: 'th-2', transcriptPath: rollout, live: 'idle' }, tDone + 5000)
     expect(codexState('turn-ok')?.endedAt).toBe(tDone)
-    expect(codexTurn('turn-ok', tAsk)).toEqual({ complete: true, text: 'from-rollout' })
-    expect(codexTurn('turn-ok', tDone + 1000)).toEqual({ complete: false, text: null })
+    expect(codexTurn('turn-ok', tAsk)).toMatchObject({ state: { live: 'idle', endedAt: tDone }, complete: true, text: 'from-rollout' })
+    expect(codexTurn('turn-ok', tDone + 1000)).toMatchObject({ state: { live: 'idle', endedAt: tDone }, complete: false, text: null })
 
     // Still working (even with an older closed rollout boundary): not complete.
     writeState('turn-working', { threadId: 'th-2', transcriptPath: rollout, live: 'working' }, tDone + 2000)
-    expect(codexTurn('turn-working', tAsk)).toEqual({ complete: false, text: null })
+    expect(codexTurn('turn-working', tAsk)).toMatchObject({ state: { live: 'working' }, complete: false, text: null })
   })
 })
 

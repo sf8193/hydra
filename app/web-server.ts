@@ -37,6 +37,7 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { chatOf, conversationOf, pageChatBefore, sliceChat, withRunPosts } from './web-chat.js'
 import { readQuiet } from '../infra/web-quiet.js'
+import { conversationsOf } from '../infra/conversations.js'
 import { quietRoute } from './web-quiet.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
@@ -93,8 +94,15 @@ export const liveDeps = {
   look: () => readLook(STATE_DIR),
   sentFile: join(STATE_DIR, 'web-sent.json'),
   settled: () => daemonPastOrphanGrace() && !recovering(),
-  conversationOf: (thread: string, session: string): string | undefined =>
-    conversationOf(registry.get(session) ?? {}) ?? conversationOf(threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session) ?? {}),
+  conversationOf: (thread: string, session: string): string | undefined => {
+    const live = registry.get(session)
+    const hist = threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)
+    const engine = live?.engine ?? hist?.engine
+    return conversationOf(live ?? {}) ?? conversationOf(hist ?? {})
+      ?? (engine ? resolveEngine(engine).storedConversation?.(session) : undefined)
+      ?? (live ? resolveEngine(live.engine).conversationNow?.(live) : undefined)
+      ?? conversationsOf(session).at(-1)
+  },
   lastIn: (thread: string): string | undefined => threadRegistry.get(thread)?.sessionHistory.at(-1)?.sessionId,
   mainDownSince,
   board: async (): Promise<BoardResponse> => { const threads = boardThreads(); const res = withMain({

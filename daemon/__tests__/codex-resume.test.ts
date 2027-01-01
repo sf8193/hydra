@@ -6,10 +6,13 @@
 //      Codex and Claude cascades.
 
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach, spyOn } from 'bun:test'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { tmpdir } from 'os'
 import * as worktreeManager from '../../infra/worktree-manager.js'
 import { CodexEngineAdapter } from '../../engines/codex-engine-adapter.js'
 import { codexHomeDir } from '../../engines/codex-engine-adapter.js'
+import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { withFakeTmux } from './fake-tmux.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { handleResumeIntercept } from '../../app/commands/thread.js'
@@ -54,6 +57,31 @@ describe('CodexEngineAdapter.launch', () => {
       expect(r.identity.codexThreadId).toBe('T-orig')
       expect(r.identity.codexHomeName).toBe('oldhome')
     } finally { fake.restore() }
+  })
+
+  test('resumeSession: reads threadId and homeName from prior hook state without writing codexThreadId to identity', async () => {
+    const fake = withFakeTmux()
+    const installer = fakeInstaller()
+    const priorSid = 'prior-cx-s1'
+    mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
+    writeFileSync(codexStateFile(priorSid), JSON.stringify({
+      threadId: 'T-hook-orig',
+      transcriptPath: join(codexHomeDir('oldhome'), 'sessions', '2027', '01', '01', 'rollout-1-T-hook-orig.jsonl'),
+      live: 'idle',
+    }))
+    try {
+      const adapter = codexAdapter(undefined, installer)
+      const r = await adapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } })
+      const cmd = fake.calls().findLast(c => c.startsWith('new-session'))!
+      expect(installer.calls).toEqual([`install ${codexHomeDir('oldhome')} new-sid`])
+      expect(cmd).toContain(`export CODEX_HOME='${codexHomeDir('oldhome')}'`)
+      expect(cmd).toContain(`codex resume 'T-hook-orig' -m 'gpt'`)
+      expect(r.identity.codexThreadId).toBeUndefined()
+      expect(r.identity.codexHomeName).toBe('oldhome')
+    } finally {
+      rmSync(codexStateFile(priorSid), { force: true })
+      fake.restore()
+    }
   })
 
   test('plain spawn launches in its own home with no resume subcommand', async () => {

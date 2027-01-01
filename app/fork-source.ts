@@ -15,7 +15,7 @@ import { claudeLaunchCwd, predecessorOf } from './session-lifecycle.js'
 export type ResolvedForkSource = Predecessor & { host: HostName }
 
 /** What a session is looked up by, kept both on its record and in thread history. */
-type SessionKeys = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'claudeSessionId' | 'codexThreadId'>
+type SessionKeys = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'codexThreadId'>
 
 /**
  * The session a name or an id matches: the live record, else the latest dead record,
@@ -116,7 +116,7 @@ async function forkSourceOfConversation(id: string): Promise<ResolvedForkSource>
     return { engine: 'claude', fork: { claudeSessionId: id, parentName: `conversation ${id.slice(0, 8)}` }, cwd: inspected.cwd, host: hosts.localName }
   }
   if (inspected.kind === 'cwd_missing') throw new Error(`cannot fork: ${inspected.reason}`)
-  const other = findSession(s => s.sessionId === id || s.codexThreadId === id)
+  const other = findSession(s => s.sessionId === id || s.codexThreadId === id || resolveEngine(s.engine).storedConversation?.(s.sessionId) === id)
   if (other) {
     const { engine, tmuxName } = 'record' in other ? other.record : other.history
     refuseUnforkable(engine, tmuxName)

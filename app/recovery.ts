@@ -259,7 +259,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       tmuxName: lastTmuxName, claudeSessionId,
       codexThreadId: entry?.codexThreadId ?? dead?.codexThreadId,
       codexHomeName: entry?.codexHomeName ?? dead?.codexHomeName,
-      sessionId: entry?.sessionId,
+      sessionId: entry?.sessionId ?? dead?.sessionId,
     })
     // The `respawn` command hands the dead session's bucket down (a template or a flag on the topic wins); a revive keeps it.
     const shared = { engine, ...(req.respawnOnly ? { inheritedLabel: label } : { label }), ...(carriedOut && { carryOver: carriedOut }), ...keep, ...named, ...acting, ...origin, ...limited, ...budget }

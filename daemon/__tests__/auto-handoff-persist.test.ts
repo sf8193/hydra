@@ -13,7 +13,6 @@ import { _resetDelivery, _setDeliveryDeps, deliverUserMessage, flushAllHeld } fr
 import { carryOver, recoveryCarry } from '../../app/lifecycle/channel.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { deliverToAdapter, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
-import { noteDeferredWorkStarted } from '../../sessions/message-tally.js'
 import { nowMs } from '../../shared/clock.js'
 import { fakeAdapter } from './test-harness.js'
 

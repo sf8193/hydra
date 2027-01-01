@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { CodexEngineAdapter, writeCodexHooks } from '../../engines/codex-engine-adapter.js'
+import * as codexRollout from '../../engines/codex-rollout.js'
 import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { readMark } from '../../engines/codex-mark.js'
 import { classifyPersisted } from '../../engines/boot.js'
@@ -144,6 +145,35 @@ describe('CodexEngineAdapter real paths', () => {
       expect(await p).toEqual({ status: 'accepted', via: 'tmux-paste' })
       expect(pasted).toBe(1)
     } finally { interact.mockRestore() }
+  })
+
+  test('turnEndedAt returns undefined while working even if registry codexThreadId points to an older closed rollout', () => {
+    const sid = 'cx-turn-ended-1'
+    const dir = tempDir()
+    const tDone = Date.parse('2027-01-01T12:00:00.000Z')
+    const rollout = join(dir, 'sessions', '2027', '01', '01', 'rollout-1-T-old.jsonl')
+    mkdirSync(join(dir, 'sessions', '2027', '01', '01'), { recursive: true })
+    writeFileSync(rollout, JSON.stringify({
+      timestamp: new Date(tDone).toISOString(),
+      type: 'event_msg',
+      payload: { type: 'task_complete', last_agent_message: 'old' },
+    }) + '\n')
+    stateIds.push(sid)
+    mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
+    writeFileSync(codexStateFile(sid), JSON.stringify({ threadId: 'T-old', transcriptPath: rollout, live: 'working' }))
+    const adapter = new CodexEngineAdapter({} as any, {} as any, {
+      values: () => [].values(),
+      get: (id: string) => id === sid ? { ...infoOf(sid), codexThreadId: 'T-old' } : undefined,
+    }, { install: () => {} })
+    // Even if codexLastTurn resolved a closed boundary via codexThreadId, working hook state must return undefined.
+    const fallback = spyOn(codexRollout, 'codexLastTurn').mockReturnValue({ boundary: 'closed', answer: 'old', at: tDone })
+    try {
+      expect(adapter.turnEndedAt({ sessionId: sid })).toBeUndefined()
+      expect(fallback).not.toHaveBeenCalled()
+      writeFileSync(codexStateFile(sid), JSON.stringify({ threadId: 'T-old', transcriptPath: rollout, live: 'idle' }))
+      expect(adapter.turnEndedAt({ sessionId: sid })).toBe(tDone)
+      expect(fallback).not.toHaveBeenCalled()
+    } finally { fallback.mockRestore() }
   })
 
   test('classifyPersisted uses tmux liveness for codex just like every other engine', () => {

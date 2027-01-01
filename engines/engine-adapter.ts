@@ -91,7 +91,7 @@ export type Notification = Record<string, unknown> & {
   type: 'notification'; content?: unknown; meta?: Record<string, string>
   allowPiggyback?: boolean; deferUntilTurnComplete?: boolean
   // Intents: what the caller wants, for the adapter to map onto its mechanics.
-  handoff?: boolean      // a protocol handoff: Codex queues it for the next turn
+  handoff?: boolean      // a protocol handoff: Codex pastes it immediately like agy (steers mid-turn)
   lowPriority?: boolean  // may wait for a carrier: Codex buffers it for piggyback unless deadAt
   optional?: boolean     // droppable: Codex rejects it
   neverQueue?: boolean   // its sender keeps it and sends it again: an engine that cannot hand it over now refuses it (retryable) and keeps no copy in a queue
@@ -218,7 +218,7 @@ export type LaunchInput = {
   readonly originalCwd: string
   /** Nobody chose the folder: it is only this daemon's SPAWN_CWD, which means nothing on another machine, so a remote host starts the session in its own. */
   readonly hostDefaultCwd?: true
-  /** Absent: the engine picks its own default (Codex asks its app-server). Claude and omp are always given one. */
+  /** Absent: the engine picks its own default. Claude and omp are always given one. */
   readonly model?: string
   readonly prompt: string
   readonly worktreePath?: string
@@ -306,8 +306,8 @@ export interface EngineAdapter {
   // Deliver one notification. Claude: strip the intents, then write to the
   // owning transport's session bridge, else enqueue there; the write is
   // synchronous (no await before it). Codex: optional → rejected; lowPriority
-  // (not deadAt) → piggyback buffer; else steer, or queue a turn when handoff
-  // or deferUntilTurnComplete, carrying buffered content when allowPiggyback.
+  // (not deadAt) → piggyback buffer; else bracketed-paste immediately into the
+  // pane (steers mid-turn), carrying buffered content when allowPiggyback.
   deliver(info: SessionInfo, msg: Notification): Promise<DeliveryResult>
   stop(info: SessionInfo): Promise<StopResult>
 
@@ -317,15 +317,13 @@ export interface EngineAdapter {
   // The session's turn as seen now: last activity, and whether the turn that
   // answers a message delivered at sinceMs ended and what it said.
   turn(info: SessionInfo, sinceMs: number): Turn
-  // Is the execution alive? Claude: its tmux session ('unreachable' when tmux does not answer). Codex: its app-server socket is
-  // connected or its runtime is reconnecting it (tmux is only a replaceable anchor).
+  // Is the execution alive? Its tmux session ('unreachable' when tmux does not answer).
   liveness(info: SessionInfo): SessionLiveness
   peek(info: SessionInfo, lines?: number): Promise<string>
   usage(info: SessionInfo): ContextUsage | null
 
   // Surface
-  // Ensure the interactive surface exists (Codex may recreate its tmux container
-  // and TUI), then return its tmux target, or null when it's unavailable.
+  // Return the session's tmux target, or null when it's unavailable.
   surface(info: SessionInfo): string | null
   /** The tmux window the session's terminal is in; absent: the session's own. */
   readonly window?: string
@@ -364,6 +362,8 @@ export interface EngineAdapter {
   runningModel?(record: RunningModelRecord): string | undefined
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName' | 'host'>): string | undefined
+  /** The conversation id persisted by this engine's own session state (running or ended), when the registry record does not hold it. */
+  storedConversation?(sessionId: string): string | undefined
   /** Runs `fn` with one read of what this engine looks up for every session (Claude: its status folder), dropped when `fn` returns.
    *  For a pass that only reports; a check made before acting on a session reads afresh. Absent: every lookup reads afresh anyway. */
   withOneRead?<T>(fn: () => T): T

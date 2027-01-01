@@ -34,7 +34,7 @@ export function _resetRolloutMemoForTesting(): void { rolloutMemo.clear() }
 
 // ---- Turn boundary: task_started / task_complete / turn_aborted ------------------------------
 // The same rollout's event_msg task_started / task_complete / turn_aborted records are a durable turn
-// boundary that does not depend on the app-server socket delivering turnCompleted. A CLOSED boundary is
+// boundary independent of hooks (Escape/abort fires no Stop hook). A CLOSED boundary is
 // definitive; an OPEN one is not proof of work (a killed session ends its file open).
 
 export type TurnBoundary = 'open' | 'closed'

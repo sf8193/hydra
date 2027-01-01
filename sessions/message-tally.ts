@@ -95,33 +95,6 @@ export function isWorkMessage(msg: Notification): boolean {
   return true
 }
 
-// Codex deferred work turns queued behind a running turn: stamped again when the deferred turn actually starts,
-// so a message queued before the running turn marked `phase: "complete"` still counts as new work once it runs.
-const pendingDeferredWork = new Map<string, string[]>()
-
-/** Record a work message queued for a future Codex turn (`via: 'queued-turn'`). */
-export function noteDeferredWorkQueued(sessionId: string, content: string): void {
-  const list = pendingDeferredWork.get(sessionId) ?? []
-  if (list.length >= 50) list.shift()
-  list.push(content)
-  pendingDeferredWork.set(sessionId, list)
-}
-
-/** A deferred Codex turn started: if it carries a queued work message, re-stamp `lastWorkAt` now. */
-export function noteDeferredWorkStarted(sessionId: string, text: string): boolean {
-  const list = pendingDeferredWork.get(sessionId)
-  if (!list?.length) return false
-  const idx = list.findIndex(item => text.includes(item))
-  if (idx === -1) return false
-  list.splice(idx, 1)
-  if (list.length === 0) pendingDeferredWork.delete(sessionId)
-  const info = registry.get(sessionId)
-  if (!info) return false
-  info.lastWorkAt = Math.max(info.lastWorkAt ?? 0, nowMs())
-  registry.debouncedPersist()
-  return true
-}
-
 /**
  * One notification the session's engine accepted. `again`: the same message handed over a second time (a login outage's redelivery),
  * never a second message. A notice from hydra is no message. `sender` is the session that sent it, when one did.
