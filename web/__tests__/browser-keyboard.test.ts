@@ -6,7 +6,7 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
   const { cdp, js, until, settledRect, log, click, make, fresh, hurry } = h
   const box = `document.querySelector('.send textarea')`
   const typing = `document.activeElement === ${box}`
-  const screen = (height: number) => cdp('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 1, mobile: true })
+  const screen = (height: number, width = 390) => cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true })
   const frames = () => js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))`)
   const touch = (type: string, ...at: [number, number][]) => cdp('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y]) => ({ x, y })) })
   const tap = async (x: number, y: number) => { await touch('touchStart', [x, y]); await touch('touchEnd'); await Bun.sleep(100) }
@@ -110,7 +110,32 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       await js(`document.querySelector('.pin .unfold').addEventListener('mousedown', e => e.preventDefault())`)
       await unfold()
       expect(await card()).toEqual([false, true])
+      // Minimized, it opens as it was before the keyboard came up, and no answer is under the finger.
+      await js(`document.querySelector('.pin .hide').click(); ${box}.focus()`)
+      await until(`!!document.querySelector('.pin.min')`)
+      await tapOn('.pin h2')
+      expect(await js(`[${typing}, document.querySelector('.pin').className, !!document.querySelector('.tapped .unsent')]`)).toEqual([false, expect.not.stringMatching(/min|full/), false])
     } finally { await desk() }
+  }, 30_000)
+
+  // Guards: a question short enough to fit its one line left with no button to open it, on a phone or a tablet.
+  test('a short question on its one line has a button that opens it', async () => {
+    try {
+      await make('ask?id=pixel&text=Ship+it%3F&card&context=Two+days+more')
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+      for (const width of [390, 1024]) {
+        await screen(780, width)
+        await fresh('#/s/web-pixel')
+        await until(`!!document.querySelector('.pin .card')`)
+        await js(`${box}.focus()`)
+        await screen(430, width)
+        await until(`document.documentElement.hasAttribute('data-keyboard')`)
+        await frames()
+        expect(await js(`[...document.querySelectorAll('.pin button')].filter(b => b.checkVisibility()).map(b => [b.textContent, b.offsetHeight >= 44])`)).toEqual([['Show more', true]])
+        await tapOn('.pin .unfold')
+        expect(await js(`[${typing}, document.querySelector('.pin .card .btn').checkVisibility()]`)).toEqual([false, true])
+      }
+    } finally { await make('answered?id=pixel'); await desk() }
   }, 30_000)
 
   // Guards: the chat left halfway down a black screen while an iPhone's keyboard slides away (stale viewport readings, the touch hold),

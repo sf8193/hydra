@@ -87,4 +87,7 @@ export function Later({ board, thread, asks: only, about, set, letter }: { board
   </div>
 }
 
+/** A Later in `box` has its date open. */
+export const picking = (box: Element): boolean => !!box.querySelector('.later-at')
+
 export const Muted = () => <span class="muted" role="img" aria-label="Alerts off" title="Alerts off">🔕</span>
