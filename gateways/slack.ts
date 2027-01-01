@@ -217,7 +217,7 @@ export class SlackGateway implements ChatGateway {
     this.app.message(async ({ message, client }) => {
       this.touchHeartbeat()
       // Any new message in a thread moves its tail, another app's too, before the filters below; an edit or a delete is not one.
-      if (handleSlackMessageDeleted(message, this.messageDeleteHandler)) return
+      if (handleSlackMessageDeleted(message, this.messageDeleteHandler, id => this.emitThreadDelete(id))) return
       const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string; user?: string }
       if (ev.channel && ev.ts && NEW_MESSAGE_SUBTYPES.includes(ev.subtype)) this.saw(ev.thread_ts ? `${ev.channel}:${ev.thread_ts}` : ev.channel, ev.ts, ev.user)
       if (!this.messageHandler) return
@@ -390,6 +390,14 @@ export class SlackGateway implements ChatGateway {
 
   onThreadDelete(handler: (threadId: string) => void): void {
     this.threadDeleteHandler = handler
+  }
+
+  private emitThreadDelete(threadId: string): void {
+    try {
+      this.threadDeleteHandler?.(threadId)
+    } catch (e) {
+      process.stderr.write(`slack gateway: thread delete handler error: ${e}\n`)
+    }
   }
 
   onMessageDelete(handler: (messageId: string, threadId: string) => void): void {

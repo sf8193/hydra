@@ -8,15 +8,41 @@ function slackDeleteThreadId(channel: string | undefined, threadTs?: string): st
   return gatewayProfile('slack').isDmId(channel) ? channel : undefined
 }
 
-/** Consumes a Slack `message_deleted` event, emitting `onDelete` when its thread id is known (thread/anchor or DM). */
+type SlackDeleteEvent = {
+  channel?: string
+  subtype?: string
+  deleted_ts?: string
+  previous_message?: { thread_ts?: string }
+  message?: { subtype?: string; ts?: string; thread_ts?: string }
+}
+
+/**
+ * Consumes a Slack `message_deleted` or tombstoned thread-root `message_changed` event.
+ * Replies go to `onDelete`; roots (and top-level deletes that may anchor a thread) go to `onThreadDelete`.
+ * Bare DM deletes without `thread_ts` also notify `onDelete` so the DM conversation's latest-reply marks clear.
+ */
 export function handleSlackMessageDeleted(
   message: unknown,
   onDelete: ((messageId: string, threadId: string) => void) | null,
+  onThreadDelete?: ((threadId: string) => void) | null,
 ): boolean {
-  const ev = message as { channel?: string; subtype?: string; deleted_ts?: string; previous_message?: { thread_ts?: string } }
+  const ev = message as SlackDeleteEvent
+  if (ev.subtype === 'message_changed') {
+    const inner = ev.message
+    if (inner?.subtype !== 'tombstone') return false
+    if (ev.channel && inner.ts && inner.thread_ts === inner.ts) onThreadDelete?.(`${ev.channel}:${inner.ts}`)
+    return true
+  }
   if (ev.subtype !== 'message_deleted') return false
-  const tid = ev.deleted_ts ? slackDeleteThreadId(ev.channel, ev.previous_message?.thread_ts) : undefined
-  if (tid && ev.deleted_ts) onDelete?.(ev.deleted_ts, tid)
+  const { channel, deleted_ts: deletedTs } = ev
+  if (!channel || !deletedTs) return true
+  const threadTs = ev.previous_message?.thread_ts
+  if (threadTs && threadTs !== deletedTs) {
+    onDelete?.(deletedTs, `${channel}:${threadTs}`)
+    return true
+  }
+  onThreadDelete?.(`${channel}:${deletedTs}`)
+  if (!threadTs && gatewayProfile('slack').isDmId(channel)) onDelete?.(deletedTs, channel)
   return true
 }
 
