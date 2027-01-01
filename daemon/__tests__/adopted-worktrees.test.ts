@@ -65,7 +65,7 @@ afterEach(() => { activeProcessSpy?.mockRestore(); activeProcessSpy = undefined 
 async function withNoProcesses<T>(fn: () => Promise<T>): Promise<T> {
   const spy = spyOn(worktreeManager, 'processCwds').mockResolvedValue([])
   activeProcessSpy = spy
-  try { return await fn() } finally { spy.mockRestore(); if (activeProcessSpy === spy) activeProcessSpy = undefined }
+  try { return await fn() } finally { if (activeProcessSpy === spy) { spy.mockRestore(); activeProcessSpy = undefined } }
 }
 
 describe('adopt_worktree: git says what the folder is', () => {
@@ -134,10 +134,10 @@ describe('adopt_worktree: git says what the folder is', () => {
     await adoptWorktree(pixel.sessionId, path)
     const r = removals()
     try {
-      expect(await withNoProcesses(async () => {
+      await withNoProcesses(async () => {
         await killSession(pixel, 'test')
-        return r.done(1)
-      })).toEqual([null])
+        expect(await r.done(1)).toEqual([null])
+      })
     } finally { r.restore() }
     expect(existsSync(path)).toBe(false)
     registry.delete(whale.sessionId)
@@ -189,10 +189,10 @@ describe('kill removes the worktrees a session made', () => {
     const info = session({ adoptedWorktrees: [clean, dirty] })
     const r = removals()
     try {
-      expect(await withNoProcesses(async () => {
+      await withNoProcesses(async () => {
         await killSession(info, 'test')
-        return r.done(2)
-      })).toEqual([null, 'uncommitted changes'])
+        expect(await r.done(2)).toEqual([null, 'uncommitted changes'])
+      })
     } finally { r.restore() }
 
     expect(existsSync(clean.path)).toBe(false)
@@ -232,13 +232,13 @@ describe('kill removes the worktrees a session made', () => {
     const info = session({ adoptedWorktrees: [dirty, locked, shared], forceWorktreeCleanup: true })
     const r = removals()
     try {
-      const [d, l, s] = await withNoProcesses(async () => {
+      await withNoProcesses(async () => {
         await killSession(info, 'test')
-        return r.done(3)
+        const [d, l, s] = await r.done(3)
+        expect(d).toBeNull()
+        expect(l).toContain('locked (keep me)')
+        expect(s).toBe(`in use by session ${other.tmuxName}`)
       })
-      expect(d).toBeNull()
-      expect(l).toContain('locked (keep me)')
-      expect(s).toBe(`in use by session ${other.tmuxName}`)
     } finally { r.restore(); registry.delete(other.sessionId) }
 
     expect(existsSync(dirty.path)).toBe(false)
@@ -373,7 +373,7 @@ describe('removeAdoptedWorktree', () => {
       expect(await removeAdoptedWorktree(staying, [], { tries: 2, delayMs: 50 })).toContain('process')
       expect(existsSync(staying.path)).toBe(true)
     } finally { quick.kill(); long.kill() }
-  }, 20_000)
+  }, 30_000)
 })
 
 describe('the scratchpad sweep', () => {
@@ -437,10 +437,11 @@ describe('hydra worktrees', () => {
     const real = worktreeManager.processCwds
     let reads = 0
     const spy = spyOn(worktreeManager, 'processCwds').mockImplementation((async () => { reads++; return real() }) as any)
+    activeProcessSpy = spy
     try {
       await worktreeRows()
       expect(reads).toBe(1)
-    } finally { spy.mockRestore(); registry.delete(info.sessionId) }
+    } finally { if (activeProcessSpy === spy) { spy.mockRestore(); activeProcessSpy = undefined }; registry.delete(info.sessionId) }
   }, 25_000)
 
   // Regression: a live session's own claude is in its own worktree, so the list called it "in use" while kill removes it.

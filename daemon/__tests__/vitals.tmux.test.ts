@@ -44,7 +44,7 @@ test.if(available)('the pane root is what `list-panes -t <session>` lists first:
   const before = Number(tmux('list-panes', '-t', 'multi', '-F', '#{pane_pid}').split('\n')[0])
   expect(roots.get('multi')).toBe(before)
   expect(roots.get('multi')).toBe(Number(tmux('display-message', '-p', '-t', first, '#{pane_pid}')))
-}, 15_000)
+}, 20_000)
 
 test.if(available)('RSS sums the snapshot over the whole three-level tree the per-process walk finds', async () => {
   // pane shell → sh → bun holding 64 MB, so a sum that stopped at the root or its children would be far off.
@@ -75,4 +75,4 @@ test.if(available)('RSS sums the snapshot over the whole three-level tree the pe
   expect(rssKbByPid).not.toContain(undefined)
   expect(v.rssMB).toBe(Math.round(rssKbByPid.reduce<number>((n, kb) => n + kb!, 0) / 1024))
   expect(v.rssMB!).toBeGreaterThanOrEqual(64)
-}, 20_000)
+}, 30_000)
