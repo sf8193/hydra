@@ -44,7 +44,7 @@ export type TurnBoundary = 'open' | 'closed'
 // null for an open boundary, an abort, or a line without them.
 // ponytail: one 64KB tail; a turn whose latest boundary is further back reads null (5 of 190 real files), which
 // is the safe direction. A growing backwards walk would fix that if it ever matters.
-export type CodexLastTurn = { boundary: TurnBoundary; answer: string | null; at: number | null; turnId?: string }
+export type CodexLastTurn = { boundary: TurnBoundary; answer: string | null; at: number | null; startedAt?: number | null; userAt?: number | null; turnId?: string }
 
 export function codexLastTurn(homeDir: string, threadId: string): CodexLastTurn | null {
   const path = findRollout(homeDir, threadId)
@@ -67,25 +67,41 @@ export function codexLastTurnAtPath(path: string): CodexLastTurn | null {
   return metered('codex rollout tail', () => {
     const lines = readRolloutTailLines(path)
     if (!lines) return null
+    let closed: CodexLastTurn | null = null
     for (let i = lines.length - 1; i >= 0; i--) {
-      if (!lines[i].includes('"event_msg"')) continue
+      const line = lines[i]
+      if (!line.includes('"event_msg"') && !(closed && line.includes('"response_item"'))) continue
       let raw: unknown
-      try { raw = JSON.parse(lines[i]) } catch { continue }
+      try { raw = JSON.parse(line) } catch { continue }
       if (!raw || typeof raw !== 'object') continue
-      const m = raw as { type?: unknown; timestamp?: unknown; payload?: { type?: unknown; turn_id?: unknown; last_agent_message?: unknown } }
-      const type = m.type === 'event_msg' ? m.payload?.type : undefined
-      if (type !== 'task_started' && type !== 'task_complete' && type !== 'turn_aborted') continue
+      const m = raw as { type?: unknown; timestamp?: unknown; payload?: { type?: unknown; role?: unknown; turn_id?: unknown; last_agent_message?: unknown } }
       const at = typeof m.timestamp === 'string' ? Date.parse(m.timestamp) : NaN
-      const text = type === 'task_complete' ? m.payload?.last_agent_message : undefined
-      const turnId = typeof m.payload?.turn_id === 'string' && m.payload.turn_id ? m.payload.turn_id : undefined
-      return {
-        boundary: type === 'task_started' ? 'open' : 'closed',
-        answer: typeof text === 'string' && text.trim() ? text : null,
-        at: Number.isFinite(at) ? at : null,
-        ...(turnId && { turnId }),
+      const ts = Number.isFinite(at) ? at : null
+      if (!closed) {
+        const type = m.type === 'event_msg' ? m.payload?.type : undefined
+        if (type !== 'task_started' && type !== 'task_complete' && type !== 'turn_aborted') continue
+        const text = type === 'task_complete' ? m.payload?.last_agent_message : undefined
+        const turnId = typeof m.payload?.turn_id === 'string' && m.payload.turn_id ? m.payload.turn_id : undefined
+        const entry: CodexLastTurn = {
+          boundary: type === 'task_started' ? 'open' : 'closed',
+          answer: typeof text === 'string' && text.trim() ? text : null,
+          at: ts,
+          ...(turnId && { turnId }),
+        }
+        if (type === 'task_started') return entry
+        closed = entry
+        continue
       }
+      if (m.type === 'event_msg' && m.payload?.type === 'user_message' && closed.userAt == null) closed.userAt = ts
+      if (m.type === 'response_item' && m.payload?.type === 'message' && m.payload?.role === 'user' && closed.userAt == null) closed.userAt = ts
+      if (m.type === 'event_msg' && m.payload?.type === 'task_started') {
+        closed.startedAt = ts
+        return closed
+      }
+      // Reached an earlier closed turn before seeing task_started: stop so we don't borrow the previous turn's start.
+      if (m.type === 'event_msg' && (m.payload?.type === 'task_complete' || m.payload?.type === 'turn_aborted')) return closed
     }
-    return null
+    return closed
   })
 }
 

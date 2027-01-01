@@ -46,18 +46,12 @@ describe('recoveryPlan', () => {
     })
   })
 
-  test('Codex: pre-switch record without hook state resumes at launch in the original home, no fork', () => {
+  test('Codex: without hook state, codexThreadId alone returns no resume plan (no legacy app-server fallback)', () => {
     expect(codex.recoveryPlan({ tmuxName: 'dead', codexThreadId: 'T', codexHomeName: 'home' })).toEqual({
       generic: true,
-      resume: { kind: 'at-launch', resumeCodex: { threadId: 'T', homeName: 'home' } },
+      resume: null,
       fork: null,
     })
-  })
-
-  test('Codex home defaults to the tmux name', () => {
-    const p = codex.recoveryPlan({ tmuxName: 'dead', codexThreadId: 'T' })
-    expect(p.resume).toEqual({ kind: 'at-launch', resumeCodex: { threadId: 'T', homeName: 'dead' } })
-    expect(p.fork).toBeNull()
   })
 
   test('no native id → nothing to resume or fork', () => {

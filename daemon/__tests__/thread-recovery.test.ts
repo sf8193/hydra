@@ -7,6 +7,8 @@ import { engines } from '../../sessions/engine-instances.js'
 import { rmSync } from 'fs'
 import { join } from 'path'
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
+import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
+import { mkdirSync, writeFileSync } from 'fs'
 import { handleResumeIntercept, handleRespawnIntercept, handleForkIntercept, _setRecoveryDeps, _resetRecoveryDeps } from '../../app/commands/thread.js'
 import { _activeResumeLocksForTesting } from '../../app/recovery.js'
 import { killSession } from '../../app/session-lifecycle.js'
@@ -435,66 +437,82 @@ for (const engine of ['omp', 'agy'] as const) describe(`resume tier matrix — $
 // ---------------------------------------------------------------------------
 
 describe('resume tier matrix — Codex', () => {
-  test('thread → spawn with resumeCodex under its own name, holding the home reservation', async () => {
-    const e = seedHistory({ codexThreadId: 'T-1', codexHomeName: 'home1' }, { engine: 'codex' })
-    await handleResumeIntercept(msg())
-    expect(fns()).toEqual(['spawn:resume'])
-    const [topic, chatId, messageId, o] = calls[0].args
-    expect([topic, chatId, messageId]).toEqual([TOPIC, undefined, undefined])
-    expect(o).toEqual({ existingThreadId: THREAD, resumeCodex: { threadId: 'T-1', homeName: 'home1' }, carryOver: expect.any(Object),
-      reuseName: e.tmuxName, model: 'dead-model', engine: 'codex', label: 'build' })
-    expect(reservedDuringSpawn).toEqual([true])
-    expect(registry.reservedNames.has('home1')).toBe(false)
-    expect(sent.some(s => s.includes('`resume-name` resumed — full context restored'))).toBe(true)
+  const seedCodexHook = (sid: string, threadId: string, homeName?: string) => {
+    mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
+    writeFileSync(codexStateFile(sid), JSON.stringify({ threadId, transcriptPath: '/tmp/r.jsonl', live: 'idle', ...(homeName ? { homeName } : {}) }))
+    return () => rmSync(codexStateFile(sid), { force: true })
+  }
+
+  test('hook state → spawn with resumeSession under its own name, holding the session + home lock', async () => {
+    const e = seedHistory({ codexHomeName: 'home1' }, { engine: 'codex' })
+    const clean = seedCodexHook(e.sessionId, 'T-1', 'home1')
+    try {
+      await handleResumeIntercept(msg())
+      expect(fns()).toEqual(['spawn:resume'])
+      const [topic, chatId, messageId, o] = calls[0].args
+      expect([topic, chatId, messageId]).toEqual([TOPIC, undefined, undefined])
+      expect(o).toEqual({ existingThreadId: THREAD, resumeSession: { fromSessionId: e.sessionId }, preserveWorktree: true, carryOver: expect.any(Object),
+        reuseName: e.tmuxName, model: 'dead-model', engine: 'codex', label: 'build' })
+      expect(reservedDuringSpawn).toEqual([true])
+      expect(registry.reservedNames.has('home1')).toBe(false)
+      expect(sent.some(s => s.includes('`resume-name` resumed — full context restored'))).toBe(true)
+    } finally { clean() }
   })
 
-  test('no record: the history entry\'s engine runs it; home defaults to tmuxName', async () => {
-    const e = seedHistory({ codexThreadId: 'T-1', engine: 'codex' })
-    await handleResumeIntercept(msg())
-    expect(opts(0).resumeCodex).toEqual({ threadId: 'T-1', homeName: e.tmuxName })
-    expect(opts(0).engine).toBe('codex')
-  })
-
-  test('thread and home fall back to the registry record', async () => {
-    seedHistory({}, { engine: 'codex', codexThreadId: 'T-reg', codexHomeName: 'home-reg' })
-    await handleResumeIntercept(msg())
-    expect(opts(0).resumeCodex).toEqual({ threadId: 'T-reg', homeName: 'home-reg' })
+  test('no record: hook state keyed by sessionId still resumes it', async () => {
+    const e = seedHistory({ engine: 'codex' })
+    const clean = seedCodexHook(e.sessionId, 'T-1')
+    try {
+      await handleResumeIntercept(msg())
+      expect(opts(0).resumeSession).toEqual({ fromSessionId: e.sessionId })
+      expect(opts(0).engine).toBe('codex')
+    } finally { clean() }
   })
 
   test('a resume already in progress on the home → bail, nothing spawned or respawned', async () => {
-    seedHistory({ codexThreadId: 'T-1', codexHomeName: 'home-busy' }, { engine: 'codex' })
+    const e = seedHistory({ codexHomeName: 'home-busy' }, { engine: 'codex' })
+    const clean = seedCodexHook(e.sessionId, 'T-1', 'home-busy')
     _activeResumeLocksForTesting.add('codex:home-busy')
     try {
       await handleResumeIntercept(msg())
-    } finally { _activeResumeLocksForTesting.delete('codex:home-busy') }
+    } finally { _activeResumeLocksForTesting.delete('codex:home-busy'); clean() }
     expect(calls).toEqual([])
     expect(sent.some(s => s.includes('A resume of this session is already in progress.'))).toBe(true)
   })
 
   test('resume fails → respawns as Codex (fork is null); reservation released', async () => {
     spawnFails = ['resume']
-    const e = seedHistory({ codexThreadId: 'T-1', codexHomeName: 'home1' }, { engine: 'codex' })
-    await handleResumeIntercept(msg())
-    expect(fns()).toEqual(['spawn:resume', 'tryRespawn'])
-    expect(respawnArgs()).toEqual([THREAD, TOPIC, e.tmuxName, 'dead-model', { engine: 'codex', label: 'build', carryOver: expect.any(Object) }])
-    expect(logged()).toContain('codex resume of T-1 in home home1 failed')
-    expect(logged()).toContain(TIER1_FAIL)
-    expect(registry.reservedNames.has('home1')).toBe(false)
+    const e = seedHistory({ codexHomeName: 'home1' }, { engine: 'codex' })
+    const clean = seedCodexHook(e.sessionId, 'T-1', 'home1')
+    try {
+      await handleResumeIntercept(msg())
+      expect(fns()).toEqual(['spawn:resume', 'tryRespawn'])
+      expect(respawnArgs()).toEqual([THREAD, TOPIC, e.tmuxName, 'dead-model', { engine: 'codex', label: 'build', carryOver: expect.any(Object) }])
+      expect(logged()).toContain(`codex resume of session ${e.sessionId} failed`)
+      expect(logged()).toContain(TIER1_FAIL)
+      expect(registry.reservedNames.has('home1')).toBe(false)
+    } finally { clean() }
   })
 
   test('resume fails and respawn fails → "all failed"', async () => {
     spawnFails = ['resume']
-    seedHistory({ codexThreadId: 'T-1' }, { engine: 'codex' })
+    const e = seedHistory({}, { engine: 'codex' })
+    const clean = seedCodexHook(e.sessionId, 'T-1')
     respawnOk = false
-    await handleResumeIntercept(msg())
-    expect(sent.some(s => s.includes('all recovery methods failed'))).toBe(true)
+    try {
+      await handleResumeIntercept(msg())
+      expect(sent.some(s => s.includes('all recovery methods failed'))).toBe(true)
+    } finally { clean() }
   })
 
   test('never calls tryResume for Codex', async () => {
     spawnFails = ['resume', 'fork']
-    seedHistory({ codexThreadId: 'T-1', claudeSessionId: 'C-stray' }, { engine: 'codex' })
-    await handleResumeIntercept(msg())
-    expect(fns()).not.toContain('tryResume')
+    const e = seedHistory({ claudeSessionId: 'C-stray' }, { engine: 'codex' })
+    const clean = seedCodexHook(e.sessionId, 'T-1')
+    try {
+      await handleResumeIntercept(msg())
+      expect(fns()).not.toContain('tryResume')
+    } finally { clean() }
   })
 
   // PINNED R9 (PR-IDENT): a Codex record holding only a Claude id passes the tier

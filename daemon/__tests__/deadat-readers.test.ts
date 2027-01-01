@@ -58,6 +58,12 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
       ".sort((a, b) => (b.deadAt ?? 0) - (a.deadAt ?? 0))[0]",
     ],
   },
+  'engines/codex-engine-adapter.ts': {
+    why: 'resumeHomeOwner excludes selfId only when already dead, so a live session cannot be resumed into another thread',
+    lines: [
+      "return [...records].find(s => s.sessionId !== replacing && !(s.sessionId === selfId && s.deadAt) && s.engine === 'codex' && (s.codexHomeName ?? s.tmuxName) === home)",
+    ],
+  },
   'app/lifecycle/kill.ts': {
     why: 'restoring a replaced record (keeps its first stamp), and skipping a second parent notice for an already-dead record',
     lines: [

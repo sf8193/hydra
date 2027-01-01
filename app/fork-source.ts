@@ -119,7 +119,7 @@ async function forkSourceOfConversation(id: string): Promise<ResolvedForkSource>
   }
   if (inspected.kind === 'cwd_missing') throw new Error(`cannot fork: ${inspected.reason}`)
   const other = findSession(s => s.sessionId === id || s.codexThreadId === id || conversationsOf(s.sessionId).includes(id))
-    ?? findSession(s => registry.has(s.sessionId) && conversationIdOf(s) === id)
+    ?? findSession(s => conversationIdOf(s) === id)
   if (other) {
     const { engine, tmuxName } = 'record' in other ? other.record : other.history
     refuseUnforkable(engine, tmuxName)

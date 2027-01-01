@@ -117,22 +117,35 @@ describe('codex-session.ts', () => {
     expect(codexState('esc-older')?.live).toBe('working')
   })
 
-  test('codexTurn requires idle state and a closed rollout boundary at or after sinceMs', () => {
+  test('codexTurn requires idle state, a closed rollout boundary at or after sinceMs, and turn start or steered user msg at or after sinceMs', () => {
     const dir = tempDir()
     const rollout = join(dir, 'r2.jsonl')
     const tAsk = Date.parse('2027-01-01T12:00:00.000Z')
+    const tUnsent = Date.parse('2027-01-01T12:00:01.000Z')
     const tDone = Date.parse('2027-01-01T12:00:03.000Z')
-    writeFileSync(rollout, JSON.stringify({
-      timestamp: new Date(tDone).toISOString(),
-      type: 'event_msg',
-      payload: { type: 'task_complete', last_agent_message: 'from-rollout' },
-    }) + '\n')
+    writeFileSync(rollout, [
+      JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
+      JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'from-rollout' } }),
+    ].join('\n') + '\n')
 
     // When idle and rollout has a closed boundary, endedAt comes from the rollout timestamp, not the file mtime.
     writeState('turn-ok', { threadId: 'th-2', transcriptPath: rollout, live: 'idle' }, tDone + 5000)
     expect(codexState('turn-ok')?.endedAt).toBe(tDone)
     expect(codexTurn('turn-ok', tAsk)).toMatchObject({ state: { live: 'idle', endedAt: tDone }, complete: true, text: 'from-rollout' })
+    // Unsent message B arriving between turn A's start and close must NOT be credited with A's answer.
+    expect(codexTurn('turn-ok', tUnsent)).toMatchObject({ state: { live: 'idle', endedAt: tDone }, complete: false, text: null })
     expect(codexTurn('turn-ok', tDone + 1000)).toMatchObject({ state: { live: 'idle', endedAt: tDone }, complete: false, text: null })
+
+    // A steered user message recorded inside turn A after sinceMs DOES count as answering sinceMs.
+    const steered = join(dir, 'r2-steered.jsonl')
+    const tSteer = Date.parse('2027-01-01T12:00:02.000Z')
+    writeFileSync(steered, [
+      JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
+      JSON.stringify({ timestamp: new Date(tSteer).toISOString(), type: 'response_item', payload: { type: 'message', role: 'user' } }),
+      JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'steered-answer' } }),
+    ].join('\n') + '\n')
+    writeState('turn-steered', { threadId: 'th-2', transcriptPath: steered, live: 'idle' }, tDone + 1000)
+    expect(codexTurn('turn-steered', tSteer)).toMatchObject({ complete: true, text: 'steered-answer' })
 
     // Still working (even with an older closed rollout boundary): not complete.
     writeState('turn-working', { threadId: 'th-2', transcriptPath: rollout, live: 'working' }, tDone + 2000)

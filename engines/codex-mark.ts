@@ -25,7 +25,7 @@ export function formatCodexPaste(
   trailingLines: readonly string[] = [],
 ): string {
   const marked = markForCodex(body, meta)
-  const hasRealMark = marked.startsWith(`<${TAG} `)
+  const hasRealMark = marks() && marked.startsWith(`<${TAG} `)
   const prefix = prefixItems.length ? prefixItems.map(escapeRaw).join('\n\n') : ''
   const suffix = trailingLines.length ? trailingLines.map(escapeRaw).join('\n\n') : ''
   if (hasRealMark) {
