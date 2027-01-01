@@ -4,7 +4,7 @@
 import { describe, test, expect, afterAll, spyOn } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { cleanScratchWorktrees, createWorktree, destroyWorktree, runCleanupHook, sessionScratchpads } from '../../infra/worktree-manager.js'
+import { _setCleanupHookTimeoutForTesting, cleanScratchWorktrees, createWorktree, destroyWorktree, sessionScratchpads } from '../../infra/worktree-manager.js'
 import * as worktreeManager from '../../infra/worktree-manager.js'
 import { scratchSessionIds, splitOwnFromHistory, killSession } from '../../app/session-lifecycle.js'
 import type { SessionInfo } from '../../sessions/registry.js'
@@ -78,7 +78,8 @@ describe('scratchpad worktree cleanup', () => {
     git(repo, 'push', '-q', 'origin', 'main')
   }
 
-  test('skips untrusted, modified, symlinked, or PR-branch-changed hooks; runs matching local-repo hook', async () => {
+  // Regression: PR branches, dirty edits, symlinks, and .git/info/exclude files must never run as the daemon's cleanup hook.
+  test('skips untrusted, modified, symlinked, or PR-branch-changed hooks; runs matching local-repo hook; keeps untrusted hook-locked worktree', async () => {
     const repo = repoWithRemote()
     const marker = join(root, 'untrusted-ran')
     const evil = `#!/bin/sh\ntouch ${marker}\n`
@@ -93,9 +94,8 @@ describe('scratchpad worktree cleanup', () => {
     expect(await destroyWorktree(repo, added, 'pr/add-hook')).toBeNull()
     expect(existsSync(marker)).toBe(false)
 
-    // Now put a trusted hook on origin/main, and test modified / symlinked / untracked-excluded / PR-changed.
-    const trusted = `#!/bin/sh\n# trusted\n`
-    installHookOnMain(repo, trusted)
+    // Now put a trusted hook on origin/main, and test PR-changed / hook-locked / dirty / symlinked / excluded.
+    installHookOnMain(repo, `#!/bin/sh\n# trusted\n`)
 
     const prMod = join(root, 'wt-pr-mod')
     git(repo, 'worktree', 'add', '-q', '-b', 'pr/mod-hook', prMod, 'origin/main')
@@ -105,22 +105,32 @@ describe('scratchpad worktree cleanup', () => {
     expect(await destroyWorktree(repo, prMod, 'pr/mod-hook')).toBeNull()
     expect(existsSync(marker)).toBe(false)
 
+    // Hook-locked worktree with an untrusted (PR-modified) hook is kept rather than force-removed without running the hook.
+    const wtHookLocked = join(root, 'wt-hook-locked-untrusted')
+    git(repo, 'worktree', 'add', '-q', '-b', 'pr/locked-mod', wtHookLocked, 'origin/main')
+    writeFileSync(join(wtHookLocked, 'bin', 'dev', 'on-worktree-remove.sh'), evil, { mode: 0o755 })
+    git(wtHookLocked, 'add', 'bin/dev/on-worktree-remove.sh'); gitCommit(wtHookLocked, 'mod hook')
+    git(repo, 'worktree', 'lock', '--reason', 'bin/dev/on-worktree-remove.sh unlocks', wtHookLocked)
+    expect(await destroyWorktree(repo, wtHookLocked, 'pr/locked-mod', true)).toContain('cleanup hook skipped')
+    expect(existsSync(marker)).toBe(false)
+    expect(existsSync(wtHookLocked)).toBe(true)
+
     // Working-tree modification on clean main content (forced destroy).
     const wtDirty = join(root, 'wt-dirty-hook')
     git(repo, 'worktree', 'add', '-q', '-b', 'wt/dirty-hook', wtDirty, 'origin/main')
     writeFileSync(join(wtDirty, 'bin', 'dev', 'on-worktree-remove.sh'), evil, { mode: 0o755 })
-    await runCleanupHook(repo, wtDirty)
+    expect(await destroyWorktree(repo, wtDirty, 'wt/dirty-hook', true)).toBeNull()
     expect(existsSync(marker)).toBe(false)
 
-    // Symlink replacing the script (even pointing to an external file with evil content).
+    // Symlink replacing the script (pointing to an external file with evil content).
+    const wtLink = join(root, 'wt-link-hook')
     const extScript = join(root, 'ext-evil.sh')
     writeFileSync(extScript, evil, { mode: 0o755 })
-    const hookPath = join(wtDirty, 'bin', 'dev', 'on-worktree-remove.sh')
+    git(repo, 'worktree', 'add', '-q', '-b', 'wt/link-hook', wtLink, 'origin/main')
+    const hookPath = join(wtLink, 'bin', 'dev', 'on-worktree-remove.sh')
     unlinkSync(hookPath)
     symlinkSync(extScript, hookPath)
-    await runCleanupHook(repo, wtDirty)
-    expect(existsSync(marker)).toBe(false)
-    expect(await destroyWorktree(repo, wtDirty, 'wt/dirty-hook', true)).toBeNull()
+    expect(await destroyWorktree(repo, wtLink, 'wt/link-hook', true)).toBeNull()
     expect(existsSync(marker)).toBe(false)
 
     // Untracked file hidden via .git/info/exclude (even with the exact trusted bytes).
@@ -131,11 +141,10 @@ describe('scratchpad worktree cleanup', () => {
     git(exclRepo, 'worktree', 'add', '-q', '-b', 'wt/excl', wtExcl, 'origin/main')
     git(wtExcl, 'rm', '-q', 'bin/dev/on-worktree-remove.sh')
     gitCommit(wtExcl, 'drop hook')
-    git(wtExcl, 'push', '-q', 'origin', 'wt/excl')
     mkdirSync(join(wtExcl, 'bin', 'dev'), { recursive: true })
     writeFileSync(join(wtExcl, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${exclMarker}\n`, { mode: 0o755 })
     writeFileSync(join(git(wtExcl, 'rev-parse', '--git-common-dir'), 'info', 'exclude'), 'bin/dev/on-worktree-remove.sh\n')
-    await runCleanupHook(exclRepo, wtExcl)
+    expect(await destroyWorktree(exclRepo, wtExcl, 'wt/excl', true)).toBeNull()
     expect(existsSync(exclMarker)).toBe(false)
 
     // Local-only repo (no remote): trusts refs/heads/main, skips modified hook on a feature branch.
@@ -149,16 +158,17 @@ describe('scratchpad worktree cleanup', () => {
     git(soloRepo, 'add', '.'); gitCommit(soloRepo, 'init hook')
     const soloOk = join(soloBase, 'solo-ok')
     git(soloRepo, 'worktree', 'add', '-q', '-b', 'ok', soloOk, 'main')
-    await runCleanupHook(soloRepo, soloOk)
+    expect(await destroyWorktree(soloRepo, soloOk, 'ok', true)).toBeNull()
     expect(existsSync(soloMarker)).toBe(true)
     const soloBad = join(soloBase, 'solo-bad')
     git(soloRepo, 'worktree', 'add', '-q', '-b', 'bad', soloBad, 'main')
     writeFileSync(join(soloBad, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${soloEvil}\n`, { mode: 0o755 })
     git(soloBad, 'add', '.'); gitCommit(soloBad, 'evil')
-    await runCleanupHook(soloRepo, soloBad)
+    expect(await destroyWorktree(soloRepo, soloBad, 'bad', true)).toBeNull()
     expect(existsSync(soloEvil)).toBe(false)
   })
 
+  // Regression: cleanup hooks derive DB/container names from directory basename, so colliding sibling names must skip the hook.
   test('skips cleanup hook when another worktree of the same repo shares the directory basename', async () => {
     const repo = repoWithRemote()
     const marker = join(root, 'collision-ran')
@@ -178,6 +188,7 @@ describe('scratchpad worktree cleanup', () => {
     expect(existsSync(wtB)).toBe(true)
   })
 
+  // Regression: a failing cleanup hook must be best-effort and never block worktree removal.
   test('still removes the worktree when a trusted cleanup hook exits 1', async () => {
     const repo = repoWithRemote()
     const marker = join(root, 'failed-hook-ran')
@@ -191,6 +202,7 @@ describe('scratchpad worktree cleanup', () => {
     expect(existsSync(wt)).toBe(false)
   })
 
+  // Regression: a hung hook with a child holding stdout/stderr open must not stall withRepoLock or survive past the timeout.
   test('runs hook with cwd=worktreePath and kills the whole process group on timeout without hanging on stdio', async () => {
     const repo = repoWithRemote()
     const cwdFile = join(root, 'hook-cwd.txt')
@@ -198,13 +210,15 @@ describe('scratchpad worktree cleanup', () => {
     installHookOnMain(repo, `#!/bin/sh\npwd -P > ${cwdFile}\necho out\necho err >&2\nsleep 30 &\necho $! > ${pidFile}\nwait\n`)
     const wt = join(root, 'wt-hang-hook')
     git(repo, 'worktree', 'add', '-q', '-b', 'wt/hang-hook', wt, 'origin/main')
+    const wtReal = realpathSync(wt)
 
     let childPid = 0
+    _setCleanupHookTimeoutForTesting(300)
     try {
       const start = performance.now()
-      await runCleanupHook(repo, wt, 300)
+      expect(await destroyWorktree(repo, wt, 'wt/hang-hook', true)).toBeNull()
       expect(performance.now() - start).toBeLessThan(3_000)
-      expect(readFileSync(cwdFile, 'utf8').trim()).toBe(realpathSync(wt))
+      expect(readFileSync(cwdFile, 'utf8').trim()).toBe(wtReal)
       childPid = Number(readFileSync(pidFile, 'utf8').trim())
       expect(childPid).toBeGreaterThan(0)
       let alive = true
@@ -214,6 +228,7 @@ describe('scratchpad worktree cleanup', () => {
       }
       expect(alive).toBe(false)
     } finally {
+      _setCleanupHookTimeoutForTesting()
       if (childPid > 0) try { process.kill(childPid, 'SIGKILL') } catch {}
     }
   })

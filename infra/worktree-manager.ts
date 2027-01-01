@@ -145,8 +145,8 @@ export async function createWorktree(config: WorktreeConfig): Promise<WorktreeRe
     }
     if (!free) throw new Error(`worktree ${dirSuffix}: it and -2…-5 all hold kept work — remove some`)
     // A folder left at this path still holds its repo's resources (and the hook's lock): the hook frees both.
-    if (existsSync(wtDir)) await runCleanupHook(repoDir, wtDir)
-    try { await execAsync('git', ['-C', repoDir, 'worktree', 'remove', wtDir, '--force', '--force'], { timeout: 10_000 }) } catch {}
+    const hook = existsSync(wtDir) ? await runCleanupHook(repoDir, wtDir) : 'missing'
+    try { await execAsync('git', ['-C', repoDir, 'worktree', 'remove', wtDir, ...(hook === 'skipped' ? ['--force'] : ['--force', '--force'])], { timeout: 10_000 }) } catch {}
     try { await execAsync('git', ['-C', repoDir, 'worktree', 'prune'], { timeout: 5_000 }) } catch {}
     try { await execAsync('git', ['-C', repoDir, 'branch', '-D', branch], { timeout: 5_000 }) } catch {}
 
@@ -230,8 +230,20 @@ const CLEANUP_HOOK_TIMEOUT_MS = 60_000
 /** A repo's own teardown script, run before its worktree is removed. A lock whose reason names it is that script's, not a "keep this": the script lifts it, or destroyWorktree's `--force --force` does. */
 const CLEANUP_HOOK = 'bin/dev/on-worktree-remove.sh'
 
-const parseWorktreeBlocks = (stdout: string) =>
-  stdout.split('\n\n').filter(Boolean).map(b => { const lines = b.split('\n'); return { path: lines[0]?.replace(/^worktree /, '') ?? '', lines } })
+let cleanupHookTimeoutMs = CLEANUP_HOOK_TIMEOUT_MS
+export const _setCleanupHookTimeoutForTesting = (ms?: number): void => { cleanupHookTimeoutMs = ms ?? CLEANUP_HOOK_TIMEOUT_MS }
+
+type WorktreeBlock = { path: string; lines: string[] }
+type HookDecision = { kind: 'missing' } | { kind: 'run'; script: string } | { kind: 'skip'; reason: string }
+type HookOutcome = 'missing' | 'ran' | 'skipped' | 'failed'
+
+const parseWorktreeBlocks = (stdout: string): WorktreeBlock[] =>
+  stdout.split('\n\n').flatMap(b => { const lines = b.split('\n'); return lines[0]?.startsWith('worktree ') ? [{ path: lines[0].slice(9), lines }] : [] })
+
+async function originDefaultCandidates(repoDir: string): Promise<string[]> {
+  const sym = await execAsync('git', ['-C', repoDir, 'symbolic-ref', 'refs/remotes/origin/HEAD'], { timeout: 5_000 }).then(r => r.stdout.trim(), () => '')
+  return sym ? [sym.replace(/^refs\/remotes\/origin\//, '')] : ['main', 'master']
+}
 
 /** Local default-branch ref for trusting hooks (no fetch, never the current branch): origin/HEAD → origin/{main,master}; local {main,master} only with no origin remote. */
 async function defaultBranchRef(repoDir: string): Promise<string | null> {
@@ -239,40 +251,39 @@ async function defaultBranchRef(repoDir: string): Promise<string | null> {
   const exists = (ref: string) => git('rev-parse', '--verify', '--quiet', ref).then(() => true, () => false)
   const remotes = await git('remote').then(r => r.stdout.trim().split('\n'), () => null)
   if (!remotes) return null
-  const candidates = remotes.includes('origin')
-    ? await git('symbolic-ref', 'refs/remotes/origin/HEAD').then(r => [r.stdout.trim()], () => ['refs/remotes/origin/main', 'refs/remotes/origin/master'])
-    : ['refs/heads/main', 'refs/heads/master']
-  for (const ref of candidates) if (await exists(ref)) return ref
+  const refs = remotes.includes('origin') ? (await originDefaultCandidates(repoDir)).map(n => `refs/remotes/origin/${n}`) : ['refs/heads/main', 'refs/heads/master']
+  for (const ref of refs) if (await exists(ref)) return ref
   return null
 }
 
-/** Decide whether running a worktree's cleanup hook is safe; returns why to skip, or null when safe to execute. */
-async function cleanupHookSkipReason(repoDir: string, worktreePath: string): Promise<string | null> {
+/** Decide whether running a worktree's cleanup hook is safe (shared by lockedReason and runCleanupHook). */
+async function cleanupHookDecision(repoDir: string, worktreePath: string, blocks?: WorktreeBlock[]): Promise<HookDecision> {
   const script = join(worktreePath, CLEANUP_HOOK)
+  const skip = (reason: string): HookDecision => ({ kind: 'skip', reason })
   let st
-  try { st = lstatSync(script) } catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable' }
-  if (!st.isFile()) return 'not a regular file'
+  try { st = lstatSync(script) } catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'missing' } : skip('unreadable') }
+  if (!st.isFile()) return skip('not a regular file')
   const realWt = real(worktreePath)
-  if (real(script) !== join(realWt, CLEANUP_HOOK)) return 'path resolves outside the worktree'
+  if (real(script) !== join(realWt, CLEANUP_HOOK)) return skip('path resolves outside the worktree')
   const git = (cwd: string, ...args: string[]) => execAsync('git', ['-C', cwd, ...args], { timeout: 5_000 }).then(r => r.stdout)
   try {
-    if (real((await git(worktreePath, 'rev-parse', '--show-toplevel')).trim()) !== realWt) return 'not a git worktree root'
+    if (real((await git(worktreePath, 'rev-parse', '--show-toplevel')).trim()) !== realWt) return skip('not a git worktree root')
     await git(worktreePath, 'ls-files', '--error-unmatch', '--', CLEANUP_HOOK)
-    if ((await git(worktreePath, 'status', '--porcelain', '--', CLEANUP_HOOK)).trim()) return 'modified in worktree'
-  } catch { return 'untracked or unreadable in git' }
+    if ((await git(worktreePath, 'status', '--porcelain', '--', CLEANUP_HOOK)).trim()) return skip('modified in worktree')
+  } catch { return skip('untracked or unreadable in git') }
   const defaultRef = await defaultBranchRef(repoDir)
-  if (!defaultRef) return 'no default branch ref found'
+  if (!defaultRef) return skip('no default branch ref found')
   try {
     const match = /^100(?:644|755) blob ([0-9a-f]+)\t/.exec((await git(repoDir, 'ls-tree', defaultRef, '--', CLEANUP_HOOK)).trim())
-    if (!match) return `absent or not a regular file on ${defaultRef}`
-    if ((await git(repoDir, 'hash-object', '--no-filters', '--', script)).trim() !== match[1]) return `differs from ${defaultRef}`
-  } catch { return `could not compare with ${defaultRef}` }
+    if (!match) return skip(`absent or not a regular file on ${defaultRef}`)
+    if ((await git(repoDir, 'hash-object', '--no-filters', '--', script)).trim() !== match[1]) return skip(`differs from ${defaultRef}`)
+  } catch { return skip(`could not compare with ${defaultRef}`) }
   try {
     const myBase = basename(realWt)
-    const blocks = parseWorktreeBlocks(await git(repoDir, 'worktree', 'list', '--porcelain'))
-    if (blocks.some(b => b.path && real(b.path) !== realWt && basename(real(b.path)) === myBase)) return `another worktree shares basename "${myBase}"`
-  } catch { return 'could not list sibling worktrees' }
-  return null
+    const list = blocks ?? parseWorktreeBlocks(await git(repoDir, 'worktree', 'list', '--porcelain'))
+    if (list.some(b => real(b.path) !== realWt && basename(real(b.path)) === myBase)) return skip(`another worktree shares basename "${myBase}"`)
+  } catch { return skip('could not list sibling worktrees') }
+  return { kind: 'run', script }
 }
 
 /** Run `script` in its own detached process group with stdio ignored so timeout SIGKILLs the whole tree and settles immediately. */
@@ -298,17 +309,15 @@ function execCleanupHook(script: string, cwd: string, timeoutMs: number): Promis
  * and removal goes on. A scratch worktree is cleaned before it is removed, so a hook that dirties
  * the tree gets it kept and cleaned again on the next kill.
  */
-export async function runCleanupHook(repoDir: string, worktreePath: string, timeoutMs = CLEANUP_HOOK_TIMEOUT_MS): Promise<void> {
-  const skip = await cleanupHookSkipReason(repoDir, worktreePath)
-  if (skip) {
-    if (skip !== 'missing') process.stderr.write(`daemon: worktree: skipped cleanup hook for ${worktreePath} (${skip})\n`)
-    return
-  }
+async function runCleanupHook(repoDir: string, worktreePath: string): Promise<HookOutcome> {
+  const decision = await cleanupHookDecision(repoDir, worktreePath)
+  if (decision.kind === 'missing') return 'missing'
+  if (decision.kind === 'skip') { process.stderr.write(`daemon: worktree: skipped cleanup hook for ${worktreePath} (${decision.reason})\n`); return 'skipped' }
   try {
-    await execCleanupHook(join(worktreePath, CLEANUP_HOOK), worktreePath, timeoutMs)
-    process.stderr.write(`daemon: worktree: ran cleanup hook for ${worktreePath}\n`)
+    await execCleanupHook(decision.script, worktreePath, cleanupHookTimeoutMs)
+    process.stderr.write(`daemon: worktree: ran cleanup hook for ${worktreePath}\n`); return 'ran'
   } catch (err) {
-    process.stderr.write(`daemon: worktree: cleanup hook failed for ${worktreePath}, removing it anyway: ${err instanceof Error ? err.message : err}\n`)
+    process.stderr.write(`daemon: worktree: cleanup hook failed for ${worktreePath}, removing it anyway: ${err instanceof Error ? err.message : err}\n`); return 'failed'
   }
 }
 
@@ -345,12 +354,12 @@ export async function destroyWorktree(repoDir: string, worktreePath: string, bra
       return locked
     }
 
-    await runCleanupHook(repoDir, worktreePath)
+    const hook = await runCleanupHook(repoDir, worktreePath)
 
     // Remove worktree
     try {
-      // Twice: lifts a hook lock the hook left (an older branch's hook), so no git entry outlives the folder.
-      await execAsync('git', ['-C', repoDir, 'worktree', 'remove', worktreePath, '--force', '--force'], { timeout: 10_000 })
+      // Twice only when a skipped hook did not run: lifts a hook lock the hook left, never a skipped hook's lock.
+      await execAsync('git', ['-C', repoDir, 'worktree', 'remove', worktreePath, ...(hook === 'skipped' ? ['--force'] : ['--force', '--force'])], { timeout: 10_000 })
       process.stderr.write(`daemon: worktree: removed ${worktreePath}\n`)
     } catch {
       // Fallback: rm -rf if git remove fails (only for paths inside .worktrees/)
@@ -426,12 +435,7 @@ async function resolveBaseBranch(repoDir: string): Promise<string> {
     }
   } catch {}
 
-  let remoteDefault = ''
-  try {
-    const { stdout } = await git('symbolic-ref', 'refs/remotes/origin/HEAD')
-    remoteDefault = stdout.trim().replace('refs/remotes/origin/', '')
-  } catch {}
-  for (const name of remoteDefault ? [remoteDefault] : ['main', 'master']) {
+  for (const name of await originDefaultCandidates(repoDir)) {
     try {
       // A failed fetch (offline) leaves the last-known origin ref, still better than the checkout's branch.
       await fetchQuietly(repoDir, name)
@@ -502,11 +506,15 @@ export async function cleanScratchWorktrees(dirs: string[], force?: boolean, ski
       if (risk) { if (existsSync(wt)) kept.push({ path: wt, reason: risk }); continue } // gone meanwhile: another kill got it
       const commonDir = (await execAsync('git', ['-C', wt, 'rev-parse', '--git-common-dir'], { timeout: 10_000 })).stdout.trim()
       const repo = dirname(resolve(wt, commonDir))
-      const locked = await lockedReason(repo, wt)
+      const locked = await withRepoLock(repo, async () => {
+        const reason = await lockedReason(repo, wt)
+        if (reason) return reason
+        await runCleanupHook(repo, wt)
+        // At most one --force here, on purpose: a hook lock the hook did not lift makes git refuse, and the folder is kept.
+        await execAsync('git', ['-C', repo, 'worktree', 'remove', ...(force ? ['--force'] : []), wt], { timeout: 10_000 })
+        return null
+      })
       if (locked) { kept.push({ path: wt, reason: locked }); continue }
-      await runCleanupHook(repo, wt)
-      // At most one --force here, on purpose: a hook lock the hook did not lift makes git refuse, and the folder is kept.
-      await withRepoLock(repo, () => execAsync('git', ['-C', repo, 'worktree', 'remove', ...(force ? ['--force'] : []), wt], { timeout: 10_000 }))
       removed.push(wt)
     } catch (err) {
       if (existsSync(wt)) kept.push({ path: wt, reason: `could not verify (${err instanceof Error ? err.message.split('\n')[0] : err})` })
@@ -587,11 +595,16 @@ export function staleReason(wt: AdoptedWorktree): string | null {
 async function lockedReason(repoDir: string, worktreePath: string): Promise<string | null> {
   try {
     const { stdout } = await execAsync('git', ['-C', repoDir, 'worktree', 'list', '--porcelain'], { timeout: 10_000 })
-    const mine = parseWorktreeBlocks(stdout).find(b => real(b.path) === real(worktreePath))
+    const blocks = parseWorktreeBlocks(stdout)
+    const mine = blocks.find(b => real(b.path) === real(worktreePath))
     const lock = mine?.lines.find(l => l === 'locked' || l.startsWith('locked '))
     if (lock === undefined) return null
     const reason = lock.slice(7)
-    if (reason.includes(CLEANUP_HOOK) && existsSync(join(worktreePath, CLEANUP_HOOK))) return null
+    if (reason.includes(CLEANUP_HOOK)) {
+      const hook = await cleanupHookDecision(repoDir, worktreePath, blocks)
+      if (hook.kind === 'run') return null
+      if (hook.kind === 'skip') return `the worktree is locked (${reason}; cleanup hook skipped: ${hook.reason})`
+    }
     return `the worktree is locked${reason ? ` (${reason})` : ''}`
   } catch (err) {
     return `could not read git's worktree list (${err instanceof Error ? err.message.split('\n')[0] : err})`
