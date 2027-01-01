@@ -70,7 +70,8 @@ import WebKit
     return nil
   }
   func isOwn(_ origin: WKSecurityOrigin) -> Bool { origin.protocol == own.scheme && origin.host == own.host && origin.port == own.port ?? 0 }
-  func openOutside(_ url: URL) { if !NSWorkspace.shared.open(url) { say("No app on this Mac opens \(url.scheme ?? ""): links.") } }
+  /// Where no app opens it, macOS says so itself.
+  func openOutside(_ url: URL) { NSWorkspace.shared.open(url) }
 
   // Hydra not running.
   func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) { if view.url?.host == own.host { waiting = false } }
