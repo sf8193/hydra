@@ -748,6 +748,13 @@ description = "Answers sales threads."
     }
     // The names hydra has always scrubbed, and any HYDRA_SLACK_ one, stay usable.
     for (const v of ['SLOPBOT_SLACK_BOT_TOKEN', 'HYDRA_SLACK_BOT_TOKEN', 'HYDRA_SLACK_SALES_BOT']) ok(`${BASE}\n[slack.apps.default]\nbot_token_env = "${v}"\n`)
+    // Remote host tokens are reserved for [hosts.*] and refused for Slack apps and Discord gateways.
+    expect(errorsOf(`${BASE}\n[slack.apps.default]\nbot_token_env = "HYDRA_HOST_TOKEN_MINI"\n`)).toEqual([
+      'slack.apps.default.bot_token_env: "HYDRA_HOST_TOKEN_MINI" is reserved for remote host tokens (HYDRA_HOST_TOKEN_*) and cannot be used for Slack',
+    ])
+    expect(errorsOf(`${BASE}\n[gateways.discord]\nbot_token_env = "HYDRA_HOST_TOKEN_MINI"\n`)).toEqual([
+      'gateways.discord.bot_token_env: "HYDRA_HOST_TOKEN_MINI" is reserved for remote host tokens (HYDRA_HOST_TOKEN_*) and cannot be used for Discord',
+    ])
   })
   test('app ids are lowercase and at most 35 characters, so none is a channel id; env names keep their shape; keys are checked at their path', () => {
     expect(errorsOf(`${BASE}\n[slack.apps.Sales]\nbot_token_env = "X"\n[slack.apps.C0TEST]\nbot_token_env = "Y"\n[slack.apps.${'a'.repeat(36)}]\nbot_token_env = "Z"\n`)).toEqual([

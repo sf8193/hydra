@@ -24,7 +24,7 @@ export function withRaisedFdLimit(command: string): string {
 
 export const SCRUBBED_SPAWN_VARS = [
   // The Slack connector's default tokens: only the Slack connector may hold them. HYDRA_SLACK_USER_TOKEN reads as the
-  // operator. Names hydra.toml declares as tokens (Slack apps, the Discord gateway, each [mcp_servers.*] token_env) are added to these by registerSpawnVars.
+  // operator. Names hydra.toml declares as tokens (Slack apps, the Discord gateway, [hosts.*], each [mcp_servers.*] token_env) are added to these by registerSpawnVars.
   'SLOPBOT_SLACK_APP_TOKEN', 'SLOPBOT_SLACK_BOT_TOKEN',
   'HYDRA_SLACK_APP_TOKEN', 'HYDRA_SLACK_BOT_TOKEN', 'HYDRA_SLACK_USER_TOKEN',
   // The chat gateway's own tokens (infra/config.ts reads them from capturedSpawnVars): the daemon alone connects to the chat service,
@@ -38,9 +38,16 @@ export const SCRUBBED_SPAWN_VARS = [
 /** The shape of an environment variable name: the one rule hydra.toml's `*_token_env` keys and the scrub share. */
 export const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/
 
+/** Prefix for remote-host authentication tokens (`[hosts.<name>]`), scrubbed from every session. */
+export const HOST_TOKEN_PREFIX = 'HYDRA_HOST_TOKEN_'
+
+/** Default token env var name for a remote host name (`mini-2` → `HYDRA_HOST_TOKEN_MINI_2`). */
+export const defaultHostTokenEnv = (name: string): string =>
+  `${HOST_TOKEN_PREFIX}${name.toUpperCase().replace(/-/g, '_')}`
+
 /**
  * Variables no token may live in, because scrubbing one would strip it from every session: what a shell, tmux, git, ssh
- * and Claude need, and hydra's own controls (a name under a prefix below, other than HYDRA_SLACK_*, which are tokens).
+ * and Claude need, and hydra's own controls (a name under a prefix below, other than HYDRA_SLACK_* and HYDRA_HOST_TOKEN_*, which are tokens).
  */
 export const NEVER_SCRUBBED: ReadonlySet<string> = new Set([
   'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMUX', 'TERM', 'PWD', 'TMPDIR', 'LANG',
@@ -50,7 +57,7 @@ export const NEVER_SCRUBBED_PREFIXES: readonly string[] = ['HYDRA_', 'CLAUDE_', 
 
 /** True for built-in daemon/auth variables that are scrubbed from spawns and must never be reused by `[voice]`. */
 export const isReservedTokenVar = (name: string): boolean =>
-  (SCRUBBED_SPAWN_VARS as readonly string[]).includes(name) || name.startsWith('HYDRA_SLACK_')
+  (SCRUBBED_SPAWN_VARS as readonly string[]).includes(name) || name.startsWith('HYDRA_SLACK_') || name.startsWith(HOST_TOKEN_PREFIX)
 
 /** Why a name can't hold a token (it is a variable sessions need), or undefined when it can. */
 export function tokenVarRefusal(name: string): string | undefined {
@@ -78,6 +85,13 @@ export function scrubbedSpawnVars(): readonly string[] {
 // Removes them, so nothing the daemon forks can inherit them. Returns what this call took.
 export function captureSpawnVars(env: NodeJS.ProcessEnv = process.env): Readonly<Record<string, string>> {
   const taken: Record<string, string> = {}
+  for (const k of Object.keys(env)) {
+    const value = env[k]
+    if (value === undefined || !k.startsWith(HOST_TOKEN_PREFIX)) continue
+    if (ENV_NAME_RE.test(k)) registered.add(k)
+    // Malformed keys still leave env/captured so they cannot leak, without entering registered (tmux sweep expects ENV_NAME_RE).
+    else { taken[k] = value; captured[k] = value; delete env[k] }
+  }
   for (const v of scrubbedSpawnVars()) {
     const value = env[v]
     if (value !== undefined) { taken[v] = value; captured[v] = value }
@@ -113,6 +127,7 @@ export function capturedSpawnVars(): Readonly<Record<string, string>> {
 export function scrubbedSpawnEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env = { ...base }
   for (const v of scrubbedSpawnVars()) delete env[v]
+  for (const v of Object.keys(env)) if (v.startsWith(HOST_TOKEN_PREFIX)) delete env[v]
   return env
 }
 
@@ -122,7 +137,7 @@ export function scrubbedSpawnEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.
  * (`HYDRA_*`, `CHAT_PLATFORM`, `DISCORD_STATE_DIR`: where the bridge finds the daemon), and Claude's own (`CLAUDE_*`, and
  * `ANTHROPIC_API_KEY`, the key its engine signs in with: a session's shell can read it). Every other name the `.env` sets is
  * unset in that session's shell. An allowlist: a name added to the `.env` tomorrow is out until it is listed. It covers what the
- * `.env` sets, not what the daemon's own shell or a frozen tmux server carry; `HYDRA_SLACK_*` are tokens, scrubbed from every session first.
+ * `.env` sets, not what the daemon's own shell or a frozen tmux server carry; `HYDRA_SLACK_*` and `HYDRA_HOST_TOKEN_*` are tokens, scrubbed from every session first.
  */
 const NEVER_SCRUBBED_CREDENTIALS = new Set(['GH_TOKEN', 'SSH_AUTH_SOCK'])
 export const STATE_ENV_KEEP: ReadonlySet<string> = new Set([
@@ -135,7 +150,7 @@ const SHELL_READONLY = new Set(['PPID', 'UID', 'EUID', 'GID', 'EGID', 'SHELLOPTS
 /** The names the state `.env` sets that a restricted or write-confined session does not keep: the daemon reads the file at boot, so this is final per boot. */
 export function stateEnvUnsets(names: Iterable<string> = sourcedEnvNames()): string[] {
   return [...new Set(names)]
-    .filter(n => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n) && !SHELL_READONLY.has(n) && !STATE_ENV_KEEP.has(n) && !STATE_ENV_KEEP_PREFIXES.some(p => n.startsWith(p)))
+    .filter(n => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n) && !SHELL_READONLY.has(n) && (isReservedTokenVar(n) || (!STATE_ENV_KEEP.has(n) && !STATE_ENV_KEEP_PREFIXES.some(p => n.startsWith(p)))))
     .sort()
 }
 

@@ -1,4 +1,4 @@
-import { ENV_NAME_RE, tokenVarRefusal } from '../shared/spawn-env.js'
+import { ENV_NAME_RE, HOST_TOKEN_PREFIX, tokenVarRefusal } from '../shared/spawn-env.js'
 import { hasPlaceholder, unknownPlaceholders } from './write-confinement.js'
 import { type LoadEnv, type McpServer } from './types.js'
 import { GATEWAY_DEFAULT_ENVS } from './load-slack.js'
@@ -25,6 +25,7 @@ export function readMcpServers(doc: Table, r: Readers, env: LoadEnv, envOwner: R
     const tokenEnv: string[] = []
     for (const [i, v] of (strList(t, 'token_env', path) ?? []).entries()) {
       if (!ENV_NAME_RE.test(v)) { error(`${path}.token_env[${i}]`, `"${v}" must name an environment variable, like DD_API_KEY`); continue }
+      if (v.startsWith(HOST_TOKEN_PREFIX)) { error(`${path}.token_env[${i}]`, `"${v}" is reserved for remote host tokens (${HOST_TOKEN_PREFIX}*): a server never gets hydra's own tokens`); continue }
       // The gateway's default variables, whichever platform this daemon runs: the daemon holds them for its gateway alone.
       const owned = envOwner.get(v) ?? (GATEWAY_DEFAULT_ENVS.includes(v) ? 'the chat gateway' : undefined)
       if (owned) { error(`${path}.token_env[${i}]`, `"${v}" is the token variable of ${owned}: a server never gets hydra's own tokens`); continue }

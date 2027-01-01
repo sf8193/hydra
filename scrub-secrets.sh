@@ -3,6 +3,12 @@ for _ss_v in SLOPBOT_SLACK_APP_TOKEN SLOPBOT_SLACK_BOT_TOKEN HYDRA_SLACK_APP_TOK
   unset "$_ss_v"
   tmux set-environment -gr "$_ss_v" 2>/dev/null || true
 done
+# Any HYDRA_HOST_TOKEN_* var is a remote-host token, declared in hydra.toml or not (and survives in a frozen tmux server
+# for removed hosts or when the lookup below fails). Sweep both env and tmux unconditionally.
+for _ss_v in $( (env; tmux show-environment -g 2>/dev/null || true) | LC_ALL=C sed -n 's/^\(HYDRA_HOST_TOKEN_[A-Za-z0-9_]*\)=.*/\1/p' | sort -u ); do
+  unset "$_ss_v"
+  tmux set-environment -gr "$_ss_v" 2>/dev/null || true
+done
 # The token variables hydra.toml names (Slack apps', the Discord gateway's, each server's token_env), whatever they are called (the loop above has only the usual names, and never depends on this).
 # `hydra slack token-vars` prints only names the loader accepts; the case below refuses, again, every variable a shell, tmux or
 # Claude needs (the same set as NEVER_SCRUBBED in shared/spawn-env.ts, which a test compares), so a bad lookup can never unset PATH.

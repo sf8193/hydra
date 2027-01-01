@@ -65,4 +65,34 @@ token_env = ["NOT_A_TOKEN_TABLE_EITHER"]
     expect(scanTokenEnvNames('[slack.apps.a]\nbot_token_env = "lower"\nsocket_token_env = 5\noperator_token_env = "OK_1"\n')).toEqual(['OK_1'])
     expect(scanTokenEnvNames('')).toEqual([])
   })
+  test('finds [hosts.<name>] explicit token_env and defaults in valid and broken TOML, skipping local and invalid names', () => {
+    expect(scanTokenEnvNames(`
+[hosts]
+notatable = "ignored"
+[hosts.mini-2]
+ssh = "mini2"
+[hosts.box]
+token_env = "BOX_TOKEN"
+[hosts.local]
+token_env = "IGNORED_LOCAL"
+[hosts.Bad_Name]
+token_env = "IGNORED_BAD"
+`).sort()).toEqual(['BOX_TOKEN', 'HYDRA_HOST_TOKEN_BOX', 'HYDRA_HOST_TOKEN_MINI_2'])
+    expect(scanTokenEnvNames(`
+[hosts]
+notatable = "ignored"
+[hosts.mini-2]
+broken = = =
+[hosts.box]
+token_env = 'BOX_SINGLE'
+[hosts.other]
+token_env = "OTHER_DOUBLE"
+[hosts.local]
+token_env = "IGNORED_LOCAL"
+[hosts.Bad_Name]
+token_env = "IGNORED_BAD"
+[people.op]
+token_env = "IGNORED_OTHER"
+`).sort()).toEqual(['BOX_SINGLE', 'HYDRA_HOST_TOKEN_BOX', 'HYDRA_HOST_TOKEN_MINI_2', 'HYDRA_HOST_TOKEN_OTHER', 'OTHER_DOUBLE'])
+  })
 })

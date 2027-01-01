@@ -1,5 +1,5 @@
 import { DISCORD_GATEWAY_TOKEN_ENV, HOME_NAME, isHydraName, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
-import { ENV_NAME_RE, tokenVarRefusal } from '../shared/spawn-env.js'
+import { ENV_NAME_RE, HOST_TOKEN_PREFIX, tokenVarRefusal } from '../shared/spawn-env.js'
 import { lineEmojiProblem } from '../shared/slack-lines.js'
 import { DEFAULT_SLACK_APP, SLACK_APP_DEFAULTS, SLACK_APP_ID_RE, parsePlace, type Connectors, type GateSettings, type Gateways, type HydraConfig, type LoadEnv, type SlackApp } from './types.js'
 import { join2, MAX_DAY_MS, type Table, type Readers } from './readers.js'
@@ -56,6 +56,7 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     const v = str(t, 'bot_token_env', path)
     if (v === undefined) { if (t.bot_token_env === undefined) error(join2(path, 'bot_token_env'), 'is required'); return }
     if (!ENV_NAME_RE.test(v)) { error(join2(path, 'bot_token_env'), `"${v}" must name an environment variable, like DISCORD_BOT_TOKEN`); return }
+    if (v.startsWith(HOST_TOKEN_PREFIX)) { error(join2(path, 'bot_token_env'), `"${v}" is reserved for remote host tokens (${HOST_TOKEN_PREFIX}*) and cannot be used for Discord`); return }
     if (claimEnv(v, join2(path, 'bot_token_env'))) gateways.discord = { botTokenEnv: v }
   }
   const gw = table(doc.gateways, 'gateways') ?? {}
@@ -121,6 +122,7 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
       const v = str(t, k, path)
       if (v === undefined) { if (required) error(join2(path, k), 'is required'); return undefined }
       if (!ENV_NAME_RE.test(v)) { error(join2(path, k), `"${v}" must name an environment variable, like CONNECTOR_SLACK_BOT_TOKEN`); return undefined }
+      if (v.startsWith(HOST_TOKEN_PREFIX)) { error(join2(path, k), `"${v}" is reserved for remote host tokens (${HOST_TOKEN_PREFIX}*) and cannot be used for Slack`); return undefined }
       const why = tokenVarRefusal(v)
       if (why) { error(join2(path, k), `"${v}" ${why}, so it cannot hold a token; name one only the daemon needs, like CONNECTOR_SLACK_BOT_TOKEN`); return undefined }
       return claimEnv(v, join2(path, k)) ? v : undefined

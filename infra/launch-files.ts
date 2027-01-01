@@ -9,7 +9,7 @@
 
 import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { STATE_DIR, STATE_WRITABLE } from './config.js'
+import { STATE_DIR, STATE_WRITABLE } from './state-dir.js'
 import { removeRestrictedFiles } from './restricted-files.js'
 import { SESSION_TOKEN_VAR } from '../shared/caller.js'
 import { CLAUDE_OAUTH_TOKEN_VAR, UUID } from '../shared/constants.js'

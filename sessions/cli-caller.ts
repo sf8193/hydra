@@ -4,6 +4,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'crypto'
 import { registry, type SessionInfo } from './registry.js'
 import { occupancy } from './session-reachability.js'
+import type { CLICommand } from '../shared/cli-protocol.js'
 import type { HostName } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 
@@ -120,14 +121,28 @@ export function remoteRegisterGate(msg: { sessionId: string; sessionToken?: stri
 export const isRemoteConn = (conn: { sourceHost: HostName }): boolean => conn.sourceHost !== hosts.localName
 
 /**
- * A `cli` request that came in on a host's own listener: never the operator. It must present the token of a live session
+ * Commands a remote host's listener may forward for one of its own sessions.
+ * Everything else (spawn, kill, relaunch, deliver, …) stays on the daemon's local socket.
+ */
+export const REMOTE_CLI_COMMANDS: ReadonlySet<string> = new Set<CLICommand>(['progress', 'held', 'config-propose', 'config-void'])
+
+const REMOTE_CLI_ALLOWED_LIST = [...REMOTE_CLI_COMMANDS].join(', ')
+
+/**
+ * A `cli` request that came in on a host's own listener: never the operator. It must run an allowed command, present the token of a live session
  * that runs on this host, and then has that session's own authority (the same `cliCaller` answer a local session gets). Only the token is read: no `inSession`
  * claim or `callerSessionId` can stand in for it.
  *
  * It runs `cliCaller` -> `occupancy` -> `hosts.of(record)` outside handleCLIRequest's catch, so the SSH-host slice, which adds a second host, must make
  * `hosts.of` answer for every host a record can name.
  */
-export function remoteCliGate(req: { caller?: unknown }, sourceHost: HostName): RemoteGate {
+export function remoteCliGate(req: { command?: unknown; caller?: unknown }, sourceHost: HostName): RemoteGate {
+  if (typeof req.command !== 'string') {
+    return { ok: false, reason: `command ${req.command === undefined ? '(missing)' : `(non-string ${typeof req.command})`} is not allowed from a remote host (allowed: ${REMOTE_CLI_ALLOWED_LIST})` }
+  }
+  if (!REMOTE_CLI_COMMANDS.has(req.command)) {
+    return { ok: false, reason: `command ${JSON.stringify(req.command)} is not allowed from a remote host (allowed: ${REMOTE_CLI_ALLOWED_LIST})` }
+  }
   const caller = cliCaller({ caller: req.caller, params: {} })
   if (caller.kind !== 'session') return { ok: false, reason: caller.kind === 'unverified' ? caller.why : 'a remote host must present a session token' }
   const host = hosts.nameOf(caller.record)

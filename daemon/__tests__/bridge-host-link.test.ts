@@ -3,15 +3,15 @@
 // value ('mini2'); a real second host over SSH stays unproven until step 8.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { connect, type Server } from 'net'
-import { mkdirSync, mkdtempSync, rmSync, statSync } from 'fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { __test as bridgeServerTest, socketServer, startHostBridgeListener } from '../../app/bridge-server.js'
 import { heartbeatTick } from '../../app/bridge-heartbeat.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { transport, type BridgeConn } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
-import { issueSessionToken, remoteCliGate } from '../../sessions/cli-caller.js'
+import { issueSessionToken, REMOTE_CLI_COMMANDS, remoteCliGate } from '../../sessions/cli-caller.js'
 import { BRIDGE_MAX_MISSED_PONGS, BRIDGE_SILENCE_LIMIT_MS, daemonLinkHeard, daemonLinkOpened, daemonLinkPinged, daemonSilent, pongFor } from '../../shared/bridge-protocol.js'
 import type { HostName } from '../../shared/host-protocol.js'
 import './arm-gate.js'
@@ -138,11 +138,59 @@ describe('remote cli gate', () => {
 })
 
 describe('remote cli gate', () => {
-  test('a remote session\'s token must belong to a live session of this host', () => {
+  test('a remote session\'s token must belong to a live session of this host and run an allowed command', () => {
     const s = seed(MINI)
     transport.set(s.id, { sessionId: s.id, socket: { destroyed: false, write: () => true } } as any)
-    expect(remoteCliGate({ caller: { token: s.token } }, MINI)).toEqual({ ok: true })
-    expect(remoteCliGate({ caller: { token: s.token } }, 'other' as any)).toMatchObject({ ok: false })
+    expect([...REMOTE_CLI_COMMANDS].sort()).toEqual(['config-propose', 'config-void', 'held', 'progress'])
+    for (const command of REMOTE_CLI_COMMANDS) {
+      expect(remoteCliGate({ command, caller: { token: s.token } }, MINI)).toEqual({ ok: true })
+    }
+    expect(remoteCliGate({ command: 'progress', caller: { token: s.token } }, 'other' as any)).toMatchObject({ ok: false })
+    expect(remoteCliGate({ command: 'progress', caller: { token: 'wrong' } }, MINI)).toMatchObject({ ok: false })
+    expect(remoteCliGate({ command: 'progress' }, MINI)).toMatchObject({ ok: false })
+    for (const command of ['spawn', 'kill', 'relaunch', 'deliver', undefined]) {
+      expect(remoteCliGate({ command, caller: { token: s.token } }, MINI), String(command)).toMatchObject({ ok: false, reason: expect.stringContaining('allowed:') })
+    }
+    expect(remoteCliGate({ command: 42, caller: { token: s.token } }, MINI)).toMatchObject({ ok: false, reason: expect.stringContaining('non-string') })
+  })
+  test('over the remote listener, disallowed commands are refused even with a valid session token on this host', async () => {
+    const s = seed(MINI)
+    transport.set(s.id, { sessionId: s.id, socket: { destroyed: false, write: () => true } } as any)
+    for (const command of ['spawn', 'kill', 'relaunch', 'deliver']) {
+      expect(await cli(remoteSock, command, {}, { token: s.token }), command).toMatchObject({ ok: false, error: expect.stringContaining('not allowed from a remote host') })
+    }
+  })
+})
+
+describe('LocalHost isolation', () => {
+  test('LocalHost module graph never imports infra/config.ts (so it loads without gateway tokens)', async () => {
+    const root = join(import.meta.dir, '..', '..')
+    const configPath = realpathSync(resolve(root, 'infra/config.ts'))
+    const hits: string[] = []
+    const res = await Bun.build({
+      entrypoints: [resolve(root, 'infra/host/local-host.ts')],
+      target: 'bun',
+      plugins: [{
+        name: 'no-infra-config',
+        setup(build) {
+          build.onResolve({ filter: /config(\.[jt]s)?$/ }, args => {
+            if (args.kind !== 'import-statement' && args.kind !== 'require-call' && args.kind !== 'dynamic-import') return null
+            const target = resolve(args.resolveDir, args.path).replace(/\.js$/, '.ts')
+            const resolved = target === configPath || `${target}.ts` === configPath
+            let realMatch = false
+            if (!resolved) {
+              try { realMatch = realpathSync(target) === configPath || realpathSync(`${target}.ts`) === configPath } catch {}
+            }
+            if (resolved || realMatch) {
+              hits.push(`${args.importer} -> ${args.path}`)
+            }
+            return null
+          })
+        },
+      }],
+    })
+    expect(res.success).toBe(true)
+    expect(hits).toEqual([])
   })
 })
 

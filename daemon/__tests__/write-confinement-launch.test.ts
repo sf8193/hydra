@@ -197,16 +197,18 @@ describe('the settings', () => {
     process.env.CLAUDE_CONFIG_DIR = join(dir, 'another-folder')   // the daemon's own folder may differ from the launch's
     try {
       set('2.1.331', '[{"id":"cc-plugin-a@builtin"},{"id":"discord@claude-plugins-official"}]')
-      expect(claudeBuiltins.list()).toEqual(['cc-plugin-a@builtin'])   // the file the key names ran (the PATH's claude would not answer so), in the launch's folder
+      expect(claudeBuiltins.list(CLAUDE_CONFIG)).toEqual(['cc-plugin-a@builtin'])   // the file the key names ran (the PATH's claude would not answer so), in the launch's folder
       set('2.1.331', '[{"id":"cc-plugin-b@builtin"}]')
-      expect(claudeBuiltins.list()).toEqual(['cc-plugin-a@builtin'])   // same file, same version: the kept list
+      expect(claudeBuiltins.list(CLAUDE_CONFIG)).toEqual(['cc-plugin-a@builtin'])   // same file, same version: the kept list
       set('2.1.332', '[{"id":"cc-plugin-b@builtin"}]')
-      expect(claudeBuiltins.list()).toEqual(['cc-plugin-b@builtin'])   // same path, new version (an update behind a wrapper): read again
+      expect(claudeBuiltins.list(CLAUDE_CONFIG)).toEqual(['cc-plugin-b@builtin'])   // same path, new version (an update behind a wrapper): read again
       set('2.1.333')   // the list cannot be read
-      expect(claudeBuiltins.list()).toEqual([])
+      expect(claudeBuiltins.list(CLAUDE_CONFIG)).toEqual([])
       expect((claudeBuiltins.cache as typeof savedCache)?.key).toContain('2.1.332')   // not kept: the next launch tries again
       set('2.1.333', '[{"id":"cc-plugin-c@builtin"}]')
-      expect(claudeBuiltins.list()).toEqual(['cc-plugin-c@builtin'])
+      expect(claudeBuiltins.list(CLAUDE_CONFIG)).toEqual(['cc-plugin-c@builtin'])
+      set('2.1.333', '[{"id":"cc-plugin-d@builtin"}]')
+      expect(claudeBuiltins.list(join(dir, 'other-config'))).toEqual([])   // same bin & version, different configDir: cache miss (wrapper returns [])
     } finally {
       claudeBuiltins.binary = savedBinary; claudeBuiltins.cache = savedCache
       if (savedDir === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = savedDir
