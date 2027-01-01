@@ -52,7 +52,7 @@ test('each capability that replaced an engine-name branch gives the answer the n
     recordsClaudeSessionId: [T, F, F, F],
     dropsNotificationsAtStart: [T, F, F, F],
     reportsTurnEnd: [T, F, F, F],
-    judgesOwnDeath: [F, T, F, F],
+    judgesOwnDeath: [F, F, F, F],
     hasHourPromptCache: [T, F, F, F],
     losesFirstTurnToExpiredLogin: [T, F, F, F],
     waitsOutLongTools: [T, F, F, F],

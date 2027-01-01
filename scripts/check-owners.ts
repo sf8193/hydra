@@ -68,8 +68,6 @@ export const RULES: Rule[] = [
     skipLine: l => /^import\b/.test(l) || /\bfunction tmux(?:SessionState|Liveness)\b/.test(l),
     // New code asks occupancy() (session-reachability.ts, rules in occupancy.ts), or hosts.of(info).view().liveness(): the host
     // call is the sanctioned reader, so the pattern does not match it.
-    // For a Codex session tmux is only an anchor: hosts.of(info).view().liveness() says whether the anchor window is there, while
-    // occupancy() (and CodexEngineAdapter.liveness) say whether the app-server is connected; ask occupancy() for "is the session usable".
     // sessions/registry.ts restores records at load, before a host can be asked.
     allowed: ['infra/tmux.ts', 'infra/host/local-host.ts', 'sessions/registry.ts'],
     tests: false, ts: true,
@@ -87,11 +85,11 @@ export const RULES: Rule[] = [
     name: 'raw capture-pane outside the host',
     pattern: /\bcapture-pane\b/g,
     // A pane's text is read with hosts.of(...).screen(), so a host other than this one answers the same question.
-    // Two engine reads stay raw, pinned by count so no new one enters: the pane footer behind `usage` (claude-engine, codex), and
-    // codex's display-message + capture-pane cursor read. `usage` is sync because formatContextPercent is, and that is read by many sync paths.
+    // One engine read stays raw, pinned by count so no new one enters: the pane footer behind `usage` (claude-engine).
+    // `usage` is sync because formatContextPercent is, and that is read by many sync paths.
     // cli/ is its own process, not the daemon.
     allowed: ['infra/host/local-host.ts', 'cli/lifecycle.ts'],
-    max: { 'engines/claude-engine.ts': 1, 'engines/codex-engine-adapter.ts': 2 },
+    max: { 'engines/claude-engine.ts': 1 },
     tests: false, ts: true,
     why: "read a pane through hosts.of(...).screen(), not another capture-pane exec site",
   },
@@ -108,12 +106,11 @@ export const RULES: Rule[] = [
     name: 'raw tmux session create or kill outside the host',
     pattern: /(?<![\w/.-])(?:tmuxCreateSession|tmuxNewSession|kill-session|new-session)(?![\w-])/g,
     // A session is created with hosts.of(...).start() and ended with .stop(), so a host other than this one does the same.
-    // The sites left are synchronous callers that cannot await a host (a count includes the import line):
-    // - engines/codex-engine-adapter.ts (2): surface() creates the anchor container (launch reaches it through surface()); the engine interface answers synchronously, so a Codex session is not yet created through the host
+    // The site left is a synchronous caller that cannot await a host (a count includes the import line):
     // - sessions/run-store.ts (1): keepGuest inside the registry's synchronous boot load (#1189 rewrites it)
-    // The CLI helper and the recovery script are their own processes.
-    allowed: ['infra/tmux.ts', 'infra/tmux-session.ts', 'infra/host/local-host.ts', 'cli/helpers.ts', 'cli/peek.ts', 'scripts/check-codex-recovery.ts'],
-    max: { 'engines/codex-engine-adapter.ts': 2, 'sessions/run-store.ts': 1 },
+    // The CLI helpers are their own processes.
+    allowed: ['infra/tmux.ts', 'infra/tmux-session.ts', 'infra/host/local-host.ts', 'cli/helpers.ts', 'cli/peek.ts'],
+    max: { 'sessions/run-store.ts': 1 },
     tests: false, ts: true,
     why: 'create and end a session with hosts.of(...).start()/stop(), not another tmux exec site',
   },
@@ -148,15 +145,15 @@ export const RULES: Rule[] = [
     name: 'tmux has-session outside infra/tmux.ts',
     pattern: /\bhas-session\b/g,
     // The daemon asks whether a session exists only through infra/tmux.ts (tmuxSessionState and its readers),
-    // so a slow tmux reads the same everywhere. The CLI files and the recovery script are their own processes.
-    allowed: ['infra/tmux.ts', 'cli/helpers.ts', 'scripts/check-codex-recovery.ts'],
+    // so a slow tmux reads the same everywhere. The CLI files are their own processes.
+    allowed: ['infra/tmux.ts', 'cli/helpers.ts'],
     tests: false, ts: true,
     why: 'ask hosts.of(info).view().liveness() or occupancy(), not has-session',
   },
   {
     name: 'raw tmux kill-session|window|pane exec',
     pattern: /\btmux\b[^;]{0,40}?\b(?:kill-session|kill-window|kill-pane)\b/g,
-    allowed: ['infra/tmux.ts', 'cli/helpers.ts', 'cli/peek.ts', 'scripts/check-codex-recovery.ts'],
+    allowed: ['infra/tmux.ts', 'cli/helpers.ts', 'cli/peek.ts'],
     tests: false, ts: true,
     why: "kill through tmuxSync or the adapter's stop, not another exec site",
   },
@@ -165,10 +162,10 @@ export const RULES: Rule[] = [
     pattern: /\b(?:execFileSync|execSync|spawnSync)\s+tmux\b/g,
     // The daemon runs tmux synchronously only through tmuxSync (infra/tmux.ts): killed at its timeout, so a hung
     // server can't hold the loop. Session creation has its own owner, tmuxNewSession (infra/tmux-session.ts), which bounds
-    // itself. The CLI files and the recovery script are their own processes; test-setup kills the suite's server.
+    // itself. The CLI files are their own processes; test-setup kills the suite's server.
     allowed: [
       'infra/tmux.ts', 'cli/helpers.ts', 'cli/peek.ts', 'cli/lifecycle.ts', 'cli/hydra.ts',
-      'scripts/check-codex-recovery.ts', 'test-setup.ts',
+      'test-setup.ts',
     ],
     tests: false, ts: true,
     why: 'run tmux through tmuxSync in infra/tmux.ts (bounded, SIGKILL), not a raw sync exec',

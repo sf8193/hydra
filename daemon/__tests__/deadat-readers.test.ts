@@ -14,33 +14,11 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
       "if (!info || info.deadAt) { deathCheckLogged.delete(sessionId); return }",
     ],
   },
-  'engines/boot.ts': {
-    why: 'a persisted Codex record\'s verdict at boot',
-    lines: [
-      "export function classifyPersisted(info: Pick<SessionInfo, 'engine' | 'codexThreadId' | 'deadAt'>, tmuxAlive: boolean): 'live' | 'dead' {",
-      "if (info.engine === 'codex' && info.codexThreadId) return info.deadAt ? 'dead' : 'live'",
-    ],
-  },
-  'engines/codex-engine-adapter.ts': {
-    why: 'a Codex home is claimed by records its runtime has not given up on',
-    lines: [
-      "const claimed = [...this.registry.values()].some(s => s !== info && !s.deadAt && s.engine === 'codex' && (s.codexHomeName ?? s.tmuxName) === home)",
-    ],
-  },
   'sessions/codex-piggyback.ts': {
     why: 'buffers for a Codex record its runtime has given up on are dropped',
     lines: [
       "if (!info || info.deadAt || !info.adapter) { this.clear(sessionId); return }",
       "if (!registry.has(sid) || registry.get(sid)?.deadAt || entry.items.length === 0) continue",
-    ],
-  },
-  'app/codex-runtime.ts': {
-    why: 'the Codex runtime reads its own verdict (it writes through markDead and markRevived)',
-    lines: [
-      "if (!current || current.deadAt) return",
-      "if (info && !info.deadAt) deps.finalise(info)",
-      "const codexSessions = records.filter(s => !s.deadAt)",
-      "if (info.deadAt) continue",
     ],
   },
   'sessions/observability.ts': {
@@ -78,6 +56,12 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
     lines: [
       ".filter(s => holdsConversation(s, resume) && s.deadAt)",
       ".sort((a, b) => (b.deadAt ?? 0) - (a.deadAt ?? 0))[0]",
+    ],
+  },
+  'engines/codex-engine-adapter.ts': {
+    why: 'resumeHomeOwner excludes selfId only when already dead, so a live session cannot be resumed into another thread',
+    lines: [
+      "return [...records].find(s => s.sessionId !== replacing && !(s.sessionId === selfId && s.deadAt) && s.engine === 'codex' && (s.codexHomeName ?? s.tmuxName) === home)",
     ],
   },
   'app/lifecycle/kill.ts': {

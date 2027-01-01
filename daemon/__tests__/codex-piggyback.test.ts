@@ -29,7 +29,8 @@ type DeliverTurn = (info: any, msg: any) => any
 /** A real Codex adapter over `piggyback` whose single-turn delivery is `deliverTurn`. */
 function codexAdapter(piggyback: CodexPiggyback, deliverTurn: DeliverTurn) {
   const adapter = fakeCodexAdapter({}, undefined, piggyback)
-  adapter.deliverTurn = deliverTurn
+  adapter.deliverTurn = (info: any, msg: any, prefixItems?: readonly string[]) =>
+    deliverTurn(info, prefixItems?.length ? { ...msg, content: `${prefixItems.join('\n\n')}\n\n---\n\n${msg.content}` } : msg)
   return adapter
 }
 
@@ -532,11 +533,11 @@ describe('piggyback delivery paths (adapter-policy T7)', () => {
   // automatic re-carry) and surfaces delivery:failed.
   test('E1a codex rejected carry: the piggyback prefix is retained and held (#378)', async () => {
     const calls: string[] = []
-    codex('t7-x3', calls, { queueTurn: (_id: string, text: string) => { calls.push('queue:' + text); return false } }) // retiring: queueTurn refuses → rejected
+    codex('t7-x3', calls, { steer: async (_id: string, text: string) => { calls.push('steer:' + text); return { status: 'rejected', retryable: false, reason: 'session is retiring' } } })
     pb.buffer('t7-x3', 'buffered')
     t.sendOrQueue('t7-x3', { type: 'notification', content: 'first', allowPiggyback: true, deferUntilTurnComplete: true })
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect(calls).toEqual(['queue:buffered\n\n---\n\nfirst'])
+    expect(calls).toEqual(['steer:buffered\n\n---\n\nfirst'])
     expect(logged.some(l => l.includes('delivery failed for t7-x3: rejected: session is retiring') && l.includes('held for manual inspection'))).toBe(true)
     t.sendOrQueue('t7-x3', { type: 'notification', content: 'second', allowPiggyback: true })
     expect(calls[1]).toBe('steer:second')

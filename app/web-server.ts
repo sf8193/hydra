@@ -9,6 +9,7 @@ import { shownClosing } from './latest-status.js'
 import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
+import { conversationIdOf } from '../sessions/conversation-id.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { MAX_VOICE_HINTS, MAX_VOICE_HINT_CHARS, type BoardResponse, type ChatResponse, type EndedResponse, type PageEvent, type SentFrom, type TranscribeResponse } from '../shared/web-api.js'
 import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
@@ -37,6 +38,7 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { chatOf, conversationOf, pageChatBefore, sliceChat, withRunPosts } from './web-chat.js'
 import { readQuiet } from '../infra/web-quiet.js'
+import { conversationsOf } from '../infra/conversations.js'
 import { quietRoute } from './web-quiet.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
@@ -93,8 +95,17 @@ export const liveDeps = {
   look: () => readLook(STATE_DIR),
   sentFile: join(STATE_DIR, 'web-sent.json'),
   settled: () => daemonPastOrphanGrace() && !recovering(),
-  conversationOf: (thread: string, session: string): string | undefined =>
-    conversationOf(registry.get(session) ?? {}) ?? conversationOf(threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session) ?? {}),
+  conversationOf: (thread: string, session: string): string | undefined => {
+    const live = registry.get(session)
+    const hist = threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)
+    const engine = live?.engine ?? hist?.engine
+    const rec = {
+      sessionId: session,
+      claudeSessionId: live?.claudeSessionId ?? hist?.claudeSessionId,
+      codexThreadId: live?.codexThreadId ?? hist?.codexThreadId,
+    }
+    return (engine ? conversationIdOf({ engine, ...rec }, live) : undefined) ?? conversationsOf(session).at(-1)
+  },
   lastIn: (thread: string): string | undefined => threadRegistry.get(thread)?.sessionHistory.at(-1)?.sessionId,
   mainDownSince,
   board: async (): Promise<BoardResponse> => { const threads = boardThreads(); const res = withMain({

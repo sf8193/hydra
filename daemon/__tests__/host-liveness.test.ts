@@ -84,10 +84,3 @@ test('the claude stop path: a kill that failed on a tmux that does not answer is
   const info = { sessionId: 'sess-hl-2', topic: 't', threadId: 'thread-hl-2', createdAt: Date.now(), lastActive: Date.now(), tmuxName: 'hydra-hl-2', listening: false, engine: 'claude', adapter: engines.claude } as SessionInfo
   expect(await engines.claude.stop(info)).toMatchObject({ status: 'uncertain' })
 })
-
-test('the codex reconnect gate: a dead socket on a tmux that does not answer is still reachable', async () => {
-  killFailsHasSessionHangs()
-  const info = { sessionId: 'sess-hl-3', topic: 't', threadId: 'thread-hl-3', createdAt: Date.now(), lastActive: Date.now(), tmuxName: 'hydra-hl-3', listening: false, engine: 'codex', adapter: engines.codex } as SessionInfo
-  registry.set(info.sessionId, info)
-  try { expect(await (engines.codex as any).reachable(info)).toBe(true) } finally { registry.delete(info.sessionId) }
-})

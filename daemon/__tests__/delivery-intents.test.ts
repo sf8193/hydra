@@ -121,11 +121,11 @@ describe('T0.2 no record (sendOrQueue fallback)', () => {
 
 describe('T0.2 Codex', () => {
   for (const [name, send, content] of senders) {
-    test(`${name}: queued for the next turn, never steered`, () => {
+    test(`${name}: delivered immediately via Codex paste path (decision 0380b242a3)`, () => {
       const calls: string[] = []
       const id = sid(); codex(id, calls)
       send(id)
-      expect(calls).toEqual(['queue:' + content(id)])
+      expect(calls).toEqual(['steer:' + content(id)])
     })
   }
 

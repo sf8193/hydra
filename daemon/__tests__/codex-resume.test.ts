@@ -6,11 +6,14 @@
 //      Codex and Claude cascades.
 
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach, spyOn } from 'bun:test'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { tmpdir } from 'os'
 import * as worktreeManager from '../../infra/worktree-manager.js'
 import { CodexEngineAdapter } from '../../engines/codex-engine-adapter.js'
-import { codexSocketPath } from '../../engines/codex-engine.js'
-import { codexHomeDir } from '../../engines/codex-process.js'
+import { codexHomeDir } from '../../engines/codex-engine-adapter.js'
+import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
+import { withFakeTmux } from './fake-tmux.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { handleResumeIntercept } from '../../app/commands/thread.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
@@ -20,8 +23,6 @@ import { transport } from '../../sessions/bridge-transport.js'
 import type { LaunchInput } from '../../engines/engine-adapter.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { codexAdapter } from './codex-adapter.js'
-import { reconnecting } from './reconnecting.js'
-import { reconnectSession, resumeRetry } from '../../app/codex-runtime.js'
 import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 
@@ -29,67 +30,71 @@ import { LOCAL_HOST } from '../../shared/host-protocol.js'
 // 1. Adapter launch
 // ---------------------------------------------------------------------------
 
-function fakeEngine() {
-  const calls: string[] = []
-  const engine = {
-    calls,
-    queueTurn: (sid: string, text: string) => { calls.push(`queue ${sid} ${text}`); return true },
-    connect: async (sid: string, sock: string) => { calls.push(`connect ${sid} ${sock}`); return { threadId: 'fresh-thread', model: 'm' } },
-    connectAndResume: async (sid: string, sock: string, tid: string) => { calls.push(`resume ${sid} ${sock} ${tid}`); return { model: 'm' } },
-    connectAndFork: async (sid: string, sock: string, tid: string) => { calls.push(`fork ${sid} ${sock} ${tid}`); return { threadId: 'forked', model: 'm' } },
-    disconnect: () => {},
-    isConnected: () => false,
-  }
-  return engine
-}
-
-function fakeProc() {
+function fakeInstaller() {
   const calls: string[] = []
   return {
     calls,
-    registerMcp: (homeDir: string, sid: string) => { calls.push(`mcp ${homeDir} ${sid}`) },
-    start: (o: { homeName: string }) => { calls.push(`start ${o.homeName}`); return 1 },
-    stop: (home: string) => { calls.push(`stop ${home}`); return true },
+    install: (homeDir: string, sid: string) => { calls.push(`install ${homeDir} ${sid}`) },
   }
 }
 
 const baseInput = { sessionId: 'new-sid', tmuxName: 'newname', host: LOCAL_HOST, cwd: '/tmp', originalCwd: '/tmp', model: 'gpt', prompt: 'P0' }
 
 describe('CodexEngineAdapter.launch', () => {
-  test('resumeCodex: resumes the original thread in the original home', async () => {
-    const engine = fakeEngine(), proc = fakeProc()
-    const adapter = codexAdapter(engine as any, proc as any)
-    const r = await adapter.launch({ ...baseInput, continuation: { kind: 'resume-codex', threadId: 'T-orig', homeName: 'oldhome' } })
+  test('resumeSession: reads threadId and homeName from prior hook state, places resume <id> before flags, exports HYDRA_CODEX_HOME_NAME, and refuses live or other owners', async () => {
+    const fake = withFakeTmux()
+    const installer = fakeInstaller()
+    const priorSid = 'prior-cx-s1'
+    mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
+    writeFileSync(codexStateFile(priorSid), JSON.stringify({
+      threadId: 'T-hook-orig',
+      homeName: 'oldhome',
+      transcriptPath: '/symlinked/root/rollout-1-T-hook-orig.jsonl',
+      live: 'idle',
+    }))
+    try {
+      const adapter = codexAdapter(undefined, installer)
+      const r = await adapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } })
+      const cmd = fake.calls().findLast(c => c.startsWith('new-session'))!
+      expect(installer.calls).toEqual([`install ${codexHomeDir('oldhome')} new-sid`])
+      expect(cmd).toContain(`export CODEX_HOME='${codexHomeDir('oldhome')}'`)
+      expect(cmd).toContain(`export HYDRA_CODEX_HOME_NAME='oldhome'`)
+      expect(cmd).toContain(`codex resume 'T-hook-orig' -m 'gpt'`)
+      expect(cmd).toContain('--dangerously-bypass-approvals-and-sandbox')
+      expect(cmd).toContain('--dangerously-bypass-hook-trust')
+      expect(cmd).toContain('--no-daemon')
+      expect(r.identity.codexThreadId).toBeUndefined()
+      expect(r.identity.codexHomeName).toBe('oldhome')
 
-    expect(engine.calls).toEqual([
-      'queue new-sid P0', // #374: launch prompt is FIFO item zero, queued before the thread is attached
-      `resume new-sid ${codexSocketPath('oldhome')} T-orig`,
-    ])
-    // MCP re-registered for the NEW session id in the OLD home, then the app-server
-    // (re)started there so the sidecar carries the new id.
-    expect(proc.calls).toEqual([`mcp ${codexHomeDir('oldhome')} new-sid`, 'start oldhome'])
-    expect(r.identity.codexThreadId).toBe('T-orig')
-    expect(r.identity.codexHomeName).toBe('oldhome')
+      // Another owner refuses.
+      const ownerRec = { sessionId: 'other-owner', engine: 'codex', tmuxName: 'oldhome' } as SessionInfo
+      const busyAdapter = new CodexEngineAdapter({} as any, {} as any, { values: () => [ownerRec].values(), get: () => undefined }, installer)
+      await expect(busyAdapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } }))
+        .rejects.toThrow('codex home oldhome is owned by oldhome')
+
+      // Resuming a still-live self (no deadAt) into another thread also refuses (S13).
+      const liveSelf = { sessionId: priorSid, engine: 'codex', tmuxName: 'oldhome' } as SessionInfo
+      const selfBusy = new CodexEngineAdapter({} as any, {} as any, { values: () => [liveSelf].values(), get: () => undefined }, installer)
+      await expect(selfBusy.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } }))
+        .rejects.toThrow('codex home oldhome is owned by oldhome')
+    } finally {
+      rmSync(codexStateFile(priorSid), { force: true })
+      fake.restore()
+    }
   })
 
-  test('resumeCodex: the launch-time surface attaches the TUI to the original home', async () => {
-    const engine = fakeEngine(), proc = fakeProc()
-    const adapter = codexAdapter(engine as any, proc as any) as any
-    const seen: any[] = []
-    adapter.surface = (info: any) => { seen.push({ home: info.codexHomeName ?? info.tmuxName, thread: info.codexThreadId }); return `${info.tmuxName}:hydra-chat` }
-    await adapter.launch({ ...baseInput, continuation: { kind: 'resume-codex', threadId: 'T-orig', homeName: 'oldhome' } })
-    expect(seen).toEqual([{ home: 'oldhome', thread: 'T-orig' }])
-  })
-
-  test('plain spawn still starts a fresh thread in its own home', async () => {
-    const engine = fakeEngine(), proc = fakeProc()
-    const adapter = codexAdapter(engine as any, proc as any)
-    const r = await adapter.launch(baseInput)
-
-    expect(engine.calls).toEqual(['queue new-sid P0', `connect new-sid ${codexSocketPath('newname')}`])
-    expect(proc.calls).toEqual([`mcp ${codexHomeDir('newname')} new-sid`, 'start newname'])
-    expect(r.identity.codexThreadId).toBe('fresh-thread')
-    expect('codexHomeName' in r.identity).toBe(false)
+  test('plain spawn launches in its own home with no resume subcommand', async () => {
+    const fake = withFakeTmux()
+    const installer = fakeInstaller()
+    try {
+      const adapter = codexAdapter(undefined, installer)
+      const r = await adapter.launch(baseInput)
+      const cmd = fake.calls().findLast(c => c.startsWith('new-session'))!
+      expect(installer.calls).toEqual([`install ${codexHomeDir('newname')} new-sid`])
+      expect(cmd).toContain(`export CODEX_HOME='${codexHomeDir('newname')}'`)
+      expect(cmd).not.toContain('codex resume')
+      expect('codexHomeName' in r.identity).toBe(false)
+    } finally { fake.restore() }
   })
 })
 
@@ -104,10 +109,7 @@ const seeded = new Set<string>()
 let sent: string[] = []
 let launches: Array<{ provider: string; input: LaunchInput }> = []
 let stops: Array<{ tmuxName: string; home?: string }> = []
-let homeStops: string[] = []            // app-server homes the REAL CodexEngineAdapter.stop tore down
 let pickedDuringLaunch: string | undefined
-const stopProc = { ...fakeProc(), stop: (home: string) => { homeStops.push(home); return true } }
-const realStopAdapter = codexAdapter(fakeEngine() as any, stopProc as any)
 let failCodexResume = false
 let failClaudeResume = false
 let claudeLearnsNoId = false
@@ -123,7 +125,7 @@ function fakeAdapter(provider: 'claude' | 'codex' | 'omp') {
       // Inside the kill→launch→persist window: the dead record is gone, the new one not yet set.
       pickedDuringLaunch = registry.pickSessionName()
       const cont = input.continuation
-      if (provider === 'codex' && cont?.kind === 'resume-codex' && failCodexResume) throw new Error('no rollout found for thread id (code -32600)')
+      if (provider === 'codex' && cont?.kind === 'resume-session' && failCodexResume) throw new Error('no rollout found for thread id (code -32600)')
       if (provider === 'claude' && cont?.kind === 'resume-claude' && failClaudeResume) throw new Error('resume failed')
       connected.add(input.sessionId)
       if (provider === 'codex') {
@@ -140,11 +142,12 @@ function fakeAdapter(provider: 'claude' | 'codex' | 'omp') {
     },
     stop: async (info: SessionInfo) => {
       stops.push({ tmuxName: info.tmuxName, home: info.codexHomeName })
-      return provider === 'codex' ? realStopAdapter.stop(info) : { status: 'stopped' }
+      return { status: 'stopped' }
     },
     liveness: () => 'dead',
     surface: () => null,
     recoveryPlan: (s: any, o: any) => orig[provider].recoveryPlan(s, o),
+    resumeHome: (r: any) => orig[provider].resumeHome?.(r),
   }
 }
 
@@ -198,7 +201,7 @@ let origStderr: typeof process.stderr.write
 beforeEach(() => {
   origStderr = process.stderr.write
   process.stderr.write = (() => true) as any
-  sent = []; launches = []; stops = []; homeStops = []; pickedDuringLaunch = undefined
+  sent = []; launches = []; stops = []; pickedDuringLaunch = undefined
   failCodexResume = false; failClaudeResume = false; claudeLearnsNoId = false
 })
 
@@ -232,6 +235,15 @@ function seedDead(engine: 'claude' | 'codex' | 'omp', extra: Partial<SessionInfo
   registry.set(info.sessionId, info)
   registry.setThread(THREAD, info.sessionId)
   seeded.add(info.sessionId)
+  if (engine === 'codex') {
+    mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
+    writeFileSync(codexStateFile(info.sessionId), JSON.stringify({
+      threadId: `T-${n}`,
+      homeName: info.codexHomeName ?? info.tmuxName,
+      transcriptPath: '/tmp/r.jsonl',
+      live: 'idle',
+    }))
+  }
   threadRegistry.recordSpawn(THREAD, { topic: 'topic', respawnCount: 0, sessionId: info.sessionId, tmuxName: info.tmuxName, originType: 'spawn', model: 'm', claudeSessionId: info.claudeSessionId } as any)
   return info
 }
@@ -239,15 +251,14 @@ function seedDead(engine: 'claude' | 'codex' | 'omp', extra: Partial<SessionInfo
 const announced = () => sent.find(s => s.includes('resumed') || s.includes('respawned')) ?? ''
 
 describe('handleResumeIntercept — Codex', () => {
-  test('tier 1 resumes the original thread in the original home and says so', async () => {
+  afterEach(() => { for (const id of seeded) rmSync(codexStateFile(id), { force: true }) })
+
+  test('tier 1 resumes by sessionId via hook state and says so', async () => {
     const dead = seedDead('codex', { codexHomeName: 'r16home' })
     await handleResumeIntercept(msg())
 
     expect(launches).toHaveLength(1)
-    expect(launches[0].input.continuation).toEqual({ kind: 'resume-codex', threadId: dead.codexThreadId!, homeName: 'r16home' })
-    const live = registry.get(registry.getByThread(THREAD)!)!
-    expect(live.codexThreadId).toBe(dead.codexThreadId!)
-    expect(live.codexHomeName).toBe('r16home') // stop/isAlive/reconnect/resume keep targeting the adopted home
+    expect(launches[0].input.continuation).toEqual({ kind: 'resume-session', fromSessionId: dead.sessionId })
     expect(announced()).toContain('resumed — full context restored')
     expect(registry.reservedNames.has('r16home')).toBe(false) // reservation released
   })
@@ -263,17 +274,15 @@ describe('handleResumeIntercept — Codex', () => {
   test('home defaults to the dead tmuxName when no codexHomeName was recorded', async () => {
     const dead = seedDead('codex')
     await handleResumeIntercept(msg())
-    expect(launches[0].input.continuation).toEqual({ kind: 'resume-codex', threadId: dead.codexThreadId!, homeName: dead.tmuxName })
+    expect(launches[0].input.continuation).toEqual({ kind: 'resume-session', fromSessionId: dead.sessionId })
   })
 
-  test('tier 1 failure falls to fork (tier 2) and never claims full context', async () => {
+  test('tier 1 failure falls to respawn (fork is null) and never claims full context', async () => {
     failCodexResume = true
-    const dead = seedDead('codex', { codexHomeName: 'r16home' })
+    seedDead('codex', { codexHomeName: 'r16home' })
     await handleResumeIntercept(msg())
 
-    expect(launches.map(l => l.input.continuation?.kind === 'resume-codex' ? 'resume' : l.input.continuation?.kind === 'fork-codex' ? 'fork' : 'fresh')).toEqual(['resume', 'fork'])
-    expect(launches[1].input.continuation).toEqual({ kind: 'fork-codex', codexThreadId: dead.codexThreadId! })
-    expect(announced()).toContain('forked from dead session')
+    expect(launches.map(l => l.input.continuation?.kind === 'resume-session' ? 'resume' : 'fresh')).toEqual(['resume', 'fresh'])
     expect(announced()).not.toContain('full context restored')
     expect(registry.reservedNames.has('r16home')).toBe(false)
   })
@@ -288,41 +297,33 @@ describe('handleResumeIntercept — Codex', () => {
     await handleResumeIntercept(msg())
 
     // The owner-guard throws before launch, so tier 1 never reaches the adapter.
-    expect(launches.some(l => l.input.continuation?.kind === 'resume-codex')).toBe(false)
-    // Tier 2 still kills the dead record (whose home names r16owner): its stop
-    // must not tear down the app-server the live owner holds.
+    expect(launches.some(l => l.input.continuation?.kind === 'resume-session')).toBe(false)
     expect(stops.map(s => s.home ?? s.tmuxName)).toContain('r16owner')
-    expect(homeStops).not.toContain('r16owner')
     expect(announced()).not.toContain('full context restored')
   })
 
   test('the home stays reserved across the kill→persist window', async () => {
     const next = registry.pickSessionName() // the name a concurrent spawn would take
-    seedDead('codex', { codexHomeName: next })
+    const dead = seedDead('codex', { codexHomeName: next })
     await handleResumeIntercept(msg())
-    expect(launches[0].input.continuation).toEqual({ kind: 'resume-codex', threadId: expect.any(String), homeName: next })
+    expect(launches[0].input.continuation).toEqual({ kind: 'resume-session', fromSessionId: dead.sessionId })
     expect(pickedDuringLaunch).toBeDefined()
     expect(pickedDuringLaunch).not.toBe(next)
-  })
-
-  test('killing a record whose home nobody else claims still stops its app-server', async () => {
-    const dead = seedDead('codex', { codexHomeName: 'r16solo' })
-    await realStopAdapter.stop(dead)
-    expect(homeStops).toEqual(['r16solo'])
-  })
-
-  test('a DEAD record naming the same home does not block stopping the live owner', async () => {
-    seedDead('codex', { codexHomeName: 'r16shared' })                       // lingering dead record
-    const live = seedDead('codex', { codexHomeName: 'r16shared' })
-    delete live.deadAt
-    await realStopAdapter.stop(live)
-    expect(homeStops).toEqual(['r16shared'])
   })
 
   test('a resumed session reserves its adopted home against new spawns', () => {
     const next = registry.pickSessionName()
     seedDead('codex', { codexHomeName: next, deadAt: undefined })
     expect(registry.pickSessionName()).not.toBe(next)
+  })
+
+  test('resuming a Codex session whose worktree branch base matches its codexHomeName does not self-deadlock', async () => {
+    const home = 'r16wt'
+    seedDead('codex', { tmuxName: home, codexHomeName: home, worktree: { repo: tmpdir(), path: tmpdir(), branch: `wt/${home}` } })
+    await handleResumeIntercept(msg())
+    expect(launches).toHaveLength(1)
+    expect(announced()).toContain('resumed — full context restored')
+    expect(registry.reservedNames.has(home)).toBe(false)
   })
 })
 
@@ -418,66 +419,4 @@ describe('handleResumeIntercept — Claude (pinned, unchanged)', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 3. Stale reconnect must not land on a successor's home (invariant 10)
-// ---------------------------------------------------------------------------
 
-describe('stale Codex reconnect', () => {
-  function seedLive(id: string, home: string): SessionInfo {
-    const info = { sessionId: id, topic: 't', threadId: `th-${id}`, createdAt: Date.now(), lastActive: Date.now(),
-      tmuxName: `r16-${id}`, codexHomeName: home, listening: false, engine: 'codex', sessionType: 'thread_owner',
-      codexThreadId: `T-${id}`, deadAt: 1 } as SessionInfo
-    registry.set(id, info)
-    seeded.add(id)
-    return info
-  }
-
-  test('reconnectSession: record replaced during the failed-resume backoff → no connect on the new owner\'s socket', async () => {
-    const engine = { ...fakeEngine(), isSocketLive: async () => true, disconnected: 0 } as any
-    engine.disconnect = () => { engine.disconnected++ }
-    const A = seedLive('r16-A', 'r16shared')
-    engine.connectAndResume = async () => {
-      // B adopts the home while A is mid-reconnect; A's record is gone.
-      registry.delete(A.sessionId)
-      seedLive('r16-B', 'r16shared')
-      throw new Error('thread not loaded')
-    }
-    const adapter = codexAdapter(engine, fakeProc() as any)
-
-    const realRetry = resumeRetry.ms
-    resumeRetry.ms = 1 // the backoff's length is not under test
-    try {
-      expect(await reconnectSession(Object.assign(A, { adapter }))).toBe(false)
-    } finally { resumeRetry.ms = realRetry }
-    expect(engine.calls.filter((c: string) => c.startsWith('connect '))).toEqual([])
-    expect(A.codexThreadId).toBe('T-r16-A')
-  })
-
-  test('production failed-resume backoff is 2s', () => {
-    expect(resumeRetry.ms).toBe(2000)
-  })
-
-  test('reconnectSession: record replaced while probing the socket → nothing attempted', async () => {
-    const A = seedLive('r16-C', 'r16shared2')
-    const engine = { ...fakeEngine(), isSocketLive: async () => { registry.delete(A.sessionId); return true } } as any
-    const adapter = codexAdapter(engine, fakeProc() as any)
-    expect(await reconnectSession(Object.assign(A, { adapter }))).toBe(false)
-    expect(engine.calls).toEqual([])
-  })
-
-  test('reconnectCodexAfterDisconnect: replaced record is not revived or given a surface', async () => {
-    const { reconnectCodexAfterDisconnect } = await import('../../app/codex-runtime.js')
-    let current: any
-    let ensured = 0, persisted = 0, failed = 0
-    const A: any = { sessionId: 'sid', engine: 'codex', tmuxName: 'r16a', codexThreadId: 'T', deadAt: 1,
-      adapter: { ...reconnecting(async () => { current = { ...A, deadAt: 2 }; return true }), surface: () => { ensured++; return 'r16a:hydra-chat' } } }
-    current = A
-    const ok = await reconnectCodexAfterDisconnect('sid', {
-      get: () => current, wait: async () => {}, persist: () => { persisted++ }, failed: () => { failed++; return true },
-    })
-    expect(ok).toBe(false)
-    expect(A.deadAt).toBe(1)
-    expect(ensured).toBe(0)
-    expect(persisted).toBe(0)
-  })
-})

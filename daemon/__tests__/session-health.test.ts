@@ -437,19 +437,6 @@ describe('orphan detection', () => {
     expect(history(info).claudeSessionId).toBe(SID)
   })
 
-  test('C4: a disconnected Codex is neither an orphan nor a crash here, whatever its anchor tmux says (its runtime owns its death), and never asks tmux for the pane', () => {
-    // The real Codex adapter, disconnected: its socket is its execution, so it cannot be running without a channel.
-    const adapter = Object.assign(Object.create(engines.codex), { isConnected: () => false })
-    const info = seed({ ageMs: OLD, engine: 'codex', adapter })
-    tmux.alive(info.tmuxName); tmux.pid(info.tmuxName, PID); tmux.seedClaudeSession(PID, SID)
-    pollSessionsOnce(NOW)
-    expect(tmux.calls().filter(c => c.startsWith('list-panes'))).toEqual([])
-    expect(info.claudeSessionId).toBeUndefined()
-    expect(to(info, '⚠️')).toHaveLength(0)
-    expect(to(info, '💀')).toHaveLength(0)
-    expect(info.deadAt).toBeUndefined()
-  })
-
   test('C4: discovery persists the registry', () => {
     let n = 0; const p = registry.persist; (registry as any).persist = () => { n++ }
     const info = seed({ ageMs: OLD })

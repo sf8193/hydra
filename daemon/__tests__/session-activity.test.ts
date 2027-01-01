@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import { isSessionWorking, isSessionWorkingAsync, sessionLiveAsync } from '../../sessions/session-activity.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { CLAUDE_WORKING_SILENCE_S } from '../../engines/claude-engine.js'
-import { CODEX_WORKING_STALE_MS, defaultTurnSources, isCodexWorking, noteCodexTurnState } from '../../engines/codex-observation.js'
+import { defaultClaudeTurnSources } from '../../engines/claude-transcript.js'
 import { liveStateOf } from '../../engines/claude-status.js'
 import { fakeAdapter } from './test-harness.js'
-import { codexHomeDir } from '../../engines/codex-process.js'
+import { codexHomeDir } from '../../engines/codex-engine-adapter.js'
+import { codexStateFile, codexStateDir } from '../../engines/codex-session.js'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { withFakeTmux } from './fake-tmux.js'
@@ -95,10 +96,10 @@ describe('adapter live state', () => {
   })
   test('claude: read from the status file, null when unreadable, lazily', () => {
     const fake = withFakeTmux(); fake.activity('cedar', Math.floor(Date.now() / 1000))
-    const saved = { ...defaultTurnSources }
+    const saved = { ...defaultClaudeTurnSources }
     let reads = 0
     let status: { sessionId: string; status: string } | null = { sessionId: 'c', status: 'busy' }
-    Object.assign(defaultTurnSources, { readClaudeStatus: (n: string) => { reads++; return n === 'cedar' ? status : null } })
+    Object.assign(defaultClaudeTurnSources, { readClaudeStatus: (n: string) => { reads++; return n === 'cedar' ? status : null } })
     try {
       const info = { sessionId: 's1', tmuxName: 'cedar' } as SessionInfo
       const t = engines.claude.turn(info, 0)
@@ -110,12 +111,12 @@ describe('adapter live state', () => {
       expect(engines.claude.turn(info, 0).live).toBeNull()
       status = { sessionId: 'c', status: 'shell' }
       expect(engines.claude.turn(info, 0).live).toBeNull()
-    } finally { Object.assign(defaultTurnSources, saved); fake.restore() }
+    } finally { Object.assign(defaultClaudeTurnSources, saved); fake.restore() }
   })
   test('claude shell (idle with a background shell): working only while the pane was active in the last 60s', async () => {
     const fake = withFakeTmux()
-    const saved = { ...defaultTurnSources }
-    Object.assign(defaultTurnSources, { readClaudeStatus: (n: string) => n === 'cedar' ? { sessionId: 'c', status: 'shell' } : null })
+    const saved = { ...defaultClaudeTurnSources }
+    Object.assign(defaultClaudeTurnSources, { readClaudeStatus: (n: string) => n === 'cedar' ? { sessionId: 'c', status: 'shell' } : null })
     try {
       const info = { sessionId: 's1', tmuxName: 'cedar', adapter: engines.claude } as unknown as SessionInfo
       const now = Math.floor(Date.now() / 1000)
@@ -125,52 +126,54 @@ describe('adapter live state', () => {
       fake.activity('cedar', now - 120)
       expect(isSessionWorking(info)).toBe(false)
       expect(await isSessionWorkingAsync(info)).toBe(false)
-    } finally { Object.assign(defaultTurnSources, saved); fake.restore() }
+    } finally { Object.assign(defaultClaudeTurnSources, saved); fake.restore() }
   })
   test('claude: live reports working from the status file alone; the engine advertises the silence limit', () => {
     const fake = withFakeTmux()
-    const saved = { ...defaultTurnSources }
-    Object.assign(defaultTurnSources, { readClaudeStatus: (n: string) => n === 'cedar' ? { sessionId: 'c', status: 'busy' } : null })
+    const saved = { ...defaultClaudeTurnSources }
+    Object.assign(defaultClaudeTurnSources, { readClaudeStatus: (n: string) => n === 'cedar' ? { sessionId: 'c', status: 'busy' } : null })
     try {
       fake.activity('cedar', Math.floor(Date.now() / 1000) - CLAUDE_WORKING_SILENCE_S - 60) // pane silent past the limit
       const t = engines.claude.turn({ sessionId: 's1', tmuxName: 'cedar' } as SessionInfo, 0)
       expect(t.live).toBe('working') // no tmux in the adapter: isSessionWorking bounds it
       expect(t.workingSilenceLimitS).toBe(CLAUDE_WORKING_SILENCE_S)
       expect(fake.calls().filter(c => c.startsWith('display'))).toEqual([])
-    } finally { Object.assign(defaultTurnSources, saved); fake.restore() }
+    } finally { Object.assign(defaultClaudeTurnSources, saved); fake.restore() }
   })
   test('claude: live shares the outcome snapshot with confirmedComplete (one status read per turn object)', () => {
     const fake = withFakeTmux(); fake.activity('cedar', Math.floor(Date.now() / 1000))
-    const saved = { ...defaultTurnSources }
+    const saved = { ...defaultClaudeTurnSources }
     let reads = 0
-    Object.assign(defaultTurnSources, { readClaudeStatus: () => { reads++; return { sessionId: 'c', status: 'busy' } } })
+    Object.assign(defaultClaudeTurnSources, { readClaudeStatus: () => { reads++; return { sessionId: 'c', status: 'busy' } } })
     try {
       const t = engines.claude.turn({ sessionId: 's1', tmuxName: 'cedar' } as SessionInfo, 0)
       expect([t.live, t.confirmedComplete, t.live]).toEqual(['working', false, 'working'])
       expect(reads).toBe(1)
-    } finally { Object.assign(defaultTurnSources, saved); fake.restore() }
+    } finally { Object.assign(defaultClaudeTurnSources, saved); fake.restore() }
   })
-  test('codex: closed boundary wins over a fresh flag; otherwise fresh flag = working, stale/absent = unknown', () => {
-    const ev = (type: string) => JSON.stringify({ type: 'event_msg', payload: { type } })
+  test('codex: live comes from the hook file and flips to idle on a newer closed rollout boundary', () => {
+    const t0 = Date.parse('2027-01-01T12:00:00.000Z')
+    const ev = (type: string, ts: number) => JSON.stringify({ timestamp: new Date(ts).toISOString(), type: 'event_msg', payload: { type } })
     const rollout = (name: string, thread: string, lines: string[]) => {
       const dir = join(codexHomeDir(name), 'sessions', '2026', '09', '28')
       mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, `rollout-2026-09-28T07-00-00-${thread}.jsonl`), lines.join('\n') + '\n')
+      const p = join(dir, `rollout-2026-09-28T07-00-00-${thread}.jsonl`)
+      writeFileSync(p, lines.join('\n') + '\n')
+      return p
     }
-    rollout('live-tab', 'th-closed', [ev('task_started'), ev('task_complete')])
-    rollout('live-tab', 'th-open', [ev('task_started')])
-    const live = (id: string, thread: string | undefined, home = 'live-tab') =>
-      engines.codex.turn({ sessionId: id, tmuxName: 'x', codexThreadId: thread, codexHomeName: home } as unknown as SessionInfo, 0).live
-    noteCodexTurnState('fresh', false)
-    noteCodexTurnState('stale', false, Date.now() - CODEX_WORKING_STALE_MS - 1000)
-    expect([
-      live('fresh', 'th-closed'),      // closed + fresh flag -> idle (boundary wins)
-      live('fresh', 'th-open'),        // open + fresh -> working
-      live('stale', 'th-open'),        // open + stale -> unknown
-      live('fresh', undefined),        // no thread id, fresh flag -> working
-      live('none', undefined),         // nothing known -> unknown
-      live('none', 'th-missing'),      // no rollout file, no flag -> unknown
-      live('fresh', 'th-missing'),     // no rollout file, fresh flag -> working
-    ]).toEqual(['idle', 'working', null, 'working', null, null, 'working'])
+    const { utimesSync } = require('fs') as typeof import('fs')
+    const writeState = (sid: string, live: 'working' | 'idle', transcriptPath: string, mtimeMs: number) => {
+      mkdirSync(codexStateDir(), { recursive: true })
+      const f = codexStateFile(sid)
+      writeFileSync(f, JSON.stringify({ threadId: 'th', transcriptPath, live }))
+      utimesSync(f, mtimeMs / 1000, mtimeMs / 1000)
+    }
+    const rClosed = rollout('live-tab', 'th-closed', [ev('task_started', t0), ev('task_complete', t0 + 5000)])
+    const rOpen = rollout('live-tab', 'th-open', [ev('task_started', t0)])
+    const live = (id: string) => engines.codex.turn({ sessionId: id, tmuxName: 'x' } as unknown as SessionInfo, 0).live
+    writeState('cx-closed-newer', 'working', rClosed, t0 + 1000)
+    writeState('cx-open', 'working', rOpen, t0 + 1000)
+    writeState('cx-idle', 'idle', rOpen, t0 + 1000)
+    expect([live('cx-closed-newer'), live('cx-open'), live('cx-idle'), live('cx-none')]).toEqual(['idle', 'working', 'idle', null])
   })
 })

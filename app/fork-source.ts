@@ -6,6 +6,8 @@ import { hosts } from '../infra/host/pool.js'
 import { shq } from '../infra/exported-file.js'
 import type { HostName, InspectForkErrorKind } from '../shared/host-protocol.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
+import { conversationIdOf } from '../sessions/conversation-id.js'
+import { conversationsOf } from '../infra/conversations.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { UUID } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
@@ -15,7 +17,7 @@ import { claudeLaunchCwd, predecessorOf } from './session-lifecycle.js'
 export type ResolvedForkSource = Predecessor & { host: HostName }
 
 /** What a session is looked up by, kept both on its record and in thread history. */
-type SessionKeys = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'claudeSessionId' | 'codexThreadId'>
+type SessionKeys = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'codexThreadId'>
 
 /**
  * The session a name or an id matches: the live record, else the latest dead record,
@@ -116,7 +118,8 @@ async function forkSourceOfConversation(id: string): Promise<ResolvedForkSource>
     return { engine: 'claude', fork: { claudeSessionId: id, parentName: `conversation ${id.slice(0, 8)}` }, cwd: inspected.cwd, host: hosts.localName }
   }
   if (inspected.kind === 'cwd_missing') throw new Error(`cannot fork: ${inspected.reason}`)
-  const other = findSession(s => s.sessionId === id || s.codexThreadId === id)
+  const other = findSession(s => s.sessionId === id || s.codexThreadId === id || conversationsOf(s.sessionId).includes(id))
+    ?? findSession(s => conversationIdOf(s) === id)
   if (other) {
     const { engine, tmuxName } = 'record' in other ? other.record : other.history
     refuseUnforkable(engine, tmuxName)

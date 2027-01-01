@@ -16,9 +16,7 @@ import { keptNotice } from '../../app/thread-kept.js'
 import { _resetRecoveryDeps, _setRecoveryDeps, reviveDeps } from '../../app/recovery.js'
 import { codexStaticTools } from '../../engines/bridge-tools.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
-import { CodexEngine } from '../../engines/codex-engine.js'
 import { on } from '../../infra/event-bus.js'
-import { codexAdapter } from './codex-adapter.js'
 import { _resetBackoff, activeBackoff, recordFailure } from '../../infra/recovery-backoff.js'
 import { effectiveTurnOf, progressOf, turnOf } from '../../app/turn.js'
 import { _resetPausesForTesting, operatorCancelsWait, operatorWaits, startWaitsClock, wakeDueThreads } from '../../app/waits.js'
@@ -289,13 +287,6 @@ describe('waking', () => {
       expect(wrote.filter(l => l.includes('the build'))).toHaveLength(1); expect(waits('a')).toEqual([])
       expect(wrote.join('')).not.toContain('neverQueue')   // hydra's own word to the engine, not the session's
     } finally { transport.messageQueues.delete('a'); transport.delete('a') }
-  })
-
-  test('a Codex session reconnecting counts as connected but takes no wake into its queue: the wait is kept', async () => {
-    const a = session('a', { engine: 'codex' }); await ask('a', { in_minutes: 5, why: 'the build' })
-    const codex = codexAdapter(new CodexEngine()); (a.adapter as any).deliver = codex.deliver.bind(codex)
-    await at(NOW + 5 * MIN)
-    expect(waits('a')).toHaveLength(1); expect(posts[0]!.text).toContain('Codex is reconnecting. Hydra keeps trying.')
   })
 
   test('the moment a wait ends is said once: a delivery\'s is when it landed, and a move is no end', async () => {

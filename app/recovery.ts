@@ -43,6 +43,9 @@ type RecoveryDeps = { tryResume: typeof tryResume; doSpawnSession: typeof doSpaw
 const defaultRecoveryDeps: RecoveryDeps = { tryResume, doSpawnSession, tryRespawn, later: (fn, ms) => { setTimeout(() => void fn(), ms).unref() } }
 let recoveryDeps: RecoveryDeps = defaultRecoveryDeps
 export function _setRecoveryDeps(custom: Partial<RecoveryDeps>): void { recoveryDeps = { ...defaultRecoveryDeps, ...custom } }
+/** Concurrent-resume locks (fromSessionId and engine-scoped home), kept separate from `registry.reservedNames` so a session's own worktree reservation never self-deadlocks resume. */
+export const _activeResumeLocksForTesting = new Set<string>()
+const activeResumeLocks = _activeResumeLocksForTesting
 export function _resetRecoveryDeps(): void { recoveryDeps = defaultRecoveryDeps }
 /** The executors in effect, for a fork (its own kind of spawn) that shares the test seam. */
 export function currentRecoveryDeps(): RecoveryDeps { return recoveryDeps }
@@ -259,7 +262,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       tmuxName: lastTmuxName, claudeSessionId,
       codexThreadId: entry?.codexThreadId ?? dead?.codexThreadId,
       codexHomeName: entry?.codexHomeName ?? dead?.codexHomeName,
-      sessionId: entry?.sessionId,
+      sessionId: entry?.sessionId ?? dead?.sessionId,
     })
     // The `respawn` command hands the dead session's bucket down (a template or a flag on the topic wins); a revive keeps it.
     const shared = { engine, ...(req.respawnOnly ? { inheritedLabel: label } : { label }), ...(carriedOut && { carryOver: carriedOut }), ...keep, ...named, ...acting, ...origin, ...limited, ...budget }
@@ -279,36 +282,28 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
           ...reuse, ...named, ...acting, ...limited,
           ...(worktree && { worktree, preserveWorktree: true }), ...(carriedOut && { carryOver: carriedOut }), ...budget, ...quiet,
         })
-      } else if (r && 'resumeSession' in r) {
-        // The reservation is the lock: two resumes of one dead session would each continue its conversation or copy its file into a live session.
-        const from = r.resumeSession.fromSessionId
-        if (registry.reservedNames.has(from)) { busy = true; return undefined }
-        const held = reserve(from)
+      } else if (r && ('resumeSession' in r || 'resumeCodex' in r)) {
+        const cont = 'resumeCodex' in r ? { kind: 'resume-codex' as const, ...r.resumeCodex } : { kind: 'resume-session' as const, fromSessionId: r.resumeSession.fromSessionId }
+        const home = resolveEngine(engine).resumeHome?.(cont)
+        const homeKey = home?.key
+        const locks = [...new Set([cont.kind === 'resume-session' ? cont.fromSessionId : undefined, homeKey ? `${engine}:${homeKey}` : undefined].filter((k): k is string => !!k))]
+        if (locks.some(k => activeResumeLocks.has(k))) { busy = true; return undefined }
+        for (const k of locks) activeResumeLocks.add(k)
+        const reservedHome = !!homeKey && !registry.reservedNames.has(homeKey)
+        if (reservedHome) registry.reservedNames.add(homeKey!)
+        const what = 'resumeCodex' in r ? `codex resume of ${r.resumeCodex.threadId} in home ${r.resumeCodex.homeName}` : `${engine} resume of session ${r.resumeSession.fromSessionId}`
         try {
           result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
-            ...common, existingThreadId: thread.threadId, resumeSession: r.resumeSession, preserveWorktree: true, ...reuse, ...quiet,
+            ...common, existingThreadId: thread.threadId,
+            ...('resumeCodex' in r ? { resumeCodex: r.resumeCodex } : { resumeSession: r.resumeSession, preserveWorktree: true }),
+            ...reuse, ...quiet,
           })
         } catch (err) {
-          process.stderr.write(`daemon: ${engine} resume of session ${from} failed: ${err}\n`)
+          process.stderr.write(`daemon: ${what} failed: ${err}\n`)
           lastError = errorText(err); lastRefused = err instanceof PolicyRefusal
         } finally {
-          if (held) registry.reservedNames.delete(from)
-        }
-      } else if (r && 'resumeCodex' in r) {
-        // A held home means another resume (or spawn) is mid-launch on it; a second would double-launch the same
-        // CODEX_HOME. Hold the home's name across the kill → launch → persist window.
-        const home = r.resumeCodex.homeName
-        if (registry.reservedNames.has(home)) { busy = true; return undefined }
-        const held = reserve(home)
-        try {
-          result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
-            ...common, existingThreadId: thread.threadId, resumeCodex: r.resumeCodex, ...reuse, ...quiet,
-          })
-        } catch (err) {
-          process.stderr.write(`daemon: codex resume of ${r.resumeCodex.threadId} in home ${home} failed: ${err}\n`)
-          lastError = errorText(err); lastRefused = err instanceof PolicyRefusal
-        } finally {
-          if (held) registry.reservedNames.delete(home)
+          for (const k of locks) activeResumeLocks.delete(k)
+          if (reservedHome) registry.reservedNames.delete(homeKey!)
         }
       }
       if (result) return ok(result, 'resumed')

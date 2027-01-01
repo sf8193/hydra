@@ -25,8 +25,8 @@ import { resumeIdleLimit } from '../../sessions/idle-limit.js'
 import type { SessionLabel } from '../../shared/constants.js'
 import { isRestricted, isRestrictedPolicy } from '../../shared/policy-record.js'
 import { engineLimitsAccess, engineProfile } from '../../shared/engines/index.js'
+import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { EngineAdapter, LaunchResult, ProviderId, ResumeContinuation } from '../../engines/engine-adapter.js'
-import { resumeHomeOwner } from '../../engines/codex-engine-adapter.js'
 import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
 import { withHoldsNotice } from '../../shared/holds.js'
 import { withPlanNotice } from '../../shared/plan.js'
@@ -165,12 +165,13 @@ export async function resolveOrCreateThread(
     isJoin: boolean
     /** The conversation this start continues, when it is a resume. */
     resume?: ResumeContinuation
+    engine: ProviderId
   },
   carry: SpawnCarry,
   opts: SpawnOpts | undefined,
 ): Promise<ResolvedThread> {
   let { chatId } = params
-  const { messageId, tmuxName, threadName, originType, originFrom, worktreeTarget, isJoin, resume } = params
+  const { messageId, tmuxName, threadName, originType, originFrom, worktreeTarget, isJoin, resume, engine } = params
   const isResume = !!resume
   let threadId: string | undefined
   let anchorMessageId: string | undefined
@@ -284,14 +285,14 @@ export async function resolveOrCreateThread(
     }
   }
 
-  // Codex resume adopts the original CODEX_HOME. Refuse if anything other than the
-  // record being replaced owns that home —
-  // launching would restart another owner's app-server. Throws before any mutation.
-  if (opts?.resumeCodex) {
+  // Engines that adopt a shared home directory on resume (e.g. Codex CODEX_HOME) refuse before killing the replaced
+  // session if another record owns that home — launching would overwrite its config.toml, MCP env, and hooks.json.
+  const resumeHome = resume ? resolveEngine(engine).resumeHome?.(resume) : undefined
+  if (resumeHome) {
     const replacing = threadId ? registry.getByThread(threadId) : undefined
-    const owner = resumeHomeOwner(registry.values(), opts.resumeCodex, replacing)
+    const owner = resumeHome.owner(registry.values(), replacing)
     if (owner) {
-      throw new Error(`codex home ${opts.resumeCodex.homeName} is owned by ${owner.tmuxName} — cannot resume into it`)
+      throw new Error(`${resumeHome.label} is owned by ${owner.tmuxName} — cannot resume into it`)
     }
   }
 

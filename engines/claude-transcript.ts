@@ -3,9 +3,10 @@
 // A Claude turn's answer is its transcript: Claude has no push signal for turn
 // end, so the reply guard reads the JSONL back.
 
-import type { ConversationForensics } from './conversation-forensics.js'
+import { readConversationForensics, type ConversationForensics } from './conversation-forensics.js'
 import type { TurnOutcome } from './engine-adapter.js'
-import { liveStateOf, type ClaudeLiveStatus } from './claude-status.js'
+import { liveStateOf, readClaudeStatus, type ClaudeLiveStatus } from './claude-status.js'
+import { transcriptPathFor } from '../infra/usage.js'
 import type { LiveState, LoginFailedTurn } from './engine-adapter.js'
 
 // The two transcript sources a turn outcome reads — injected so tests can fake them.
@@ -14,6 +15,13 @@ export type TranscriptSources = {
   readConversationForensics: (transcriptPath: string) => ConversationForensics | null
   // Optional so a test that fakes only the transcript needs no live status.
   readClaudeStatus?: (tmuxName: string) => ClaudeLiveStatus | null
+}
+
+/** Live Claude turn sources; tests may swap members and restore them in `finally`. */
+export const defaultClaudeTurnSources: TranscriptSources = {
+  transcriptPathFor: (id) => transcriptPathFor(id),
+  readConversationForensics: (p) => readConversationForensics(p),
+  readClaudeStatus: (name) => readClaudeStatus(name),
 }
 
 // The last assistant text in a transcript's forensics, if complete and given after sinceMs.

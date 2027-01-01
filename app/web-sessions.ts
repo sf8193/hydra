@@ -14,6 +14,7 @@ import { operatorIds } from '../sessions/access.js'
 import { hosts } from '../infra/host/pool.js'
 import type { CitedFolders, HostName } from '../shared/host-protocol.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
+import { conversationIdOf } from '../sessions/conversation-id.js'
 import { mainTmux } from '../sessions/main.js'
 import { parentSessionOf, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
@@ -29,7 +30,8 @@ import type { ChatRecord } from './web-chat.js'
 
 /** Every conversation of a session that is running (`tmuxName`) or has ended (no `tmuxName`: its name may be another's by now). */
 function conversations(key: string, engine: ChatRecord['engine'], recorded: string | undefined, tmuxName?: string, host?: HostName): string[] {
-  return conversationsOf(key, recorded, tmuxName === undefined ? undefined : resolveEngine(engine).conversationNow?.({ tmuxName, host }))
+  const live = tmuxName === undefined ? undefined : { tmuxName, host }
+  return conversationsOf(key, recorded, conversationIdOf({ sessionId: key, engine }, live))
 }
 
 const mainConversations = (): string[] => conversations('main', 'claude', undefined, mainTmux())
@@ -114,7 +116,7 @@ export const crashedSessions = (): string[] => threadRegistry.unseenCrashes().ma
 /** Notes what each running session's conversation is now. Run on a timer, so a /clear between two reads of a chat is not missed. */
 export function noteConversations(): void {
   mainConversations()
-  for (const s of registry.values()) conversations(s.sessionId, s.engine, s.claudeSessionId, s.tmuxName, s.host)
+  for (const s of registry.values()) conversations(s.sessionId, s.engine, s.claudeSessionId ?? s.codexThreadId, s.tmuxName, s.host)
 }
 
 /** Main and every session hydra runs, each with the chat it talks in. */
@@ -175,12 +177,18 @@ function expand(record: ChatRecord, ids: string[]): ChatRecord[] {
  */
 export function sessionsOf(thread: string): ChatRecord[] {
   const main = expand({ sessionId: 'main', tmuxName: 'main', engine: 'claude', startedAt: 0, main: true }, mainConversations())
-  const others = visitorsOf(thread).flatMap(v => expand(
-    { sessionId: v.sessionId, tmuxName: v.tmuxName, engine: v.engine, startedAt: 0, visitor: true, codexHomeName: v.codexHomeName, host: v.host },
-    conversations(v.sessionId, v.engine, undefined, registry.get(v.sessionId)?.tmuxName, v.host)))
+  const others = visitorsOf(thread).flatMap(v => {
+    const live = registry.get(v.sessionId)
+    return expand(
+      { sessionId: v.sessionId, tmuxName: v.tmuxName, engine: v.engine, startedAt: 0, visitor: true, codexHomeName: v.codexHomeName, host: v.host },
+      conversations(v.sessionId, v.engine, undefined, live?.tmuxName, v.host),
+    )
+  })
   if (thread === DEFAULT_SESSION_CHANNEL) return [...main, ...others]
-  const own = (threadRegistry.get(thread)?.sessionHistory ?? []).flatMap(h =>
-    expand(h, conversations(h.sessionId, h.engine, h.claudeSessionId ?? h.codexThreadId, h.endedAt == null ? registry.get(h.sessionId)?.tmuxName : undefined, h.host)))
+  const own = (threadRegistry.get(thread)?.sessionHistory ?? []).flatMap(h => {
+    const live = h.endedAt == null ? registry.get(h.sessionId) : undefined
+    return expand(h, conversations(h.sessionId, h.engine, h.claudeSessionId ?? h.codexThreadId, live?.tmuxName, h.host))
+  })
   return [...own, ...main.map(r => ({ ...r, visitor: true as const })), ...others]
 }
 

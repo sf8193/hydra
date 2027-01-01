@@ -1,7 +1,6 @@
 // The web chat's Interrupt button: ends the turn a session is in, as a `!` message does, and says nothing to it.
 
-import { claudeTurnOutcome } from '../engines/claude-transcript.js'
-import { defaultTurnSources } from '../engines/codex-observation.js'
+import { claudeTurnOutcome, defaultClaudeTurnSources } from '../engines/claude-transcript.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { mainSubject, mainTmux } from '../sessions/main.js'
@@ -13,7 +12,7 @@ import { clearPendingReply, noteReportOwed } from './reply-guard.js'
 /** A call that ends the turn of what runs in `thread`; undefined when `session` is no longer it, or it is between turns. */
 async function interrupterOf(thread: string, session: string): Promise<(() => Promise<void>) | undefined> {
   if (thread === DEFAULT_SESSION_CHANNEL) {
-    if (session !== 'main' || claudeTurnOutcome({ ...mainSubject(), sessionId: 'main' }, 0, defaultTurnSources).live !== 'working') return undefined
+    if (session !== 'main' || claudeTurnOutcome({ ...mainSubject(), sessionId: 'main' }, 0, defaultClaudeTurnSources).live !== 'working') return undefined
     return () => hosts.local.interact({ tmuxName: mainTmux(), exact: true }, { kind: 'interrupt' })
   }
   const s = liveOccupant(thread)

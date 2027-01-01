@@ -36,7 +36,7 @@ Hydra resolves `CLAUDE_CONFIG_DIR` the same way (`cli/helpers.ts:70`). If the se
 
 Before any daemon check. Every daemon instrument can read green while the backing model is dead.
 
-**Codex sessions** — pane-probe skips Codex entirely (`pane-probe.ts:524`). Instead: (1) check socket exists: `[ -S ~/.codex/hydra-<name>/app-server-control/app-server-control.sock ]`, (2) check process alive: `ps aux | grep codex`, (3) check for watchdog timeout in daemon log — `CodexEngine` fires after `WATCHDOG_MS` if a turn stalls (`codex-engine.ts`). If all three are clean but the session is silent, the issue is upstream (daemon/bridge).
+**Codex sessions** — Codex now runs directly in tmux like `agy` (per-session `CODEX_HOME/hooks.json` + rollout JSONL, no app-server socket). Check `tmux capture-pane -t <name> -p -J | tail -30`, the hook state file under `<state>/codex-sessions/<sessionId>.json`, and the session's stderr log under `<state>/spawn-logs/`.
 
 ```bash
 tmux capture-pane -t '=<session-name>:' -p -J | tail -30

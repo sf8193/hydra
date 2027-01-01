@@ -28,17 +28,28 @@ import { engines } from '../../sessions/engine-instances.js'
 import { withFakeTmux } from './fake-tmux.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import type { ConversationForensics } from '../../engines/conversation-forensics.js'
-import { claudeTurnOutcome } from '../../engines/claude-transcript.js'
-import { codexTurnOutcome, type TurnSources } from '../../engines/codex-observation.js'
+import { claudeTurnOutcome, type TranscriptSources } from '../../engines/claude-transcript.js'
+import type { TurnOutcome } from '../../engines/engine-adapter.js'
 import type { Occupancy } from '../../sessions/occupancy.js'
 // Liveness is occupancy()'s answer, set per record; a stand-in's stamp (`deadAt`) is not consulted: a stamped record may still run.
 const occupancies = new Map<string, Occupancy>()
 const occupancyOf = (s: { sessionId: string }): Occupancy => occupancies.get(s.sessionId) ?? 'connected'
 
+type FakeTurnSources = TranscriptSources & {
+  getLastCodexMessage: (sessionId: string, sinceMs: number) => string | null
+  isCodexTurnComplete: (sessionId: string) => boolean
+}
+function fakeCodexOutcome(info: SessionInfo, sinceMs: number, src: FakeTurnSources): TurnOutcome {
+  if (info.claudeSessionId) return claudeTurnOutcome(info, sinceMs, src)
+  return {
+    get confirmedComplete() { return src.isCodexTurnComplete(info.sessionId) },
+    answer: () => src.isCodexTurnComplete(info.sessionId) ? src.getLastCodexMessage(info.sessionId, sinceMs) : null,
+  }
+}
 
 // deps.turnOutcome over fake sources; the engine switch mirrors resolveEngine.
-function turnOutcomeOver(src: TurnSources) {
-  return (i: SessionInfo, s: number) => (i.engine === 'codex' ? codexTurnOutcome : claudeTurnOutcome)(i, s, src)
+function turnOutcomeOver(src: FakeTurnSources) {
+  return (i: SessionInfo, s: number) => (i.engine === 'codex' ? fakeCodexOutcome : claudeTurnOutcome)(i, s, src)
 }
 
 function fakeForensics(over: Partial<ConversationForensics> = {}): ConversationForensics {

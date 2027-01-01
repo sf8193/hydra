@@ -13,10 +13,6 @@ import { _resetDelivery, _setDeliveryDeps, deliverUserMessage, flushAllHeld } fr
 import { carryOver, recoveryCarry } from '../../app/lifecycle/channel.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { deliverToAdapter, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
-import { noteDeferredWorkStarted } from '../../sessions/message-tally.js'
-import { CodexEngine } from '../../engines/codex-engine.js'
-import { CodexEngineAdapter, codexLaunchProcess } from '../../engines/codex-engine-adapter.js'
-import { CodexPiggyback } from '../../sessions/codex-piggyback.js'
 import { nowMs } from '../../shared/clock.js'
 import { fakeAdapter } from './test-harness.js'
 
@@ -502,80 +498,4 @@ describe('R2: messages from people or sessions re-arm complete sessions; hydra n
     }
   })
 
-  test('Codex deferred turn queued behind a running turn stamps lastWorkAt when the deferred turn starts (and ignores queued reactions)', async () => {
-    const tmpDir = mkdtempSync(join(tmpdir(), 'codex-defer-r2-'))
-    const engine = new CodexEngine()
-    const piggyback = new CodexPiggyback(join(tmpDir, 'piggyback.json'))
-    const adapter = new CodexEngineAdapter(engine, codexLaunchProcess, piggyback, registry)
-    // Wire the same listener bindCodexRuntime installs in production.
-    engine.on('deferredTurnStarted', (sid: string, text: string) => { noteDeferredWorkStarted(sid, text) })
-    try {
-      const t1 = 1_770_000_000_000
-      setSystemTime(t1)
-      const info = makeCompleteSession(t1 - 10_000, { engine: 'codex', adapter })
-
-      // Seed a fake live Codex connection with an active turn (`currentTurnId = 'turn-1'`).
-      const startedTexts: string[] = []
-      const fakeConn = {
-        sessionId: info.sessionId,
-        threadId: 'codex-thread-1',
-        currentTurnId: 'turn-1',
-        turnPending: false,
-        lastKnownTurnId: 'turn-1',
-        deferredTurnQueue: [] as string[],
-        retryTimers: new Set<ReturnType<typeof setTimeout>>(),
-        messageBuffer: [] as string[],
-      }
-      ;(engine as unknown as { connections: Map<string, unknown> }).connections.set(info.sessionId, fakeConn)
-      ;(engine as unknown as { startTurn: (sid: string, text: string) => Promise<void> }).startTurn = async (_sid, text) => {
-        startedTexts.push(text)
-      }
-      ;(engine as unknown as { reconcileBeforeDeferredDrain: () => void }).reconcileBeforeDeferredDrain = () => {}
-
-      // At t1, operator message is queued behind turn-1 (`deferUntilTurnComplete: true` -> `via: 'queued-turn'`).
-      const qWork = await deliverToAdapter(info, {
-        type: 'notification',
-        content: 'Follow-up Codex task',
-        deferUntilTurnComplete: true,
-        meta: { chat_id: info.threadId, message_id: 'm-c1', user: 'op', user_id: 'U-op', ts: new Date(t1).toISOString() },
-      }, transport.bridgeState(info.sessionId))
-      expect(qWork).toEqual({ status: 'accepted', via: 'queued-turn' })
-      await Bun.sleep(0)
-      expect(info.lastWorkAt).toBe(t1)
-
-      // At t2 > t1, turn-1 finishes and marks phase: complete.
-      setSystemTime(t1 + 5_000)
-      info.progress = { inFlight: 'turn-1 done', next: 'none', needsYou: [], at: t1 + 5_000, phase: ['complete'] }
-      expect(isSessionComplete(info)).toBe(true)
-
-      // At t3 > t2, turn-1 completes and the deferred work turn starts -> deferredTurnStarted re-stamps lastWorkAt = t3 > t2.
-      setSystemTime(t1 + 10_000)
-      fakeConn.currentTurnId = ''
-      ;(engine as unknown as { drainDeferredTurns: (c: unknown) => void }).drainDeferredTurns(fakeConn)
-      await Bun.sleep(0)
-      expect(startedTexts.some(t => t.includes('Follow-up Codex task'))).toBe(true)
-      expect(info.lastWorkAt).toBe(t1 + 10_000)
-      expect(isSessionComplete(info)).toBe(false)
-
-      // Re-mark complete at t4, then queue a REACTION behind an active turn: starting that deferred reaction must NOT un-complete.
-      setSystemTime(t1 + 15_000)
-      applyProgress(info, { in_flight: 'all done', next: 'none', needs_you: [], holder: 'me', phase: 'complete' })
-      expect(isSessionComplete(info)).toBe(true)
-      fakeConn.currentTurnId = 'turn-2'
-      const qRx = await deliverToAdapter(info, {
-        type: 'notification',
-        content: '[reaction] op reacted 👍',
-        deferUntilTurnComplete: true,
-        meta: { chat_id: info.threadId, message_id: 'm-c2', user: 'op', user_id: 'U-op', ts: new Date(t1 + 15_000).toISOString(), [REACTION_META]: '👍' },
-      }, transport.bridgeState(info.sessionId))
-      expect(qRx).toEqual({ status: 'accepted', via: 'queued-turn' })
-      setSystemTime(t1 + 20_000)
-      fakeConn.currentTurnId = ''
-      ;(engine as unknown as { drainDeferredTurns: (c: unknown) => void }).drainDeferredTurns(fakeConn)
-      await Bun.sleep(0)
-      expect(isSessionComplete(info)).toBe(true)
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true })
-    }
-  })
 })

@@ -85,16 +85,11 @@ test('predecessor survives persist and a reload', () => {
   }
 })
 
-test('predecessorOf: a Codex thread gives its thread id and home; no native id gives undefined', () => {
+test('predecessorOf: Codex is not forkable, so it yields undefined', () => {
   const codex = mk('fp-3', 'reed', { engine: 'codex', codexThreadId: 'th-9', codexHomeName: 'reed-home', worktree: { repo: '/repo', path: '/wt/reed', branch: 'wt/x' } })
   const bare = mk('fp-4', 'moss', { engine: 'codex', worktree: { repo: '/repo', path: '/wt/moss', branch: 'wt/x' } })
   try {
-    expect(predecessorOf(codex)).toEqual({
-      engine: 'codex',
-      fork: { codexThreadId: 'th-9', codexHomeName: 'reed-home', parentName: 'reed' },
-      cwd: '/wt/reed',
-      host: LOCAL_HOST,
-    })
+    expect(predecessorOf(codex)).toBeUndefined()
     expect(predecessorOf(bare)).toBeUndefined()
   } finally {
     registry.delete('fp-3'); registry.delete('fp-4')

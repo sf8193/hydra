@@ -34,16 +34,11 @@ HYDRA_STATE_DIR="$task_state_dir" DISCORD_STATE_DIR="$task_state_dir" bun test
 Opt-in real-process acceptance test (requires an existing Codex login):
 
 ```sh
-bun scripts/check-codex-recovery.ts --live
+HYDRA_CODEX_E2E=1 bun run test daemon/__tests__/codex-engine.tmux.test.ts
 ```
 
-This uses a temporary HOME, isolated tmux socket, a stub chat gateway, real
-app-server RPCs, and two model turns (one brief history marker and one interrupted
-turn). Other initial turns are recorded without invoking the model. Checks cover
-UI-only loss, refusing replacement of a live engine, native fork history and
-isolation, reconnect after a missed completion, retirement fencing, kill/resume,
-and kill/respawn with model continuity. Temporary state is retained for diagnosis;
-owned app-servers and tmux sessions are cleaned up.
+Codex runs directly in tmux like `agy` (bracketed paste in, `codex-mcp-server.ts`
+tools out, per-session `CODEX_HOME/hooks.json` + rollout JSONL for observation).
 
 This is not a substitute for a full Discord review-protocol soak test or a host
 crash test. The broader SessionRuntime/EngineAdapter migration remains separate.

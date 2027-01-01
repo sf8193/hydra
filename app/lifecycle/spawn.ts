@@ -139,7 +139,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
 
   // Stage 1: resolve/create thread and clean up any dead occupant.
   const thread = await resolveOrCreateThread(
-    { chatId, messageId, tmuxName, threadName, originType, originFrom, worktreeTarget, isJoin, resume },
+    { chatId, messageId, tmuxName, threadName, originType, originFrom, worktreeTarget, isJoin, resume, engine },
     carry,
     opts,
   )
@@ -262,6 +262,7 @@ async function spawnOnHost(host: HostName, args: {
         ...(hostDefaultCwd && { hostDefaultCwd }),
         tools: opts?.tools, disallowedTools: carry.disallowedTools,
         ...(continuation && { continuation }),
+        ...(thread.pendingReplace && { replacingSessionId: thread.pendingReplace.existing.sessionId }),
         threadId: thread.threadId, sessionType: spawnType, ...(policy && { policy }),
         ...(!hasWaits(sessionId, spawnType) && { ownTimers: true as const }),
       }).catch(async (err: unknown) => {

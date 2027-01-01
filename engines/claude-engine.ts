@@ -28,10 +28,9 @@ import { claude } from '../shared/engines/claude.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
 import { lastContextTurn, projectDirName, projectsRoot, readTail, sessionTranscriptPath, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
-import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
+import { answeredSince, claudeTurnOutcome, defaultClaudeTurnSources, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus, withOneStatusRead } from './claude-status.js'
 import { readChat, readClosing } from './claude-chat.js'
-import { defaultTurnSources } from './codex-observation.js'
 import { CLAUDE_CONFIG, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { capturedSpawnVars, stateEnvUnsets, withRaisedFdLimit } from '../shared/spawn-env.js'
 import { modsExport } from '../infra/mods.js'
@@ -357,7 +356,7 @@ export class ClaudeEngine implements EngineAdapter {
 
   turn(info: SessionInfo, sinceMs: number): Turn {
     const local = isLocalHost(info)
-    const sources = local ? defaultTurnSources : {
+    const sources = local ? defaultClaudeTurnSources : {
       transcriptPathFor: () => undefined,
       readConversationForensics: () => null,
       readClaudeStatus: (name: string) => hosts.of(info).cachedSnapshot()?.claudeStatus?.[name]?.status ?? null,

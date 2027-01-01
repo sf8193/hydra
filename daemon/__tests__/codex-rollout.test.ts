@@ -59,9 +59,9 @@ describe('codexLastTurn', () => {
     put('t-done', [stamped('task_started', '2026-09-28T14:00:00.000Z'), stamped('task_complete', '2026-09-28T14:01:00.500Z', { last_agent_message: 'the answer' })])
     put('t-open', [stamped('task_started', '2026-09-28T14:00:00.000Z')])
     put('t-abort', [stamped('task_started', '2026-09-28T14:00:00.000Z'), stamped('turn_aborted', '2026-09-28T14:00:30.000Z')])
-    expect(codexLastTurn(dir, 't-done')).toEqual({ boundary: 'closed', answer: 'the answer', at: Date.parse('2026-09-28T14:01:00.500Z') })
+    expect(codexLastTurn(dir, 't-done')).toEqual({ boundary: 'closed', answer: 'the answer', at: Date.parse('2026-09-28T14:01:00.500Z'), startedAt: Date.parse('2026-09-28T14:00:00.000Z') })
     expect(codexLastTurn(dir, 't-open')).toEqual({ boundary: 'open', answer: null, at: Date.parse('2026-09-28T14:00:00.000Z') })
-    expect(codexLastTurn(dir, 't-abort')).toEqual({ boundary: 'closed', answer: null, at: Date.parse('2026-09-28T14:00:30.000Z') })
+    expect(codexLastTurn(dir, 't-abort')).toEqual({ boundary: 'closed', answer: null, at: Date.parse('2026-09-28T14:00:30.000Z'), startedAt: Date.parse('2026-09-28T14:00:00.000Z') })
   })
   test('blank or missing answer and a bad timestamp read as null, not as text', () => {
     put('t-blank', [stamped('task_complete', 'not a date', { last_agent_message: '  ' })])
