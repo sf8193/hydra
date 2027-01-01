@@ -1,5 +1,5 @@
 // Shared headless Chrome/CDP helper and screen/viewport table for browser tests and scripts/capture-ui.ts.
-import { existsSync, mkdtempSync, rmSync } from 'fs'
+import { accessSync, constants, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -10,25 +10,45 @@ export const UI_VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
 ] as const
 
+const isExecutable = (p: string): boolean => {
+  try { accessSync(p, constants.X_OK); return true } catch { return false }
+}
+
 export const findChrome = () =>
-  [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p))
+  [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && isExecutable(p))
+
+/** Shared headless Chrome argv owner for both `scripts/test.sh` and standalone `openBrowserPage` launches. */
+export function chromeArgs(profile: string, { unpaced = false } = {}): string[] {
+  // A mouse on every machine: a CI runner has none, and Chrome would tell the page so (a hover card is then never shown).
+  const mouse = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'
+  return [
+    '--headless=new',
+    mouse,
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+    ...(unpaced ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : []),
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []),
+    'about:blank',
+  ]
+}
 
 /**
  * Opens a headless Chrome page controlled over CDP.
- * Reuses `sharedWsUrl` (`HYDRA_SHARED_CHROME_WS` by default when paced) via an isolated browser context, or spawns Chrome.
+ * Reuses `HYDRA_SHARED_CHROME_WS` when paced via an isolated browser context, or spawns Chrome.
  * `unpaced`: frames drawn as soon as asked for, not at a screen's rate.
  */
-export async function openBrowserPage({ chrome, unpaced = false, sharedWsUrl = unpaced ? undefined : process.env.HYDRA_SHARED_CHROME_WS, onException }: {
+export async function openBrowserPage({ chrome, unpaced = false, onException }: {
   chrome: string
   unpaced?: boolean
-  sharedWsUrl?: string
   onException?: (message: string) => void
 }) {
+  const sharedWsUrl = unpaced ? undefined : process.env.HYDRA_SHARED_CHROME_WS
   const profile = sharedWsUrl ? undefined : mkdtempSync(join(tmpdir(), 'hydra-page-'))
-  // A mouse on every machine: a CI runner has none, and Chrome would tell the page so (a hover card is then never shown).
-  const mouse = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'
   const browser = profile
-    ? Bun.spawn([chrome, '--headless=new', mouse, ...(unpaced ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : []), '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), 'about:blank'], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
+    ? Bun.spawn([chrome, ...chromeArgs(profile, { unpaced })], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
     : undefined
   let socket: WebSocket | undefined
   let closedErr: Error | undefined
@@ -136,4 +156,9 @@ export async function openBrowserPage({ chrome, unpaced = false, sharedWsUrl = u
     await close()
     throw err
   }
+}
+
+if (import.meta.main && process.argv[2] === '--print-launch' && process.argv[3]) {
+  const chrome = findChrome()
+  if (chrome) console.log([chrome, ...chromeArgs(process.argv[3])].join('\n'))
 }

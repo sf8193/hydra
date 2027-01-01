@@ -95,56 +95,55 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-# Start one shared headless Chrome only when running browser tests (full run or args touching browser-/web tests).
+# Start one shared headless Chrome only when running browser tests (full run or browser/web directory targets).
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+t0=$(date +%s)
 need_chrome=0
 has_targets=0
 for arg in "$@"; do
   case "$arg" in
     -*) ;;
-    *browser-*|web|./web|*web/__tests__*) need_chrome=1; has_targets=1 ;;
+    *browser-*|web|./web|web/__tests__|./web/__tests__|web/__tests__/|./web/__tests__/) need_chrome=1; has_targets=1 ;;
     *) has_targets=1 ;;
   esac
 done
 [ "$has_targets" -eq 0 ] && need_chrome=1
-if [ "$need_chrome" -eq 1 ]; then
-  chrome=""
-  for _c in "${CHROME:-}" "/usr/bin/google-chrome" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
-    [ -n "$_c" ] && [ -x "$_c" ] && { chrome="$_c"; break; }
+# Uses a function so `set --` preserves the script's "$@" without word-splitting spaces inside Chrome paths.
+launch_shared_chrome() {
+  _cdir="${run_tmp:-$dir}/chrome-profile"
+  _clog="${run_tmp:-$dir}/chrome.log"
+  _argv=$(bun "$root/scripts/web-browser.ts" --print-launch "$_cdir")
+  [ -n "$_argv" ] || return 0
+  mkdir -p "$_cdir" || exit 1
+  _old_ifs=$IFS
+  IFS='
+'
+  set -f
+  set -- $_argv
+  IFS=$_old_ifs
+  set +f
+  "$@" </dev/null >/dev/null 2>"$_clog" &
+  chrome_pid=$!
+  ws_url=""
+  _i=0
+  while [ "$_i" -lt 100 ]; do
+    ws_url=$(grep -Eo 'ws://127\.0\.0\.1:[0-9]+/devtools/browser/[^[:space:]]+' "$_clog" 2>/dev/null | head -n 1)
+    [ -n "$ws_url" ] && break
+    kill -0 "$chrome_pid" 2>/dev/null || break
+    sleep 0.05
+    _i=$((_i + 1))
   done
-  unset _c
-  if [ -n "$chrome" ]; then
-    chrome_dir="${run_tmp:-$dir}/chrome-profile"
-    chrome_log="${run_tmp:-$dir}/chrome.log"
-    mkdir -p "$chrome_dir" || exit 1
-    chrome_ci=""
-    [ -n "${CI:-}" ] && chrome_ci="--no-sandbox --disable-gpu"
-    # shellcheck disable=SC2086
-    "$chrome" --headless=new \
-      --blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4 \
-      --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
-      --remote-debugging-port=0 "--user-data-dir=$chrome_dir" $chrome_ci about:blank \
-      </dev/null >/dev/null 2>"$chrome_log" &
-    chrome_pid=$!
-    ws_url=""
-    _i=0
-    while [ "$_i" -lt 100 ]; do
-      ws_url=$(grep -Eo 'ws://127\.0\.0\.1:[0-9]+/devtools/browser/[^[:space:]]+' "$chrome_log" 2>/dev/null | head -n 1)
-      [ -n "$ws_url" ] && break
-      kill -0 "$chrome_pid" 2>/dev/null || break
-      sleep 0.05
-      _i=$((_i + 1))
-    done
-    unset _i
-    if [ -n "$ws_url" ]; then
-      export HYDRA_SHARED_CHROME_WS="$ws_url"
-    else
-      echo "scripts/test.sh: warning: shared Chrome did not report DevTools URL; falling back to per-file Chrome" >&2
-      kill "$chrome_pid" 2>/dev/null || true
-      wait "$chrome_pid" 2>/dev/null || true
-      chrome_pid=""
-    fi
+  unset _i _old_ifs _argv _cdir _clog
+  if [ -n "$ws_url" ]; then
+    export HYDRA_SHARED_CHROME_WS="$ws_url"
+  else
+    echo "scripts/test.sh: warning: shared Chrome did not report DevTools URL; falling back to per-file Chrome" >&2
+    kill "$chrome_pid" 2>/dev/null || true
+    wait "$chrome_pid" 2>/dev/null || true
+    chrome_pid=""
   fi
-fi
+}
+[ "$need_chrome" -eq 1 ] && launch_shared_chrome
 unset TMUX TMUX_PANE TMUX_SOCKET TMUX_PROGRAM TMUX_CONF TMUX_CONF_LOCAL TMUX_PLUGIN_MANAGER_PATH
 if tmux_bin=$(command -v tmux); then
   ln -s "$tmux_bin" "$dir/tmux.real" || exit 1
@@ -157,7 +156,6 @@ fi
 # file's mocks or module state leak into the next). Cap default workers at 6 to avoid macOS exec-scan contention on
 # busy hosts while still running the suite in parallel; override via HYDRA_TEST_WORKERS or explicit --parallel=N.
 # --timings: start the slowest files (e.g. server-sandbox.test.ts) at t=0 so no straggler extends the tail.
-root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 has_parallel=0
 has_timings=0
 for arg in "$@"; do
@@ -172,7 +170,6 @@ if [ "$has_parallel" -eq 0 ]; then
   if [ -z "${HYDRA_TEST_WORKERS:-}" ] && [ "$workers" -gt 6 ] 2>/dev/null; then workers=6; fi
   extra="--parallel=$workers"
 fi
-t0=$(date +%s)
 if [ "$has_timings" -eq 0 ] && [ -f "$root/scripts/test-timings.json" ]; then
   TMUX_TMPDIR=$dir HYDRA_NO_LAUNCHD=1 bun test ${extra:+"$extra"} --timings="$root/scripts/test-timings.json" "$@"
 else
