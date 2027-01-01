@@ -38,7 +38,7 @@ const refusalOf = (engine: 'agy' | 'codex' | 'omp', model?: string) => enginePro
 
 test('the refusal names the engine, the program looked for, and what to do', () => {
   expect(refusalOf('agy', 'carbon')).toBe("carbon needs `agy`, which was not found on the daemon's or tmux's PATH or at HYDRA_AGY_BIN. Install it (curl -fsSL https://antigravity.google/cli/install.sh | bash), or pick another model.")
-  expect(refusalOf('codex', 'sol')).toBe("sol needs `codex`, which was not found on the daemon's PATH or at HYDRA_CODEX_BIN. Install it (npm install -g @openai/codex), or pick another model.")
+  expect(refusalOf('codex', 'sol')).toBe("sol needs `codex`, which was not found on the daemon's or tmux's PATH or at HYDRA_CODEX_BIN. Install it (npm install -g @openai/codex), or pick another model.")
   expect(refusalOf('omp')).toBe("omp needs `omp`, which was not found on the daemon's or tmux's PATH or at HYDRA_OMP_BIN. Install it, or pick another model.")
 })
 
@@ -77,7 +77,7 @@ test('a pane program is found on the tmux server\'s PATH too; a daemon-launched 
   for (const name of ['agy', 'codex']) { writeFileSync(join(dir, name), '#!/bin/sh\n'); chmodSync(join(dir, name), 0o755) }
   ;(paneEnv.path as any).mockImplementation(() => dir)
   expect(engineProgramRefusal('agy')).toBeUndefined()   // a pane may find it
-  expect(engineProgramRefusal('codex')).toContain('needs `codex`')   // the daemon itself launches codex: its own PATH decides
+  expect(engineProgramRefusal('codex')).toBeUndefined() // codex runs in a pane too
 })
 
 test('the refusal is a PolicyRefusal, so a revive does not back off from a fix the operator can make', async () => {

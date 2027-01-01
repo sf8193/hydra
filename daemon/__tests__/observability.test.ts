@@ -4,8 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { trimSpawnLog, trimDaemonLog, buildCrashNotice, buildAutopsy, vitalsHeader } from '../../sessions/observability.js'
 import { readConversationForensics, type ConversationForensics } from '../../engines/conversation-forensics.js'
-import { claudeTurnOutcome, defaultClaudeTurnSources } from '../../engines/claude-transcript.js'
-import { codexTurnOutcome, defaultTurnSources, type TurnSources } from '../../engines/codex-observation.js'
+import { claudeTurnOutcome, defaultClaudeTurnSources, type TranscriptSources } from '../../engines/claude-transcript.js'
 import { engines } from '../../sessions/engine-instances.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { nextResumeCount } from '../../app/session-lifecycle.js'
@@ -430,7 +429,7 @@ describe('readConversationForensics', () => {
   })
 })
 
-// T6 (adapter-policy): the reply guard's turn-outcome composition (F1s/F2s).
+// T6 (adapter-policy): the reply guard's Claude turn-outcome composition.
 describe('turnOutcome composition', () => {
   const T = 1_000_000_000
   const iso = (ms: number) => new Date(ms).toISOString()
@@ -440,84 +439,39 @@ describe('turnOutcome composition', () => {
     lastAssistantFullText: null, lastAssistantTs: null, lastAssistantTurnComplete: true,
     queueBacklog: 0, lastConsumeTs: null, ...over,
   })
-  // Production shape: transcript at claude-abc; the codex maps hold a fresh message.
-  function src(over: { flag?: boolean; f?: ConversationForensics | null; msgAt?: number } = {}): TurnSources {
+  function src(over: { f?: ConversationForensics | null } = {}): TranscriptSources {
     const f = 'f' in over ? over.f ?? null : forensics({ lastAssistantFullText: 'transcript answer', lastAssistantTs: iso(T + 5000) })
     return {
       transcriptPathFor: (id) => id === 'claude-abc' ? '/t.jsonl' : undefined,
       readConversationForensics: (p) => p === '/t.jsonl' ? f : null,
-      getLastCodexMessage: (sid, since) => sid === 's1' && (over.msgAt ?? T + 1000) >= since ? 'codex answer' : null,
-      isCodexTurnComplete: (sid) => sid === 's1' && (over.flag ?? false),
     }
   }
-  const codex = { sessionId: 's1', engine: 'codex' } as SessionInfo
   const claude = { sessionId: 's1', engine: 'claude', claudeSessionId: 'claude-abc' } as SessionInfo
-  const codexFn = codexTurnOutcome
-  const claudeFns = [codexTurnOutcome, claudeTurnOutcome]
 
-  test('PINNED R9: Codex record holding claudeSessionId relays the transcript', () => {
-    const o = codexFn({ ...codex, claudeSessionId: 'claude-abc' }, T, src({ flag: true }))
-    expect(o.confirmedComplete).toBe(true)
+  test('Claude: complete, fresh transcript → relayed; never confirmed', () => {
+    const o = claudeTurnOutcome(claude, T, src())
+    expect(o.confirmedComplete).toBe(false)
     expect(o.answer()).toBe('transcript answer')
   })
 
-  test('PINNED R9: empty transcript does not fall through to the codex message', () => {
-    expect(codexFn({ ...codex, claudeSessionId: 'claude-abc' }, T, src({ flag: true, f: forensics() })).answer()).toBeNull()
-    expect(codexFn({ ...codex, claudeSessionId: 'claude-abc' }, T, src({ flag: true, f: null })).answer()).toBeNull()
+  test('Claude: incomplete or stale transcript → null', () => {
+    expect(claudeTurnOutcome(claude, T, src({ f: forensics({ lastAssistantFullText: 'Let me check', lastAssistantTs: iso(T + 5000), lastAssistantTurnComplete: false }) })).answer()).toBeNull()
+    expect(claudeTurnOutcome(claude, T, src({ f: forensics({ lastAssistantFullText: 'Let me check', lastAssistantTs: iso(T + 5000), lastToolPending: true }) })).answer()).toBeNull()
+    expect(claudeTurnOutcome(claude, T, src({ f: forensics({ lastAssistantFullText: 'old', lastAssistantTs: iso(T - 5000) }) })).answer()).toBeNull()
   })
 
-  test('PINNED R15: a stale flag from the previous turn confirms completion (skips grace)', () => {
-    // flag still true from the last turn; no message since this delivery
-    const o = codexFn(codex, T, src({ flag: true, msgAt: T - 60_000 }))
-    expect(o.confirmedComplete).toBe(true)
-    expect(o.answer()).toBeNull()
+  test('Claude: no transcript, or no claudeSessionId → null', () => {
+    expect(claudeTurnOutcome(claude, T, src({ f: null })).answer()).toBeNull()
+    expect(claudeTurnOutcome({ ...claude, claudeSessionId: 'claude-other' }, T, src()).answer()).toBeNull()
+    expect(claudeTurnOutcome({ ...claude, claudeSessionId: undefined }, T, src()).answer()).toBeNull()
   })
-
-  test('Codex: flag set → confirmed, relays the fresh message', () => {
-    const o = codexFn(codex, T, src({ flag: true }))
-    expect(o.confirmedComplete).toBe(true)
-    expect(o.answer()).toBe('codex answer')
-  })
-
-  test('Codex: flag unset → not confirmed, no relay even with a fresh message', () => {
-    const o = codexFn(codex, T, src({ flag: false }))
-    expect(o.confirmedComplete).toBe(false)
-    expect(o.answer()).toBeNull()
-  })
-
-  test('Codex: message text comes from getLastCodexMessage(sessionId, since)', () => {
-    const seen: Array<[string, number]> = []
-    const s = { ...src({ flag: true }), getLastCodexMessage: (sid: string, since: number) => { seen.push([sid, since]); return 'exact text' } }
-    expect(codexFn(codex, T, s).answer()).toBe('exact text')
-    expect(seen).toEqual([['s1', T]])
-  })
-
-  for (const [i, fn] of claudeFns.entries()) {
-    test(`Claude[${i}]: complete, fresh transcript → relayed; never confirmed`, () => {
-      const o = fn(claude, T, src())
-      expect(o.confirmedComplete).toBe(false)
-      expect(o.answer()).toBe('transcript answer')
-    })
-
-    test(`Claude[${i}]: incomplete or stale transcript → null`, () => {
-      expect(fn(claude, T, src({ f: forensics({ lastAssistantFullText: 'Let me check', lastAssistantTs: iso(T + 5000), lastAssistantTurnComplete: false }) })).answer()).toBeNull()
-      expect(fn(claude, T, src({ f: forensics({ lastAssistantFullText: 'Let me check', lastAssistantTs: iso(T + 5000), lastToolPending: true }) })).answer()).toBeNull()
-      expect(fn(claude, T, src({ f: forensics({ lastAssistantFullText: 'old', lastAssistantTs: iso(T - 5000) }) })).answer()).toBeNull()
-    })
-
-    test(`Claude[${i}]: no transcript, or no claudeSessionId → null`, () => {
-      expect(fn(claude, T, src({ f: null })).answer()).toBeNull()
-      expect(fn({ ...claude, claudeSessionId: 'claude-other' }, T, src()).answer()).toBeNull()
-      expect(fn({ ...claude, claudeSessionId: undefined }, T, src()).answer()).toBeNull()
-    })
-  }
 
   // Claude turn end from the transcript (this message taken up + completed answer after the last dequeue); status only names the transcript.
   describe('claudeTurnOutcome: live status', () => {
     const live = { ...claude, tmuxName: 'cedar' } as SessionInfo
     // A consume in view (T+1000) before the answer (T+5000): the state of a normally delivered message.
     const base = () => forensics({ lastAssistantFullText: 'transcript answer', lastAssistantTs: iso(T + 5000), lastConsumeTs: iso(T + 1000) })
-    const withStatus = (status: { sessionId: string; status: string; statusUpdatedAt?: number } | null, f?: ConversationForensics | null): TurnSources =>
+    const withStatus = (status: { sessionId: string; status: string; statusUpdatedAt?: number } | null, f?: ConversationForensics | null): TranscriptSources =>
       ({ ...src({ f: f === undefined ? base() : f }), readClaudeStatus: (n: string) => n === 'cedar' ? status : null })
     const idle = { sessionId: 'claude-abc', status: 'idle' }
 
@@ -597,30 +551,20 @@ describe('turnOutcome composition', () => {
     })
   })
 
-  // S6 exit: adapters delegate through defaultTurnSources — swapping its members
-  // gives exactly what the exported function returns over the swapped sources.
-  test('delegation: adapters answer as their exported function over swapped defaultTurnSources', () => {
-    const saved = { ...defaultTurnSources }
+  test('delegation: claude adapter answers as claudeTurnOutcome over swapped defaultClaudeTurnSources', () => {
     const savedClaude = { ...defaultClaudeTurnSources }
-    const swapped = src({ flag: true })
-    Object.assign(defaultTurnSources, swapped)
+    const swapped = src()
     Object.assign(defaultClaudeTurnSources, swapped)
     try {
-      const infos = [codex, { ...codex, claudeSessionId: 'claude-abc' }, claude, { ...claude, claudeSessionId: undefined }]
-      for (const [provider, fn] of [['claude', claudeTurnOutcome], ['codex', codexTurnOutcome]] as const) {
-        for (const info of infos) {
-          const a = engines[provider].turn(info, T), b = fn(info, T, swapped)
-          expect({ c: a.confirmedComplete, t: a.answer() }).toEqual({ c: b.confirmedComplete, t: b.answer() })
-        }
+      for (const info of [claude, { ...claude, claudeSessionId: undefined }]) {
+        const a = engines.claude.turn(info, T), b = claudeTurnOutcome(info, T, swapped)
+        expect({ c: a.confirmedComplete, t: a.answer() }).toEqual({ c: b.confirmedComplete, t: b.answer() })
       }
-      // the swap is visible (not both reading the live, empty sources)
-      expect(engines.codex.turn(codex, T).answer()).toBe('codex answer')
       expect(engines.claude.turn(claude, T).answer()).toBe('transcript answer')
-    } finally { Object.assign(defaultTurnSources, saved); Object.assign(defaultClaudeTurnSources, savedClaude) }
+    } finally { Object.assign(defaultClaudeTurnSources, savedClaude) }
   })
 
-  // answer() stays lazy: turn() reads no transcript or Codex message until asked.
-  // The poller builds turn() every 20s per pending session just for activityAt: no status/transcript reads then.
+  // answer() stays lazy: turn() reads no transcript until asked.
   test('claude adapter: turn().activityAt reads no status file; confirmedComplete does', () => {
     const saved = { ...defaultClaudeTurnSources }
     let statusReads = 0
@@ -634,60 +578,25 @@ describe('turnOutcome composition', () => {
     } finally { Object.assign(defaultClaudeTurnSources, saved) }
   })
 
-  test('adapters: turn() reads nothing until answer() is called', () => {
-    const saved = { ...defaultTurnSources }
+  test('claude adapter: turn() reads nothing until answer() is called', () => {
     const savedClaude = { ...defaultClaudeTurnSources }
     let reads = 0
-    const swapped = {
-      ...src({ flag: true }),
-      readConversationForensics: () => { reads++; return null },
-      getLastCodexMessage: () => { reads++; return null },
-    }
-    Object.assign(defaultTurnSources, swapped)
-    Object.assign(defaultClaudeTurnSources, swapped)
+    Object.assign(defaultClaudeTurnSources, { ...src(), readConversationForensics: () => { reads++; return null } })
     try {
-      for (const [provider, info] of [['claude', claude], ['codex', claude], ['codex', codex]] as const) {
-        reads = 0
-        const t = engines[provider].turn(info, T)
-        expect(reads).toBe(0)
-        t.answer()
-        expect(reads).toBe(1)
-      }
-    } finally { Object.assign(defaultTurnSources, saved); Object.assign(defaultClaudeTurnSources, savedClaude) }
+      const t = engines.claude.turn(claude, T)
+      expect(reads).toBe(0)
+      t.answer()
+      expect(reads).toBe(1)
+    } finally { Object.assign(defaultClaudeTurnSources, savedClaude) }
   })
 })
 
-// Review of P6–S6: the reply guard's default routing and Claude never confirming.
 describe('defaultTurnOutcome routing', () => {
   const T = Date.now()
-  test('Codex adapter: live-source Codex composition (flag set → confirmed, Codex text)', async () => {
-    const { defaultTurnOutcome } = await import('../../app/reply-guard.js')
-    const saved = { ...defaultTurnSources }
-    Object.assign(defaultTurnSources, {
-      isCodexTurnComplete: () => true,
-      getLastCodexMessage: () => 'codex text',
-      transcriptPathFor: () => undefined,
-      readConversationForensics: () => null,
-    })
-    try {
-      const o = defaultTurnOutcome({ sessionId: 'nx', engine: 'codex', adapter: engines.codex } as SessionInfo, T)
-      expect(o.confirmedComplete).toBe(true)
-      expect(o.answer()).toBe('codex text')
-    } finally { Object.assign(defaultTurnSources, saved) }
-  })
-
   test('with an adapter: routed to the adapter', async () => {
     const { defaultTurnOutcome } = await import('../../app/reply-guard.js')
     const answer = { confirmedComplete: true, answer: () => 'from adapter' }
     const o = defaultTurnOutcome({ sessionId: 'a', engine: 'claude', adapter: { turn: () => answer } } as any, T)
     expect(o).toBe(answer)
-  })
-
-  test('claudeTurnOutcome never confirms, even with the Codex flag set', () => {
-    const src: TurnSources = {
-      transcriptPathFor: () => '/t.jsonl', readConversationForensics: () => null,
-      getLastCodexMessage: () => null, isCodexTurnComplete: () => true,
-    }
-    expect(claudeTurnOutcome({ sessionId: 's1', engine: 'claude', claudeSessionId: 'c' } as SessionInfo, T, src).confirmedComplete).toBe(false)
   })
 })

@@ -2,11 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import { isSessionWorking, isSessionWorkingAsync, sessionLiveAsync } from '../../sessions/session-activity.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { CLAUDE_WORKING_SILENCE_S } from '../../engines/claude-engine.js'
-import { CODEX_WORKING_STALE_MS, isCodexWorking, noteCodexTurnState } from '../../engines/codex-observation.js'
 import { defaultClaudeTurnSources } from '../../engines/claude-transcript.js'
 import { liveStateOf } from '../../engines/claude-status.js'
 import { fakeAdapter } from './test-harness.js'
-import { codexHomeDir } from '../../engines/codex-process.js'
+import { codexHomeDir } from '../../engines/codex-engine-adapter.js'
+import { codexStateFile, codexStateDir } from '../../engines/codex-session.js'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { withFakeTmux } from './fake-tmux.js'
@@ -151,27 +151,29 @@ describe('adapter live state', () => {
       expect(reads).toBe(1)
     } finally { Object.assign(defaultClaudeTurnSources, saved); fake.restore() }
   })
-  test('codex: closed boundary wins over a fresh flag; otherwise fresh flag = working, stale/absent = unknown', () => {
-    const ev = (type: string) => JSON.stringify({ type: 'event_msg', payload: { type } })
+  test('codex: live comes from the hook file and flips to idle on a newer closed rollout boundary', () => {
+    const t0 = Date.parse('2027-01-01T12:00:00.000Z')
+    const ev = (type: string, ts: number) => JSON.stringify({ timestamp: new Date(ts).toISOString(), type: 'event_msg', payload: { type } })
     const rollout = (name: string, thread: string, lines: string[]) => {
       const dir = join(codexHomeDir(name), 'sessions', '2026', '09', '28')
       mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, `rollout-2026-09-28T07-00-00-${thread}.jsonl`), lines.join('\n') + '\n')
+      const p = join(dir, `rollout-2026-09-28T07-00-00-${thread}.jsonl`)
+      writeFileSync(p, lines.join('\n') + '\n')
+      return p
     }
-    rollout('live-tab', 'th-closed', [ev('task_started'), ev('task_complete')])
-    rollout('live-tab', 'th-open', [ev('task_started')])
-    const live = (id: string, thread: string | undefined, home = 'live-tab') =>
-      engines.codex.turn({ sessionId: id, tmuxName: 'x', codexThreadId: thread, codexHomeName: home } as unknown as SessionInfo, 0).live
-    noteCodexTurnState('fresh', false)
-    noteCodexTurnState('stale', false, Date.now() - CODEX_WORKING_STALE_MS - 1000)
-    expect([
-      live('fresh', 'th-closed'),      // closed + fresh flag -> idle (boundary wins)
-      live('fresh', 'th-open'),        // open + fresh -> working
-      live('stale', 'th-open'),        // open + stale -> unknown
-      live('fresh', undefined),        // no thread id, fresh flag -> working
-      live('none', undefined),         // nothing known -> unknown
-      live('none', 'th-missing'),      // no rollout file, no flag -> unknown
-      live('fresh', 'th-missing'),     // no rollout file, fresh flag -> working
-    ]).toEqual(['idle', 'working', null, 'working', null, null, 'working'])
+    const { utimesSync } = require('fs') as typeof import('fs')
+    const writeState = (sid: string, live: 'working' | 'idle', transcriptPath: string, mtimeMs: number) => {
+      mkdirSync(codexStateDir(), { recursive: true })
+      const f = codexStateFile(sid)
+      writeFileSync(f, JSON.stringify({ threadId: 'th', transcriptPath, live }))
+      utimesSync(f, mtimeMs / 1000, mtimeMs / 1000)
+    }
+    const rClosed = rollout('live-tab', 'th-closed', [ev('task_started', t0), ev('task_complete', t0 + 5000)])
+    const rOpen = rollout('live-tab', 'th-open', [ev('task_started', t0)])
+    const live = (id: string) => engines.codex.turn({ sessionId: id, tmuxName: 'x' } as unknown as SessionInfo, 0).live
+    writeState('cx-closed-newer', 'working', rClosed, t0 + 1000)
+    writeState('cx-open', 'working', rOpen, t0 + 1000)
+    writeState('cx-idle', 'idle', rOpen, t0 + 1000)
+    expect([live('cx-closed-newer'), live('cx-open'), live('cx-idle'), live('cx-none')]).toEqual(['idle', 'working', 'idle', null])
   })
 })

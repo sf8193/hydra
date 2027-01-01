@@ -83,7 +83,7 @@ test('a Codex session is read from its chat window, and main\'s chat reads main'
     expect(await screenOf(DEFAULT_SESSION_CHANNEL)).toEqual({ text: 'x', session: 'main-7000' })
     expect(panelOf(DEFAULT_SESSION_CHANNEL)).toMatchObject({ startedAt: 7000, links: [] })
   } finally { alive.mockRestore(); tmux.restore() }
-  expect(screen.mock.calls.map(c => c[0])).toEqual([{ tmuxName: 'wp', window: 'hydra-chat', exact: true }, { tmuxName: mainTmux(), exact: true }])
+  expect(screen.mock.calls.map(c => c[0])).toEqual([{ tmuxName: 'wp', exact: true }, { tmuxName: mainTmux(), exact: true }])
 })
 
 // Guards: a slow tmux made main's id `main-undefined`, which refused its keys as a replaced session and could match the next main.

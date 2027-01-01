@@ -3,7 +3,7 @@
 // respawn's engine/model selection, and native fork vs continuation. Every
 // executor is stubbed through recoveryDeps, so nothing is spawned.
 
-import { engines, codexEngine } from '../../sessions/engine-instances.js'
+import { engines } from '../../sessions/engine-instances.js'
 import { rmSync } from 'fs'
 import { join } from 'path'
 import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
@@ -470,29 +470,21 @@ describe('resume tier matrix — Codex', () => {
     expect(sent.some(s => s.includes('A resume of this session is already in progress.'))).toBe(true)
   })
 
-  test('resume fails → fork with thread and home; reservation released', async () => {
+  test('resume fails → respawns as Codex (fork is null); reservation released', async () => {
     spawnFails = ['resume']
     const e = seedHistory({ codexThreadId: 'T-1', codexHomeName: 'home1' }, { engine: 'codex' })
     await handleResumeIntercept(msg())
-    expect(fns()).toEqual(['spawn:resume', 'spawn:fork'])
-    expect(opts(1).forkFrom).toEqual({ codexThreadId: 'T-1', codexHomeName: 'home1', parentName: e.tmuxName })
-    expect(opts(1)).toMatchObject({ existingThreadId: THREAD, engine: 'codex', model: 'dead-model', label: 'build' })
-    expect(opts(1).resumeCodex).toBeUndefined()
+    expect(fns()).toEqual(['spawn:resume', 'tryRespawn'])
+    expect(respawnArgs()).toEqual([THREAD, TOPIC, e.tmuxName, 'dead-model', { engine: 'codex', label: 'build', carryOver: expect.any(Object) }])
     expect(logged()).toContain('codex resume of T-1 in home home1 failed')
     expect(logged()).toContain(TIER1_FAIL)
     expect(registry.reservedNames.has('home1')).toBe(false)
-    expect(sent.some(s => s.includes('forked from dead session'))).toBe(true)
   })
 
-  test('fork fails → respawn as Codex; then "all failed"', async () => {
-    spawnFails = ['resume', 'fork']
-    const e = seedHistory({ codexThreadId: 'T-1' }, { engine: 'codex' })
-    await handleResumeIntercept(msg())
-    expect(fns()).toEqual(['spawn:resume', 'spawn:fork', 'tryRespawn'])
-    expect(respawnArgs()).toEqual([THREAD, TOPIC, e.tmuxName, 'dead-model', { engine: 'codex', label: 'build', carryOver: expect.any(Object) }])
-    expect(logged()).toContain(TIER2_FAIL)
-
-    calls = []; sent = []; respawnOk = false
+  test('resume fails and respawn fails → "all failed"', async () => {
+    spawnFails = ['resume']
+    seedHistory({ codexThreadId: 'T-1' }, { engine: 'codex' })
+    respawnOk = false
     await handleResumeIntercept(msg())
     expect(sent.some(s => s.includes('all recovery methods failed'))).toBe(true)
   })
@@ -627,17 +619,12 @@ describe('handleForkIntercept', () => {
     expect(sent.some(s => s.includes(`forked from`) && s.includes(info.tmuxName))).toBe(true)
   })
 
-  test('Codex→Codex with a thread: native fork with thread and home', async () => {
+  test('Codex→Codex with a thread: falls back to reading thread (fork is null)', async () => {
     const info = live('codex', { codexThreadId: 'T-src' })
     await handleForkIntercept(forkMsg(info))
-    expect(fns()).toEqual(['spawn:fork'])
-    expect(opts(0).forkFrom).toEqual({ codexThreadId: 'T-src', codexHomeName: info.tmuxName, parentName: info.tmuxName })
+    expect(fns()).toEqual(['spawn:fresh'])
+    expect(opts(0).forkFrom).toBeUndefined()
     expect(opts(0).engine).toBe('codex')
-
-    calls = []
-    const homed = live('codex', { codexThreadId: 'T-src2', codexHomeName: 'src-home' })
-    await handleForkIntercept(forkMsg(homed))
-    expect(opts(0).forkFrom).toEqual({ codexThreadId: 'T-src2', codexHomeName: 'src-home', parentName: homed.tmuxName })
   })
 
   test('Claude without an id: continuation, not a native fork', async () => {
@@ -686,15 +673,6 @@ describe('handleForkIntercept', () => {
     await handleForkIntercept(forkMsg(info))
     expect(fns()).toEqual([])
     expect(refused(info)).toBe(true)
-  })
-
-  test('Z4 Codex with tmux gone but the app-server connected → still forks', async () => {
-    const info = live('codex', { codexThreadId: 'T-src' }); dead(info)
-    const orig = codexEngine.isConnected
-    codexEngine.isConnected = ((sid: string) => sid === info.sessionId) as any
-    try { await handleForkIntercept(forkMsg(info)) } finally { codexEngine.isConnected = orig }
-    expect(fns()).toEqual(['spawn:fork'])
-    expect(refused(info)).toBe(false)
   })
 
   test('native fork failure falls back to a fresh spawn reading the thread', async () => {

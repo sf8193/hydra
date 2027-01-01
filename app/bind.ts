@@ -9,7 +9,6 @@ import { bindToolSurface } from '../sessions/tool-surface.js'
 import { bindLinkIcons, bindPreviewConfig, bindVoiceConfig } from '../infra/hydra-config.js'
 import { bindRestrictedLog } from './restricted.js'
 import { bindPiggybackCleanup } from '../sessions/codex-piggyback.js'
-import { bindCodexRuntime } from './codex-runtime.js'
 import { bindRouter } from './router.js'
 import { bindCliIdempotency } from './cli-handler.js'
 import { bindPermissionCleanup } from './permission.js'
@@ -37,7 +36,6 @@ export function bindDaemon(): void {
   bindRestrictedLog()
   bindDeliveryNotice()
   bindPiggybackCleanup()
-  bindCodexRuntime()
   bindRouter()
   bindCliIdempotency()
   bindPermissionCleanup()

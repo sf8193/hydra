@@ -22,6 +22,7 @@ import { CLAUDE_OAUTH_TOKEN_VAR } from '../../shared/constants.js'
 import { macLike } from './sandbox-host.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { codexAdapter } from './codex-adapter.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 import { claudeBuiltins } from '../../engines/write-confinement.js'
 
 process.stderr.write = (() => true) as any
@@ -184,15 +185,15 @@ test('omp: by launch file, the same step', async () => {
   expect(cmd).toContain(`${SESSION_TOKEN_VAR}=$(cat '${tokenFile}') && export ${SESSION_TOKEN_VAR} && rm -f '${tokenFile}'`)
 })
 
-describe('Codex: in its app-server\'s environment', () => {
-  test('the launch hands its token to the app-server\'s start', async () => {
-    const starts: Array<{ sessionToken?: string }> = []
-    const engine = { queueTurn: () => true, connect: async () => ({ threadId: 'th', model: 'm' }), disconnect: () => {}, isConnected: () => true }
-    const proc = { registerMcp: () => {}, start: (o: { sessionToken?: string }) => { starts.push(o); return 1 }, stop: () => true }
-    const adapter = codexAdapter(engine as any, proc as any) as any
-    adapter.surface = () => null
-    await adapter.launch({ ...base, model: 'm' })
-    expect(starts.map(o => o.sessionToken)).toEqual([TOKEN])
+describe('Codex: by launch file, exported then removed by the pane', () => {
+  test('the launch hands its token via launch file and forwards HYDRA_SESSION_TOKEN to MCP', async () => {
+    const adapter = codexAdapter(undefined, { install: () => {} })
+    await adapter.launch({ ...base, host: LOCAL_HOST, model: 'm' })
+    const cmd = fake.calls().findLast(c => c.startsWith('new-session'))!
+    expect(cmd).not.toContain(TOKEN)
+    expect(cmd).toContain(`${SESSION_TOKEN_VAR}=$(cat '${tokenFile}') && export ${SESSION_TOKEN_VAR} && rm -f '${tokenFile}'`)
+    expect(cmd).toContain(`mcp_servers.hydra.env_vars=["${SESSION_TOKEN_VAR}"]`)
+    expect(readFileSync(tokenFile, 'utf8')).toBe(TOKEN)
   })
   test('its own token, not one it inherited', () => {
     const saved = process.env[SESSION_TOKEN_VAR]

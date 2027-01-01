@@ -21,7 +21,6 @@ import { syncMods } from './infra/mods.js'
 import { syncDaemonBridge } from './engines/bridge-sync.js'
 import { registry, threadRegistry, reattachAdapters, engineRecords } from './sessions/registry.js'
 import { engines, resolveEngine } from './sessions/engine-instances.js'
-import { startCodexRuntime } from './app/codex-runtime.js'
 import { bindDaemon } from './app/bind.js'
 import { transport, setDeliveryGate } from './sessions/bridge-transport.js'
 import { deliveryRefusal } from './app/restricted.js'
@@ -229,14 +228,11 @@ export async function boot(): Promise<void> {
 
   bindDaemon()
   // Start each engine over its persisted records. Not awaited; each start logs its own outcome.
-  // Codex has no start of its own: its sweep (startCodexRuntime) reconnects its sessions to their app-server sockets.
   for (const adapter of Object.values(engines)) {
     adapter.start(engineRecords(adapter)).catch(err => {
       process.stderr.write(`daemon: ${adapter.provider} start failed: ${err}\n`)
     })
   }
-  // Codex: reconnect the live records to their app-server sockets.
-  void startCodexRuntime(engineRecords(engines.codex))
 
   queueMicrotask(logSubscriptions)
 

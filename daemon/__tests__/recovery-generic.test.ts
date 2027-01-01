@@ -55,11 +55,11 @@ afterEach(() => {
   fake.restore()
 })
 
-test('manual recover: a dead Codex record is not a candidate; a dead Claude one is', async () => {
+test('manual recover: dead Codex and Claude records are both candidates (generic: true)', async () => {
   const msg = { channelId: 'ch', id: 'm1' } as any
   dead('rg-codex', 'codex')
   await handleRecoverIntercept(msg, 'rg-none')
-  expect(sent).toEqual(['No dead sessions found.'])
+  expect(sent).toEqual(['"rg-none" not found in dead sessions.'])
   sent.length = 0
   dead('rg-claude', 'claude')
   await handleRecoverIntercept(msg, 'rg-none')
@@ -74,7 +74,7 @@ test('manual recover: a record stamped dead whose tmux still runs is an orphan, 
   expect(sent).toEqual(['No dead sessions found.'])
 })
 
-test('auto-recover at boot: skips a dead Codex record, takes a dead Claude one', async () => {
+test('auto-recover at boot: revives dead Codex and Claude records (generic: true)', async () => {
   const env = { a: process.env.HYDRA_AUTO_RECOVER, s: process.env.SPAWN_CWD }
   process.env.HYDRA_AUTO_RECOVER = '1'
   process.env.SPAWN_CWD = fake.dir
@@ -84,7 +84,8 @@ test('auto-recover at boot: skips a dead Codex record, takes a dead Claude one',
   try {
     dead('rg-auto-codex', 'codex')
     await autoRecoverAfterBoot()
-    expect(revive()).toEqual([])
+    expect(revive()).toEqual(['daemon: auto-recover: 1 dead session(s) to revive\n'])
+    registry.delete('rg-auto-codex'); threadRegistry.delete('th-rg-auto-codex'); lines.length = 0
     dead('rg-auto-claude', 'claude')
     await autoRecoverAfterBoot()
     expect(revive()).toEqual(['daemon: auto-recover: 1 dead session(s) to revive\n'])

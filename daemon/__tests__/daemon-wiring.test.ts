@@ -10,11 +10,6 @@ test('daemon.ts hands occupancy and delivery the stuck-state lookup', () => {
   expect(daemon).toMatch(/^  paneProbe\.stuckState = currentStuckState$/m)
 })
 
-test('daemon.ts starts the Codex boot sweep', () => {
-  expect(daemon).toMatch(/^import \{ startCodexRuntime \} from '\.\/app\/codex-runtime\.js'$/m)
-  expect(daemon).toMatch(/^  void startCodexRuntime\(engineRecords\(engines\.codex\)\)$/m)
-})
-
 test('daemon.ts hands the Slack runtime its delivery functions', () => {
   expect(daemon).toMatch(/^  bindSlackDelivery\(\{ deliverToTarget, conversationSessionRunning, placesFree \}\)$/m)
 })
@@ -35,7 +30,7 @@ test('daemon.ts calls bindDaemon() before any engine starts, and bindDaemon() bi
   expect(daemon.search(/^  bindDaemon\(\)$/m)).toBeGreaterThan(-1)
   expect(daemon.search(/^  bindDaemon\(\)$/m)).toBeLessThan(start)
   const bind = readFileSync(join(import.meta.dir, '..', '..', 'app', 'bind.ts'), 'utf8')
-  for (const name of ['bindPreviewConfig', 'bindLinkIcons', 'bindVoiceConfig', 'bindSpecialistPointers', 'bindToolSurface', 'bindRestrictedLog', 'bindDeliveryNotice', 'bindPiggybackCleanup', 'bindCodexRuntime', 'bindRouter', 'bindCliIdempotency', 'bindPermissionCleanup', 'bindReplyGuard', 'bindSpecialistThreadDrop', 'bindTypedDeliveryFlush', 'bindDecisionWithdrawals']) {
+  for (const name of ['bindPreviewConfig', 'bindLinkIcons', 'bindVoiceConfig', 'bindSpecialistPointers', 'bindToolSurface', 'bindRestrictedLog', 'bindDeliveryNotice', 'bindPiggybackCleanup', 'bindRouter', 'bindCliIdempotency', 'bindPermissionCleanup', 'bindReplyGuard', 'bindSpecialistThreadDrop', 'bindTypedDeliveryFlush', 'bindDecisionWithdrawals']) {
     expect(bind).toMatch(new RegExp(`^  ${name}\\(\\)$`, 'm'))
   }
 })

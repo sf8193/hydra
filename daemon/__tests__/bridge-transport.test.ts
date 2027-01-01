@@ -621,11 +621,11 @@ describe('delivery paths (adapter-policy T7)', () => {
     expect(written).toEqual([JSON.stringify({ type: 'notification', content: 'live' }) + '\n'])
   })
 
-  test('C7 codex next-turn: queueTurn has run when sendOrQueue returns', () => {
+  test('C7 codex pastes immediately with attachments appended (matches agy; decision 0380b242a3)', () => {
     const calls: string[] = []
     codex('t7-x1', calls)
     t.sendOrQueue('t7-x1', { type: 'notification', content: 'nudge', deferUntilTurnComplete: true, meta: { downloaded_files: '/a.png' } })
-    expect(calls).toEqual(['queue:nudge\n\n[attachments: /a.png]'])
+    expect(calls).toEqual(['steer:nudge\n\n[attachments: /a.png]'])
   })
 })
 

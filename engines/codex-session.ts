@@ -44,6 +44,10 @@ function resolveSnapshot(sessionId: string): { state: CodexState; last: CodexLas
   return { state: said, last }
 }
 
+export function codexSnapshot(sessionId: string): { state: CodexState; last: CodexLastTurn | null } | null {
+  return resolveSnapshot(sessionId)
+}
+
 /** The hook's record for a session, read as idle once Escape/turn_aborted or task_complete closes the turn after the last hook. Null before codex's first event. */
 export function codexState(sessionId: string): CodexState | null {
   return resolveSnapshot(sessionId)?.state ?? null

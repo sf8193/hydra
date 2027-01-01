@@ -5,7 +5,6 @@ import { gateway } from '../../infra/config.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { checkSessionDeath } from '../../app/bridge-server.js'
-import { finaliseCodexDeath } from '../../app/codex-runtime.js'
 import { pollSessionsOnce } from '../../app/session-health.js'
 import { killSession } from '../../app/session-lifecycle.js'
 import { fakeAdapter } from './test-harness.js'
@@ -103,7 +102,7 @@ describe('the kill notice to the parent', () => {
     expect(toParent()[0]).toContain('`kv-kid-c` died — _idle for 4h_')
   })
 
-  test('crash paths notify a plain-spawned child\'s parent (bridge-server, session-health, codex-runtime)', async () => {
+  test('crash paths notify a plain-spawned child\'s parent (bridge-server, session-health)', async () => {
     const { child: bridgeDead } = family('kv-crash-bridge')
     await checkSessionDeath(bridgeDead.sessionId)
     expect(toParent()).toContainEqual(expect.stringContaining('`kv-crash-bridge` died from crash — _tmux dead, bridge disconnected_ (📨 4 · 📤 unknown · ctx ?)'))
@@ -118,15 +117,6 @@ describe('the kill notice to the parent', () => {
     })
     pollSessionsOnce(Date.now())
     expect(toParent()).toContainEqual(expect.stringContaining('`kv-crash-poll` died from crash — _session died_ (📨 4 · 📤 unknown · ctx ?)'))
-
-    sent.length = 0
-    const { child: codexDead } = family('kv-crash-codex', { engine: 'codex' })
-    finaliseCodexDeath(codexDead)
-    expect(toParent()).toContainEqual(expect.stringContaining('`kv-crash-codex` died from crash — _app-server unreachable_ (📨 4 · 📤 unknown · ctx ?)'))
-    // Calling finaliseCodexDeath twice does not send a duplicate notice.
-    sent.length = 0
-    finaliseCodexDeath(codexDead)
-    expect(toParent()).toEqual([])
   })
 
   test('guests, same-thread children, and parentless orphans never send a parent notice', async () => {

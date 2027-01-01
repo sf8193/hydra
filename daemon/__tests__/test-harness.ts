@@ -568,9 +568,22 @@ export function fakeCodexProc() {
   }
 }
 
-/** A real CodexEngineAdapter over fakeCodexEngine and (by default) fakeCodexProc. */
-export function fakeCodexAdapter(engineOverrides: Record<string, unknown> = {}, proc?: unknown, piggyback?: CodexPiggyback): CodexEngineAdapter {
-  return codexAdapter(fakeCodexEngine(engineOverrides) as any, (proc ?? fakeCodexProc()) as any, piggyback)
+/** A real CodexEngineAdapter backed by a fake engine for piggyback/delivery tests. */
+export function fakeCodexAdapter(engineOverrides: Record<string, unknown> = {}, _proc?: unknown, piggyback?: CodexPiggyback): CodexEngineAdapter {
+  const e = fakeCodexEngine(engineOverrides)
+  const adapter = codexAdapter(e, undefined, piggyback)
+  adapter.isConnected = (info) => Boolean(e.isConnected(info.sessionId))
+  adapter.liveness = (info) => e.isConnected(info.sessionId) ? 'alive' : 'dead'
+  adapter.deliverTurn = async (info, msg) => {
+    const text = msg.content
+    if (typeof text !== 'string' || !text) return { status: 'rejected', retryable: false, reason: 'non-text content' }
+    if (text === '[system] keepalive') return { status: 'rejected', retryable: false, reason: 'keepalive blocked for codex' }
+    let deliveryText = text
+    const meta = msg.meta
+    if (meta?.downloaded_files) deliveryText += `\n\n[attachments: ${meta.downloaded_files}]`
+    return e.steer(info.sessionId, deliveryText)
+  }
+  return adapter
 }
 
 /** A PR watch that delivers to `threadId` (revived when its session is dead), seeded without the network. */

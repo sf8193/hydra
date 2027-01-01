@@ -18,7 +18,7 @@ import {
   verifyBridgeRegistration,
   verifySessionToken,
 } from '../../sessions/cli-caller.js'
-import { codexAppServerArgs } from '../../engines/codex-process.js'
+import { codexLaunchArgs } from '../../engines/codex-engine-adapter.js'
 
 let dir: string
 let sock: string
@@ -240,12 +240,12 @@ describe('socketServer register authentication (#844)', () => {
   })
 })
 
-describe('codexAppServerArgs', () => {
+describe('codexLaunchArgs', () => {
   test('passes -c mcp_servers.hydra.env_vars=["HYDRA_SESSION_TOKEN"] without mutating config.toml or putting the token value on argv', () => {
-    const base = codexAppServerArgs()
-    expect(base).toContain('mcp_servers.hydra.env_vars=["HYDRA_SESSION_TOKEN"]')
-    const withModel = codexAppServerArgs('gpt-5.4')
-    expect(withModel).toContain('model="gpt-5.4"')
-    expect(withModel).toContain('mcp_servers.hydra.env_vars=["HYDRA_SESSION_TOKEN"]')
+    const base = codexLaunchArgs({})
+    expect(base).toContain("'mcp_servers.hydra.env_vars=[\"HYDRA_SESSION_TOKEN\"]'")
+    const withModel = codexLaunchArgs({ model: 'gpt-5.4' })
+    expect(withModel).toContain("'gpt-5.4'")
+    expect(withModel).toContain("'mcp_servers.hydra.env_vars=[\"HYDRA_SESSION_TOKEN\"]'")
   })
 })

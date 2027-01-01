@@ -71,20 +71,11 @@ describe('hydra attach (Z1)', () => {
 
   const codexAdapter = (connected: boolean) => fakeCodexAdapter({ isConnected: () => connected })
 
-  test('codex session → tmux attach to its hydra-chat window', async () => {
+  test('codex session → tmux attach to its session directly', async () => {
     const name = seed('codex', { codexThreadId: 'T-z1', adapter: codexAdapter(true) }); fake.alive(name)
     const r = await attach(name)
-    expect(r.attached).toEqual([`attach-session -t =${name}:hydra-chat`])
+    expect(r.attached).toEqual([`attach-session -t =${name}`])
     expect(r.code).toBe(0)
-  })
-
-  // Only the anchor survives a dead app-server; no TUI is started against it.
-  test('codex session, app-server gone (anchor tmux only) → exit 1, no TUI started', async () => {
-    const name = seed('codex', { codexThreadId: 'T-z1d', adapter: codexAdapter(false) }); fake.alive(name)
-    const r = await attach(name)
-    expect(r.code).toBe(1)
-    expect(r.attached).toEqual([])
-    expect(fake.calls().some(c => c.startsWith('new-window'))).toBe(false)
   })
 
   // A real `bun` subprocess + socket round trip; bun's default 5s per-test timeout has been hit under

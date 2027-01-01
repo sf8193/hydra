@@ -2,8 +2,6 @@
 // markRevived clears both. A boot that finds a session alive does the same for its entry.
 import { describe, expect, test } from 'bun:test'
 import { SessionRegistry, ThreadRegistry, markDead, markRevived, registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
-import { reconnectCodexAfterDisconnect, reconnectCodexSessions } from '../../app/codex-runtime.js'
-import { reconnecting } from './reconnecting.js'
 
 const threadsIn = (): ThreadRegistry => {
   const threads = new ThreadRegistry()
@@ -58,38 +56,5 @@ describe('markRevived', () => {
     threadRegistry.closeHistoryEntry('th-r', { sessionId: 's-r', messageCount: 9 } as SessionInfo)
     expect(entry()).toMatchObject({ messageCount: 9 })
     expect(entry().endedAt).toBeNumber()
-  })
-
-  test('a Codex reconnect that succeeds revives through it', async () => {
-    threadRegistry.recordSpawn('th-c', { topic: 't', respawnCount: 0, sessionId: 's-c', tmuxName: 'revive-c', originType: 'spawn', label: undefined, engine: 'codex' })
-    const info = recordOf('s-c', 'th-c', { engine: 'codex', codexThreadId: 'cx', codexHomeName: 'revive-c', adapter: { ...reconnecting(async () => true), surface: () => 'x' } as any })
-    registry.set(info.sessionId, info)
-    markDead(info, 'died from crash')
-    const ok = await reconnectCodexAfterDisconnect('s-c', { get: () => info, wait: async () => {}, persist: () => {}, failed: () => {} })
-    expect(ok).toBe(true)
-    expect(info.deadAt).toBeUndefined()
-    expect(threadRegistry.get('th-c')!.sessionHistory[0].endedAt).toBeUndefined()
-  })
-
-  test('a record ended while it waited its turn in the boot sweep stays ended and is not surfaced', async () => {
-    threadRegistry.recordSpawn('th-w', { topic: 't', respawnCount: 0, sessionId: 's-w', tmuxName: 'sweep-w', originType: 'spawn', label: undefined, engine: 'codex' })
-    let surfaced = 0
-    const waiting = recordOf('s-w', 'th-w', { engine: 'codex', codexThreadId: 'cx-w', codexHomeName: 'sweep-w', adapter: { ...reconnecting(async () => true), surface: () => { surfaced++; return 'x' } } as any })
-    const first = recordOf('s-f', 'th-f', { engine: 'codex', codexThreadId: 'cx-f', codexHomeName: 'sweep-f', adapter: { ...reconnecting(async () => { waiting.suppressAutoRecover = true; markDead(waiting, 'died from crash'); return true }), surface: () => 'x' } as any })
-    registry.set(first.sessionId, first)
-    registry.set(waiting.sessionId, waiting)
-    await reconnectCodexSessions([first, waiting])
-    expect(waiting.deadAt).toBeNumber()
-    expect(surfaced).toBe(0)
-    expect(threadRegistry.get('th-w')!.sessionHistory[0].endedAt).toBeNumber()
-  })
-
-  test('a late disconnect does not bring back a record whose end was deliberate', async () => {
-    let tried = 0
-    const info = recordOf('s-k', 'th-k', { engine: 'codex', codexThreadId: 'cx', codexHomeName: 'k', deadAt: 5, suppressAutoRecover: true, adapter: { ...reconnecting(async () => { tried++; return true }), surface: () => 'x' } as any })
-    const ok = await reconnectCodexAfterDisconnect('s-k', { get: () => info, wait: async () => {}, persist: () => {}, failed: () => {} })
-    expect(ok).toBe(false)
-    expect(tried).toBe(0)
-    expect(info.deadAt).toBe(5)
   })
 })
