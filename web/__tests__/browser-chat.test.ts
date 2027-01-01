@@ -531,10 +531,11 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     try {
       await h.fresh('#/s/web-maple')
       await until(`!!document.querySelector('.send textarea')`)
+      await js(`window.__sr = document.querySelector('.doing .vh[role="status"]')`)
       await make('wait?thread=web-maple&in=300000&why=check+CI+status')
       await until(`${note}?.textContent.startsWith('Checks again in 5m (') && ${note}.textContent.endsWith('— check CI status')`)
       expect(await js(`!!document.querySelector('.doing .waits')`)).toBe(false)
-      expect(await js(`document.querySelector('.doing .vh[role="status"]').textContent.startsWith('Checks again at ')`)).toBe(true)
+      expect(await js(`window.__sr === document.querySelector('.doing .vh[role="status"]') && window.__sr.textContent.startsWith('Checks again at ')`)).toBe(true)
 
       await make('wait?thread=web-maple&in=45000&why=check+CI+status')
       await until(`/^Checks again in \\d+s \\(/.test(${note}?.textContent ?? '')`)
@@ -544,7 +545,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
       await make('wait?thread=web-maple&in=-5000&why=check+CI+status')
       await until(`${note}?.textContent === 'Checking… — check CI status'`)
-      expect(await js(`document.querySelector('.doing .vh[role="status"]').textContent`)).toBe('Checking, check CI status')
+      expect(await js(`window.__sr === document.querySelector('.doing .vh[role="status"]') && window.__sr.textContent === 'Checking, check CI status'`)).toBe(true)
 
       // Long reason clamps to 2 lines without horizontal overflow on mobile.
       const longWhy = 'waiting for a very long CI check and review cycle to settle across every platform and engine '.repeat(4).trim()

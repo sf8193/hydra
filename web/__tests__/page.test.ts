@@ -499,6 +499,9 @@ test('formats the quiet wait countdown and clears stale waits on delta merge', (
   const at = (ms: number) => now + ms
   try {
     process.env.TZ = 'UTC'
+    expect(waitCountdown({ at: at(59_001), why: 'check CI' }, now)).toBe('Checks again in 1m (12:00 PM) — check CI')
+    expect(waitCountdown({ at: at(59_999), why: 'check CI' }, now)).toBe('Checks again in 1m (12:00 PM) — check CI')
+    expect(waitCountdown({ at: at(59_000), why: 'check CI' }, now)).toBe('Checks again in 59s (12:00 PM) — check CI')
     expect(waitCountdown({ at: at(45_000), why: 'check CI' }, now)).toBe('Checks again in 45s (12:00 PM) — check CI')
     expect(waitCountdown({ at: at(1_000), why: 'check CI' }, now)).toBe('Checks again in 1s (12:00 PM) — check CI')
     expect(waitCountdown({ at: at(500), why: 'check CI' }, now)).toBe('Checks again in 1s (12:00 PM) — check CI')
@@ -510,7 +513,7 @@ test('formats the quiet wait countdown and clears stale waits on delta merge', (
     expect(waitCountdown({ at: at(14 * 86_400_000), why: 'renew cert' }, now)).toBe('Checks again in 14d (Thu Jan 15 12:00 PM) — renew cert')
     expect(waitCountdown({ at: now, why: 'check CI' }, now)).toBe('Checking… — check CI')
     expect(waitCountdown({ at: at(-5_000), why: '' }, now)).toBe('Checking…')
-    expect([nextWaitDelay(0), nextWaitDelay(-5_000), nextWaitDelay(45_230), nextWaitDelay(45_000), nextWaitDelay(60_000), nextWaitDelay(68_000), nextWaitDelay(120_000)]).toEqual([undefined, undefined, 230, 1_000, 1_000, 8_000, 15_000])
+    expect([nextWaitDelay(0), nextWaitDelay(-5_000), nextWaitDelay(45_230), nextWaitDelay(45_000), nextWaitDelay(59_999), nextWaitDelay(60_000), nextWaitDelay(60_001), nextWaitDelay(68_000), nextWaitDelay(120_000)]).toEqual([undefined, undefined, 230, 1_000, 999, 1_000, 1, 8_000, 15_000])
   } finally {
     process.env.TZ = prev.zone
     if (prev.env === undefined) delete process.env.TZ
