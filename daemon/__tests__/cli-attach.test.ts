@@ -74,7 +74,7 @@ describe('hydra attach (Z1)', () => {
   test('codex session → tmux attach to its session directly', async () => {
     const name = seed('codex', { codexThreadId: 'T-z1', adapter: codexAdapter(true) }); fake.alive(name)
     const r = await attach(name)
-    expect(r.attached).toEqual([`attach-session -t =${name}`])
+    expect(r.attached).toEqual([`attach-session -t =${name}:`])
     expect(r.code).toBe(0)
   })
 

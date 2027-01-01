@@ -56,15 +56,19 @@ describe('codex-hook.ts', () => {
       const run = (ev, extra = {}) => Bun.spawn(['bun', hook, ev], { stdin: Buffer.from(JSON.stringify({ ...base, ...extra })), env: { ...process.env, HYDRA_CODEX_STATE: file }, stdout: 'pipe' }).exited;
       await run('SessionStart');
       await run('UserPromptSubmit');
+      await run('SessionStart', { source: 'compact' });
       await run('Stop', { last_assistant_message: 'IGNORED-BY-HOOK' });
       await run('PostToolUse');
       await run('UnknownEvent');
+      await run('UserPromptSubmit');
+      await run('SessionStart', { source: 'compact' });
     `
     expect(Bun.spawnSync(['bun', '-e', driver, HOOK, file, JSON.stringify(base)]).exitCode).toBe(0)
     const saved = JSON.parse(readFileSync(file, 'utf8'))
     expect(saved.threadId).toBe('th-1')
     expect(saved.transcriptPath).toBe(base.transcript_path)
-    expect(saved.live).toBe('idle')
+    // Mid-turn compaction SessionStart must leave live as 'working'.
+    expect(saved.live).toBe('working')
     expect(saved.model).toBe('gpt-5.6-luna')
     // Rollout owns answers and timestamps; hook stores neither.
     expect(saved.lastAssistantMessage).toBeUndefined()
@@ -78,6 +82,10 @@ describe('codex-hook.ts', () => {
     const beforePost = statSync(file).mtimeMs
     expect(runHook(file, 'PostToolUse', JSON.stringify(base))).toBe('{}')
     expect(statSync(file).mtimeMs).toBe(beforePost)
+
+    // Subagent events carrying agent_id (same ppid) must not overwrite parent state.
+    expect(runHook(file, 'Stop', JSON.stringify({ ...base, agent_id: 'sub-1', transcript_path: '/tmp/sub.jsonl' }))).toBe('{}')
+    expect(JSON.parse(readFileSync(file, 'utf8')).transcriptPath).toBe(base.transcript_path)
   })
 })
 

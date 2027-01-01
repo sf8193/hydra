@@ -43,6 +43,8 @@ type RecoveryDeps = { tryResume: typeof tryResume; doSpawnSession: typeof doSpaw
 const defaultRecoveryDeps: RecoveryDeps = { tryResume, doSpawnSession, tryRespawn, later: (fn, ms) => { setTimeout(() => void fn(), ms).unref() } }
 let recoveryDeps: RecoveryDeps = defaultRecoveryDeps
 export function _setRecoveryDeps(custom: Partial<RecoveryDeps>): void { recoveryDeps = { ...defaultRecoveryDeps, ...custom } }
+/** Concurrent-resume locks (fromSessionId and engine-scoped home), kept separate from `registry.reservedNames` so a session's own worktree reservation never self-deadlocks resume. */
+const activeResumeLocks = new Set<string>()
 export function _resetRecoveryDeps(): void { recoveryDeps = defaultRecoveryDeps }
 /** The executors in effect, for a fork (its own kind of spawn) that shares the test seam. */
 export function currentRecoveryDeps(): RecoveryDeps { return recoveryDeps }
@@ -280,11 +282,14 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
           ...(worktree && { worktree, preserveWorktree: true }), ...(carriedOut && { carryOver: carriedOut }), ...budget, ...quiet,
         })
       } else if (r && ('resumeSession' in r || 'resumeCodex' in r)) {
-        const home = 'resumeCodex' in r ? r.resumeCodex.homeName : resolveEngine(engine).resumeHomeKey?.({ kind: 'resume-session', fromSessionId: r.resumeSession.fromSessionId })
-        const locks = 'resumeCodex' in r ? [home!] : [...new Set([r.resumeSession.fromSessionId, ...(home ? [home] : [])])]
-        if (locks.some(k => registry.reservedNames.has(k))) { busy = true; return undefined }
-        const held = locks.filter(k => reserve(k))
-        const label2 = 'resumeCodex' in r ? `codex resume of ${r.resumeCodex.threadId} in home ${home}` : `${engine} resume of session ${r.resumeSession.fromSessionId}`
+        const cont = 'resumeCodex' in r ? { kind: 'resume-codex' as const, ...r.resumeCodex } : { kind: 'resume-session' as const, fromSessionId: r.resumeSession.fromSessionId }
+        const home = resolveEngine(engine).resumeHome?.(cont)
+        const homeKey = home?.key ?? ('resumeCodex' in r ? r.resumeCodex.homeName : undefined)
+        const locks = [...new Set([cont.kind === 'resume-session' ? cont.fromSessionId : `${engine}:${homeKey}`, ...(homeKey ? [`${engine}:${homeKey}`] : [])])]
+        if (locks.some(k => activeResumeLocks.has(k))) { busy = true; return undefined }
+        for (const k of locks) activeResumeLocks.add(k)
+        const reservedHome = homeKey && !registry.reservedNames.has(homeKey) ? reserve(homeKey) : false
+        const what = 'resumeCodex' in r ? `codex resume of ${r.resumeCodex.threadId} in home ${r.resumeCodex.homeName}` : `${engine} resume of session ${r.resumeSession.fromSessionId}`
         try {
           result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
             ...common, existingThreadId: thread.threadId,
@@ -292,10 +297,11 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
             ...reuse, ...quiet,
           })
         } catch (err) {
-          process.stderr.write(`daemon: ${label2} failed: ${err}\n`)
+          process.stderr.write(`daemon: ${what} failed: ${err}\n`)
           lastError = errorText(err); lastRefused = err instanceof PolicyRefusal
         } finally {
-          for (const k of held) registry.reservedNames.delete(k)
+          for (const k of locks) activeResumeLocks.delete(k)
+          if (reservedHome) registry.reservedNames.delete(homeKey!)
         }
       }
       if (result) return ok(result, 'resumed')

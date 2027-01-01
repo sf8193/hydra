@@ -4,7 +4,7 @@ import { bylineLine, partyLink, type Party } from '../infra/quiet-send.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { DEFAULT_SESSION_CHANNEL, gateway } from '../infra/config.js'
 import { conversationsOf, noteVisitor } from '../infra/conversations.js'
-import { sessionConversation } from './web-sessions.js'
+import { conversationIdOf } from '../sessions/engine-instances.js'
 import type { ChatAuthor } from '../shared/chat-entry.js'
 import { registry } from '../sessions/registry.js'
 
@@ -41,7 +41,7 @@ export function replyAuthor(caller: string | undefined, chatId: string, byline: 
   const info = registry.get(caller ?? '')
   if (info) {
     noteVisitor(chatId, { sessionId: info.sessionId, tmuxName: info.tmuxName, engine: info.engine, codexHomeName: info.codexHomeName, ...(info.host && { host: info.host }) })
-    conversationsOf(info.sessionId, sessionConversation(info.engine, info, info))
+    conversationsOf(info.sessionId, conversationIdOf(info, info))
   }
   return { author: { who: 'other', name: info?.tmuxName ?? caller ?? '' } }
 }

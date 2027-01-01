@@ -6,6 +6,7 @@ import { codexPiggyback } from './codex-piggyback.js'
 import { OmpEngine } from '../engines/omp-engine.js'
 import { AgyEngine } from '../engines/agy-engine.js'
 import type { EngineAdapter, ProviderId } from '../engines/engine-adapter.js'
+import type { SessionInfo } from './registry.js'
 
 // Exported by itself: main is always Claude and talks to it through ClaudeSubject, not the provider-neutral interface.
 export const claudeEngine = new ClaudeEngine(transport)
@@ -27,4 +28,15 @@ export function withOneReadPerEngine<T>(fn: () => T): T {
 
 export function resolveEngine(provider: ProviderId | undefined): EngineAdapter {
   return engines[provider ?? 'claude']
+}
+
+/** One conversation-id lookup across record fields, engine per-session state, and live status. */
+export function conversationIdOf(
+  rec: { sessionId: string; engine: ProviderId; claudeSessionId?: string; codexThreadId?: string },
+  live?: Pick<SessionInfo, 'tmuxName' | 'host'>,
+): string | undefined {
+  const adapter = resolveEngine(rec.engine)
+  return rec.claudeSessionId ?? rec.codexThreadId
+    ?? adapter.conversationOfSession?.(rec.sessionId)
+    ?? (live ? adapter.conversationNow?.(live) : undefined)
 }

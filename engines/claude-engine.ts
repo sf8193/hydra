@@ -737,10 +737,8 @@ export class ClaudeEngine implements EngineAdapter {
     return status && status.status !== 'busy' ? status.statusUpdatedAt : undefined
   }
 
-  conversationNow(info: { sessionId?: string; tmuxName?: string; host?: HostName }): string | undefined {
-    if (!info.tmuxName) return undefined
-    const target = { tmuxName: info.tmuxName, host: info.host }
-    if (!isLocalHost(target)) return remoteStatus(target)?.status?.sessionId ?? remoteStatus(target)?.claudeSessionId
+  conversationNow(info: Pick<SessionInfo, 'tmuxName' | 'host'>): string | undefined {
+    if (!isLocalHost(info)) return remoteStatus(info)?.status?.sessionId ?? remoteStatus(info)?.claudeSessionId
     return readClaudeStatus(info.tmuxName)?.sessionId
   }
 

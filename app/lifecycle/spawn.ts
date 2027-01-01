@@ -262,6 +262,7 @@ async function spawnOnHost(host: HostName, args: {
         ...(hostDefaultCwd && { hostDefaultCwd }),
         tools: opts?.tools, disallowedTools: carry.disallowedTools,
         ...(continuation && { continuation }),
+        ...(thread.pendingReplace && { replacingSessionId: thread.pendingReplace.existing.sessionId }),
         threadId: thread.threadId, sessionType: spawnType, ...(policy && { policy }),
         ...(!hasWaits(sessionId, spawnType) && { ownTimers: true as const }),
       }).catch(async (err: unknown) => {

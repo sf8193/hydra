@@ -27,20 +27,11 @@ import { backoffRefusal } from './recovery.js'
 import { whoseThread } from './specialist-thread.js'
 import type { ChatRecord } from './web-chat.js'
 
-/** A session's conversation id: its recorded id, else what the engine reports (passing `sessionId` skips registry scans). */
-export function sessionConversation(
-  engine: ChatRecord['engine'],
-  record: { sessionId: string; claudeSessionId?: string; codexThreadId?: string },
-  live?: Pick<SessionInfo, 'tmuxName' | 'host'>,
-): string | undefined {
-  return record.claudeSessionId ?? record.codexThreadId
-    ?? resolveEngine(engine).conversationNow?.({ sessionId: record.sessionId, ...(live && { tmuxName: live.tmuxName, host: live.host }) })
-}
-
 /** Every conversation of a session that is running (`tmuxName`) or has ended (no `tmuxName`: its name may be another's by now). */
 function conversations(key: string, engine: ChatRecord['engine'], recorded: string | undefined, tmuxName?: string, host?: HostName): string[] {
   const live = tmuxName === undefined ? undefined : { tmuxName, host }
-  return conversationsOf(key, recorded, resolveEngine(engine).conversationNow?.({ sessionId: key, ...live }))
+  const adapter = resolveEngine(engine)
+  return conversationsOf(key, recorded, adapter.conversationOfSession?.(key) ?? (live ? adapter.conversationNow?.(live) : undefined))
 }
 
 const mainConversations = (): string[] => conversations('main', 'claude', undefined, mainTmux())

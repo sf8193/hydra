@@ -5,7 +5,7 @@ import { registry, threadRegistry, type Predecessor, type SessionInfo, type Thre
 import { hosts } from '../infra/host/pool.js'
 import { shq } from '../infra/exported-file.js'
 import type { HostName, InspectForkErrorKind } from '../shared/host-protocol.js'
-import { resolveEngine } from '../sessions/engine-instances.js'
+import { conversationIdOf, resolveEngine } from '../sessions/engine-instances.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { UUID } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
@@ -116,7 +116,7 @@ async function forkSourceOfConversation(id: string): Promise<ResolvedForkSource>
     return { engine: 'claude', fork: { claudeSessionId: id, parentName: `conversation ${id.slice(0, 8)}` }, cwd: inspected.cwd, host: hosts.localName }
   }
   if (inspected.kind === 'cwd_missing') throw new Error(`cannot fork: ${inspected.reason}`)
-  const other = findSession(s => s.sessionId === id || s.codexThreadId === id || resolveEngine(s.engine).conversationNow?.({ sessionId: s.sessionId }) === id)
+  const other = findSession(s => s.sessionId === id || s.codexThreadId === id || conversationIdOf(s) === id)
   if (other) {
     const { engine, tmuxName } = 'record' in other ? other.record : other.history
     refuseUnforkable(engine, tmuxName)

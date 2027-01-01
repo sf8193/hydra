@@ -303,7 +303,6 @@ export function handleSilenceEvent(tmuxName: string, now: number = nowMs(), only
     // escalation — restores the working-time budget the old nudge cooldown
     // happened to provide, without reintroducing the nudge message itself.
     // Skipped entirely when the caller already has certainty the turn is over.
-    // one signal that never needed it).
     // 'main' has no record: grace, and no relay (the codex flag is only ever
     // written for registry records).
     const { outcome, over } = info ? afterWaits(info, p.deliveredAt, p) : { outcome: undefined, over: false }

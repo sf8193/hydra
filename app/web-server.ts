@@ -8,7 +8,7 @@ import { latestStatusEnabled, onHydraConfigLoad } from '../infra/hydra-config.js
 import { shownClosing } from './latest-status.js'
 import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
-import { resolveEngine } from '../sessions/engine-instances.js'
+import { conversationIdOf, resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { MAX_VOICE_HINTS, MAX_VOICE_HINT_CHARS, type BoardResponse, type ChatResponse, type EndedResponse, type PageEvent, type SentFrom, type TranscribeResponse } from '../shared/web-api.js'
 import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
@@ -59,7 +59,7 @@ import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { forkFrom } from './web-fork.js'
-import { boardThreads, chatState, crashedSessions, endedTurns, foldersOf, grownLogs, noteConversations, ownThreads, runningChats, sessionConversation, sessionsOf, startingSessions, taskOf, withGroups, setChatGroup, withInFlight, logTargets } from './web-sessions.js'
+import { boardThreads, chatState, crashedSessions, endedTurns, foldersOf, grownLogs, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withGroups, setChatGroup, withInFlight, logTargets } from './web-sessions.js'
 import { watchLogs } from './web-watch.js'
 
 /** The most sessions the board reads; the rest are counted. */
@@ -103,7 +103,7 @@ export const liveDeps = {
       claudeSessionId: live?.claudeSessionId ?? hist?.claudeSessionId,
       codexThreadId: live?.codexThreadId ?? hist?.codexThreadId,
     }
-    return (engine ? sessionConversation(engine, rec, live) : undefined) ?? conversationsOf(session).at(-1)
+    return (engine ? conversationIdOf({ engine, ...rec }, live) : undefined) ?? conversationsOf(session).at(-1)
   },
   lastIn: (thread: string): string | undefined => threadRegistry.get(thread)?.sessionHistory.at(-1)?.sessionId,
   mainDownSince,

@@ -155,6 +155,7 @@ function fakeAdapter(provider: 'claude' | 'codex' | 'omp') {
     liveness: () => 'dead',
     surface: () => null,
     recoveryPlan: (s: any, o: any) => orig[provider].recoveryPlan(s, o),
+    resumeHome: (r: any) => orig[provider].resumeHome?.(r),
   }
 }
 
@@ -314,6 +315,15 @@ describe('handleResumeIntercept — Codex', () => {
     const next = registry.pickSessionName()
     seedDead('codex', { codexHomeName: next, deadAt: undefined })
     expect(registry.pickSessionName()).not.toBe(next)
+  })
+
+  test('resuming a Codex session whose worktree branch base matches its codexHomeName does not self-deadlock', async () => {
+    const home = 'r16wt'
+    seedDead('codex', { tmuxName: home, codexHomeName: home, worktree: { repo: tmpdir(), path: tmpdir(), branch: `wt/${home}` } })
+    await handleResumeIntercept(msg())
+    expect(launches).toHaveLength(1)
+    expect(announced()).toContain('resumed — full context restored')
+    expect(registry.reservedNames.has(home)).toBe(false)
   })
 })
 

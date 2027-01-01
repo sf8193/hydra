@@ -27,7 +27,6 @@ import { isRestricted, isRestrictedPolicy } from '../../shared/policy-record.js'
 import { engineLimitsAccess, engineProfile } from '../../shared/engines/index.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { EngineAdapter, LaunchResult, ProviderId, ResumeContinuation } from '../../engines/engine-adapter.js'
-import { resumeHomeOwner } from '../../engines/codex-engine-adapter.js'
 import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
 import { withHoldsNotice } from '../../shared/holds.js'
 import { withPlanNotice } from '../../shared/plan.js'
@@ -286,15 +285,14 @@ export async function resolveOrCreateThread(
     }
   }
 
-  // Codex resume adopts the original CODEX_HOME. Refuse before killing the replaced session if another record owns
-  // that home — launching would overwrite its config.toml, MCP HYDRA_SESSION_ID, and hooks.json.
-  const resumeHome = opts?.resumeCodex?.homeName
-    ?? (opts?.resumeSession ? resolveEngine(engine).resumeHomeKey?.({ kind: 'resume-session', fromSessionId: opts.resumeSession.fromSessionId }) : undefined)
+  // Engines that adopt a shared home directory on resume (e.g. Codex CODEX_HOME) refuse before killing the replaced
+  // session if another record owns that home — launching would overwrite its config.toml, MCP env, and hooks.json.
+  const resumeHome = resume ? resolveEngine(engine).resumeHome?.(resume) : undefined
   if (resumeHome) {
     const replacing = threadId ? registry.getByThread(threadId) : undefined
-    const owner = resumeHomeOwner(registry.values(), { homeName: resumeHome }, replacing)
+    const owner = resumeHome.owner(registry.values(), replacing)
     if (owner) {
-      throw new Error(`codex home ${resumeHome} is owned by ${owner.tmuxName} — cannot resume into it`)
+      throw new Error(`${resumeHome.label} is owned by ${owner.tmuxName} — cannot resume into it`)
     }
   }
 

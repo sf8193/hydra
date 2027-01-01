@@ -4,6 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { CodexEngineAdapter, writeCodexHooks } from '../../engines/codex-engine-adapter.js'
 import * as codexRollout from '../../engines/codex-rollout.js'
+import * as tmux from '../../infra/tmux.js'
 import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { readMark } from '../../engines/codex-mark.js'
 import { classifyPersisted } from '../../engines/boot.js'
@@ -174,6 +175,38 @@ describe('CodexEngineAdapter real paths', () => {
       expect(adapter.turnEndedAt({ sessionId: sid })).toBe(tDone)
       expect(fallback).not.toHaveBeenCalled()
     } finally { fallback.mockRestore() }
+  })
+
+  test('deliver wraps bare /command and trailing @name even when drawsChats and latestStatus are off', async () => {
+    const sid = 'cx-wrap-1'
+    seedState(sid)
+    const { adapter } = makeAdapter()
+    const pasted: string[] = []
+    const interact = spyOn(hosts.local, 'interact').mockImplementation(async (_t, action) => {
+      if (action.kind === 'paste') pasted.push(action.text)
+    })
+    _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: undefined })
+    try {
+      await adapter.deliver(infoOf(sid), { type: 'notification', content: '/quit' })
+      await adapter.deliver(infoOf(sid), { type: 'notification', content: 'ask @alice' })
+      expect(pasted[0]).toBe('<hydra-message>\n/quit\n</hydra-message>')
+      expect(pasted[1]).toBe('<hydra-message>\nask @alice\n</hydra-message>')
+      // Wrapped notices must not be mistaken for operator messages by readMark().
+      expect(readMark(pasted[0]!)).toBeNull()
+    } finally { _setHydraConfigForTesting(undefined); interact.mockRestore() }
+  })
+
+  test('start retires a pre-switch app-server record whose tmux session still holds hydra-anchor', async () => {
+    const sid = 'cx-legacy-boot-1'
+    const rec = { ...infoOf(sid), codexThreadId: 'T-legacy' } as SessionInfo
+    const { adapter } = makeAdapter()
+    const hostStop = spyOn(hosts.local, 'stop').mockResolvedValue('stopped')
+    const sync = spyOn(tmux, 'tmuxSync').mockReturnValue('hydra-anchor\n' as any)
+    try {
+      await adapter.start([rec])
+      expect(hostStop).toHaveBeenCalledWith(rec.tmuxName)
+      expect(rec.deadAt).toBeGreaterThan(0)
+    } finally { sync.mockRestore(); hostStop.mockRestore() }
   })
 
   test('classifyPersisted uses tmux liveness for codex just like every other engine', () => {

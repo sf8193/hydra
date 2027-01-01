@@ -7,7 +7,7 @@
 
 import { engineCommand } from './engine-program.js'
 import { execFileSync } from 'child_process'
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import type { SessionInfo, SessionRegistry } from '../sessions/registry.js'
@@ -21,7 +21,8 @@ import { hosts } from '../infra/host/pool.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
 import { PLATFORM, SOCK_PATH, SPAWN_LOGS_DIR, drawsPlan } from '../infra/config.js'
 import { removeSpawnPrompt, removeTokenFiles, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
-import { tmuxWindowActivity } from '../infra/tmux.js'
+import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
+import { exactTarget } from '../infra/tmux-target.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { codexRoot } from '../shared/constants.js'
 import { SESSION_TOKEN_VAR } from '../shared/caller.js'
@@ -30,7 +31,8 @@ import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
 import { readCodexChat } from './codex-chat.js'
 import { CODEX_HOOK_EVENTS } from './codex-events.js'
-import { escape, markForCodex } from './codex-mark.js'
+import { nowMs } from '../shared/clock.js'
+import { escape, markForCodex, wrapForCodexPaste } from './codex-mark.js'
 import { codexContextUsage, codexContextUsageAtPath, codexLastTurn, findRollout } from './codex-rollout.js'
 import { codexHookState, codexState, codexStateDir, codexStateFile, codexTurn } from './codex-session.js'
 import { PanePaster } from './tmux-paste.js'
@@ -38,6 +40,49 @@ import { PanePaster } from './tmux-paste.js'
 /** Per-session CODEX_HOME directory under `codexRoot()`. */
 export function codexHomeDir(homeName: string): string {
   return join(codexRoot(), `hydra-${homeName}`)
+}
+
+const codexPidPath = (homeName: string): string => join(codexHomeDir(homeName), 'hydra-app-server.pid')
+
+/** Stop any legacy detached `codex app-server` left behind by a pre-switch build for this CODEX_HOME. */
+export function stopOldCodexAppServer(homeName: string): boolean {
+  const home = codexHomeDir(homeName)
+  let killed = false
+  const pidPath = codexPidPath(homeName)
+  if (existsSync(pidPath)) {
+    const pid = Number.parseInt(readFileSync(pidPath, 'utf8').trim(), 10)
+    try { unlinkSync(pidPath) } catch {}
+    if (Number.isSafeInteger(pid) && pid > 1) {
+      try {
+        const command = execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 2_000, killSignal: 'SIGKILL' })
+        if (command.includes('codex') && command.includes('app-server')) {
+          process.kill(pid, 'SIGTERM')
+          killed = true
+        }
+      } catch {}
+    }
+  }
+  try {
+    const lines = execFileSync('ps', ['eww', '-A', '-o', 'pid=,command='], { encoding: 'utf8', timeout: 5_000, killSignal: 'SIGKILL' })
+    for (const line of lines.split('\n')) {
+      if (!line.includes('codex') || !line.includes('app-server') || !line.includes(`CODEX_HOME=${home}`)) continue
+      const orphanPid = Number.parseInt(line.trim(), 10)
+      if (!Number.isSafeInteger(orphanPid) || orphanPid <= 1) continue
+      try {
+        process.kill(orphanPid, 'SIGTERM')
+        process.stderr.write(`daemon: killed legacy codex app-server PID=${orphanPid} for ${homeName}\n`)
+        killed = true
+      } catch {}
+    }
+  } catch {}
+  return killed
+}
+
+function hasHydraAnchorWindow(tmuxName: string): boolean {
+  try {
+    const out = tmuxSync(['list-windows', '-t', exactTarget(tmuxName), '-F', '#{window_name}'], { timeout: 2_000 })
+    return String(out).split('\n').some(w => w.trim() === 'hydra-anchor')
+  } catch { return false }
 }
 
 /** The stdio MCP server Codex runs for hydra tools; it sits beside this file. */
@@ -109,14 +154,28 @@ export class CodexEngineAdapter implements EngineAdapter {
   constructor(
     private readonly claude: ClaudeEngine,
     private readonly piggyback: CodexPiggyback,
-    private readonly registry: Pick<SessionRegistry, 'get' | 'values'>,
+    private readonly registry: Pick<SessionRegistry, 'get' | 'values'> & { debouncedPersist?: () => void },
     private readonly installer: typeof codexConfigInstaller = codexConfigInstaller,
     timing: { pollMs?: number } = {},
   ) {
     this.paster = new PanePaster('codex', timing)
   }
 
-  async start(): Promise<void> {}
+  /** On boot, retire any pre-switch app-server session (stop detached process, kill sleeping hydra-anchor, mark dead). */
+  async start(records: readonly SessionInfo[]): Promise<void> {
+    let dirty = false
+    for (const record of records) {
+      if (codexHookState(record.sessionId)) continue
+      const homeName = record.codexHomeName ?? record.tmuxName
+      const stoppedProc = stopOldCodexAppServer(homeName)
+      const hasAnchor = hasHydraAnchorWindow(record.tmuxName)
+      if (!stoppedProc && !hasAnchor) continue
+      if (hasAnchor) await hosts.of(record).stop(record.tmuxName).catch(() => {})
+      if (!record.deadAt) { record.deadAt = nowMs(); dirty = true }
+      process.stderr.write(`daemon: retired legacy app-server codex session ${record.tmuxName} (type resume to continue in tmux)\n`)
+    }
+    if (dirty) this.registry.debouncedPersist?.()
+  }
 
   // Prefer the hook's live state; fall back to registry codexThreadId/codexHomeName for pre-switch history.
   private rolloutPathOf(record: Pick<SessionInfo, 'sessionId' | 'codexThreadId' | 'codexHomeName' | 'tmuxName'>): string | undefined {
@@ -138,19 +197,29 @@ export class CodexEngineAdapter implements EngineAdapter {
     return this.rolloutPathOf(record)
   }
 
-  conversationNow(info: { sessionId?: string; tmuxName?: string }): string | undefined {
-    if (info.sessionId) return codexHookState(info.sessionId)?.threadId ?? this.registry.get(info.sessionId)?.codexThreadId
-    if (!info.tmuxName) return undefined
+  conversationNow(info: Pick<SessionInfo, 'tmuxName'>): string | undefined {
     const rec = [...this.registry.values()].find(s => s.engine === 'codex' && s.tmuxName === info.tmuxName && this.liveness(s) === 'alive')
     return rec ? (codexHookState(rec.sessionId)?.threadId ?? rec.codexThreadId) : undefined
   }
 
-  resumeHomeKey(resume: ResumeContinuation): string | undefined {
-    if (resume.kind === 'resume-codex') return resume.homeName
-    if (resume.kind !== 'resume-session') return undefined
-    const prior = codexHookState(resume.fromSessionId)
-    const prevRec = this.registry.get(resume.fromSessionId)
-    return prior?.homeName ?? prevRec?.codexHomeName ?? prevRec?.tmuxName
+  conversationOfSession(sessionId: string): string | undefined {
+    return codexHookState(sessionId)?.threadId
+  }
+
+  resumeHome(resume: ResumeContinuation) {
+    let home: string | undefined
+    if (resume.kind === 'resume-codex') home = resume.homeName
+    else if (resume.kind === 'resume-session') {
+      const prior = codexHookState(resume.fromSessionId)
+      const prevRec = this.registry.get(resume.fromSessionId)
+      home = prior?.homeName ?? prevRec?.codexHomeName ?? prevRec?.tmuxName
+    }
+    if (!home) return undefined
+    return {
+      key: home,
+      label: `codex home ${home}`,
+      owner: (records: Iterable<SessionInfo>, replacing: string | undefined) => resumeHomeOwner(records, { homeName: home }, replacing),
+    }
   }
 
   turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {
@@ -194,8 +263,9 @@ export class CodexEngineAdapter implements EngineAdapter {
       codexHomeName = prior.homeName ?? prevRec?.codexHomeName ?? prevRec?.tmuxName ?? tmuxName
     }
     if (resumeCodex || resumeSession) {
-      const owner = resumeHomeOwner(this.registry.values(), { homeName: codexHomeName }, resumeSession?.fromSessionId)
+      const owner = resumeHomeOwner(this.registry.values(), { homeName: codexHomeName }, input.replacingSessionId ?? resumeSession?.fromSessionId)
       if (owner) throw new Error(`codex home ${codexHomeName} is owned by ${owner.tmuxName} — cannot resume into it`)
+      stopOldCodexAppServer(codexHomeName)
     }
     const homeDir = codexHomeDir(codexHomeName)
 
@@ -289,11 +359,12 @@ export class CodexEngineAdapter implements EngineAdapter {
     if (meta?.downloaded_files) deliveryText += `\n\n[attachments: ${escape(meta.downloaded_files)}]`
     if (meta?.active_holds) deliveryText += `\n\n[system — active holds on this thread: ${escape(meta.active_holds)}]`
     if (meta?.pending_waits) deliveryText += `\n\n[system — waits pending on this thread: ${escape(meta.pending_waits)}]`
-    return this.paster.send(info, deliveryText, () => codexHookState(info.sessionId) !== null)
+    return this.paster.send(info, wrapForCodexPaste(deliveryText), () => codexHookState(info.sessionId) !== null)
   }
 
   isConnected(info: SessionInfo): boolean { return this.claude.liveness(info) === 'alive' }
   async stop(info: SessionInfo): Promise<StopResult> {
+    if (info.codexThreadId && !codexHookState(info.sessionId)) stopOldCodexAppServer(info.codexHomeName ?? info.tmuxName)
     const outcome = await hosts.of(info).stop(info.tmuxName)
     return outcome === 'stopped' ? { status: 'stopped' }
       : outcome === 'unreachable' ? { status: 'uncertain', reason: 'tmux not responding' }
