@@ -124,7 +124,7 @@ export const ALLOWED_SPAWNS: Readonly<Record<string, number>> = {
   'cli/__tests__/watchdog-tick.test.ts': 1,
   'config/__tests__/add.test.ts': 1,
   'config/__tests__/people.test.ts': 1,
-  'daemon/__tests__/adopted-worktrees.test.ts': 1,
+  'daemon/__tests__/adopted-worktrees.test.ts': 2,
   'daemon/__tests__/auto-handoff-persist.test.ts': 1,
   'daemon/__tests__/boot-refusal.test.ts': 1,
   'daemon/__tests__/bridge-life-report.test.ts': 1,

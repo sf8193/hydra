@@ -6,6 +6,7 @@ import { promisify } from 'util'
 import { basename, dirname, isAbsolute, join, resolve } from 'path'
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'fs'
 import { nowMs } from '../shared/clock.js'
+import { shq } from './exported-file.js'
 import type { AdoptedWorktree, LinkedWorktree, ReattachResult, SessionWorktree } from '../shared/host-protocol.js'
 export type { LinkedWorktree, ReattachResult }
 
@@ -265,16 +266,28 @@ async function originDefaultCandidates(repoDir: string): Promise<string[]> {
   return sym ? [sym.replace(/^refs\/remotes\/origin\//, '')] : ['main', 'master']
 }
 
-/** Local default-branch ref for trusting hooks (no fetch, never the current branch): origin/HEAD → origin/{main,master}; local {main,master} only with no remotes. */
-async function defaultBranchRef(repoDir: string): Promise<string | null> {
+/** Local default-branch ref for trusting hooks (no fetch, never the current branch): origin/HEAD → origin/{main,master}; local {main,master} only with no remotes. `origin`: the repo has one. */
+async function defaultBranchRef(repoDir: string): Promise<{ ref: string | null; origin: boolean }> {
   const git = (...args: string[]) => execAsync('git', ['-C', repoDir, ...args], { timeout: 5_000 })
   const remotes = await git('remote').then(r => r.stdout.trim().split('\n').filter(Boolean), () => null)
-  if (!remotes) return null
+  if (!remotes) return { ref: null, origin: false }
+  const origin = remotes.includes('origin')
   let refs: string[] = []
-  if (remotes.includes('origin')) refs = (await originDefaultCandidates(repoDir)).map(n => `refs/remotes/origin/${n}`)
+  if (origin) refs = (await originDefaultCandidates(repoDir)).map(n => `refs/remotes/origin/${n}`)
   else if (remotes.length === 0) refs = ['refs/heads/main', 'refs/heads/master']
-  for (const ref of refs) if (await git('rev-parse', '--verify', '--quiet', ref).then(() => true, () => false)) return ref
-  return null
+  for (const ref of refs) if (await git('rev-parse', '--verify', '--quiet', ref).then(() => true, () => false)) return { ref, origin }
+  return { ref: null, origin }
+}
+
+/**
+ * Git never moves `refs/remotes/origin/HEAD` when the remote renames its default branch, so an old clone compares the hook with a dead
+ * branch. The skips that can come from that name the commands that read the remote's default again (the fetch first: set-head needs
+ * the new branch's ref here); hydra does not ask the remote itself. Conditional: a branch that edits its hook also "differs", and the ref may be right.
+ */
+function staleDefaultHint(repoDir: string, ref: string | null): string {
+  const git = `git -C ${/^[\w./-]+$/.test(repoDir) ? repoDir : shq(repoDir)}`
+  const when = ref ? "if that is no longer origin's default branch" : "to set origin's default branch from the remote"
+  return `; ${when}, run \`${git} fetch origin && ${git} remote set-head origin --auto\` so hydra can trust the hook`
 }
 
 /** Decide whether running a worktree's cleanup hook is safe (shared by inspectLock and runCleanupHook). Path is executed directly because hooks derive the worktree name from `dirname "$0"`. */
@@ -297,12 +310,13 @@ async function cleanupHookDecision(repoDir: string, worktreePath: string, blocks
     const list = blocks ?? parseWorktreeBlocks(await git(repoDir, 'worktree', 'list', '--porcelain', '-z'))
     if (list.some(b => real(b.path) !== realWt && basename(real(b.path)) === myBase)) return skip(`another worktree shares basename "${myBase}"`)
   } catch { return skip('could not list sibling worktrees') }
-  const defaultRef = await defaultBranchRef(repoDir)
-  if (!defaultRef) return skip('no default branch ref found')
+  const { ref: defaultRef, origin } = await defaultBranchRef(repoDir)
+  const hint = origin ? staleDefaultHint(repoDir, defaultRef) : ''
+  if (!defaultRef) return skip(`no default branch ref found${hint}`)
   try {
     const match = /^100755 blob ([0-9a-f]+)\t/.exec((await git(repoDir, 'ls-tree', defaultRef, '--', CLEANUP_HOOK)).trim())
-    if (!match) return skip(`absent or not executable on ${defaultRef}`)
-    if ((await git(repoDir, 'hash-object', '--no-filters', '--', realScript)).trim() !== match[1]) return skip(`differs from ${defaultRef}`)
+    if (!match) return skip(`absent or not executable on ${defaultRef}${hint}`)
+    if ((await git(repoDir, 'hash-object', '--no-filters', '--', realScript)).trim() !== match[1]) return skip(`differs from ${defaultRef}${hint}`)
   } catch { return skip(`could not compare with ${defaultRef}`) }
   return { kind: 'run', script: realScript, cwd: realWt }
 }

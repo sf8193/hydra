@@ -376,6 +376,71 @@ describe('removeAdoptedWorktree', () => {
   }, 30_000)
 })
 
+// #1502: hydra trusts a cleanup hook only when it matches the default branch, read from the local origin/HEAD, which git never moves
+// when the remote renames its default branch. The skip names the commands that read it again; hydra does not ask the remote itself.
+describe('a cleanup hook skipped against a stale default branch', () => {
+  const HOOK = join('bin', 'dev', 'on-worktree-remove.sh')
+  const hookLock = (repo: string, path: string) => git(repo, 'worktree', 'lock', '--reason', `${HOOK} unlocks`, path)
+
+  /** A clone whose origin/HEAD is `headRef` while the remote's default, main, has the hook; the path has a space, so the command must work pasted as it is. */
+  function staleClone(headRef: string, marker: string) {
+    const base = mkdtempSync(join(root, 'r-'))
+    const repo = copyRepoWithOrigin(base, 'old clone'), remote = join(base, 'remote.git')
+    git(repo, 'push', '-q', 'origin', 'main:master') // the old default branch, from before the hook
+    mkdirSync(join(repo, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(repo, HOOK), `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 })
+    git(repo, 'add', HOOK); gitCommit(repo, 'hook'); git(repo, 'push', '-q', 'origin', 'main')
+    git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/main') // the remote's default is main now
+    git(repo, 'fetch', '-q', 'origin')
+    const wt = sessionWorktree(repo, 'staledefault')
+    hookLock(repo, wt.path)
+    git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', headRef) // as the old clone still has it
+    git(repo, 'update-ref', '-d', 'refs/remotes/origin/main') // and it never fetched the new default
+    return { repo, wt }
+  }
+
+  test.each([
+    ['names the old default, whose tree lacks the hook', 'refs/remotes/origin/master', "absent or not executable on refs/remotes/origin/master; if that is no longer origin's default branch, run `"],
+    ['names a branch that is gone', 'refs/remotes/origin/gone', "no default branch ref found; to set origin's default branch from the remote, run `"],
+  ])('origin/HEAD %s: the reason names the commands that read the default again, and once they are run the hook runs', async (_, headRef, says) => {
+    const marker = join(root, `stale-default-ran-${headRef.split('/').pop()}`)
+    const { repo, wt } = staleClone(headRef, marker)
+
+    const kept = await withNoProcesses(() => removeAdoptedWorktree(wt, []))
+    expect(kept).toContain(`cleanup hook skipped: ${says}`)
+    expect(existsSync(wt.path)).toBe(true)
+    const command = /`(git -C [^`]+ remote set-head origin --auto)` so hydra can trust the hook\)$/.exec(kept!)?.[1]
+    expect(command).toBe(`git -C '${repo}' fetch origin && git -C '${repo}' remote set-head origin --auto`)
+    expect(Bun.spawnSync(['sh', '-c', command!], { stdout: 'pipe', stderr: 'pipe' }).exitCode).toBe(0)
+
+    expect(await withNoProcesses(() => removeAdoptedWorktree(wt, []))).toBeNull()
+    expect(existsSync(marker)).toBe(true)
+    expect(existsSync(wt.path)).toBe(false)
+  })
+
+  // The commands need a remote named origin: a repo without one is told nothing it cannot run.
+  test('a repo with no origin gets no command', async () => {
+    const base = mkdtempSync(join(root, 'r-'))
+    const local = copyRepoWithOrigin(base)
+    git(local, 'remote', 'remove', 'origin') // no remotes: compared with local main
+    const upstream = copyRepoWithOrigin(mkdtempSync(join(root, 'r-')))
+    git(upstream, 'remote', 'rename', 'origin', 'upstream') // a remote, but none named origin: no ref at all
+    const reasons: string[] = []
+    for (const [repo, name] of [[local, 'noorigin'], [upstream, 'upstreamonly']] as const) {
+      const path = join(repo, '..', '.worktrees', name)
+      git(repo, 'worktree', 'add', '-q', '-b', `sf/${name}`, path, 'main')
+      mkdirSync(join(path, 'bin', 'dev'), { recursive: true })
+      writeFileSync(join(path, HOOK), '#!/bin/sh\n', { mode: 0o755 })
+      git(path, 'add', HOOK); gitCommit(path, 'hook')
+      hookLock(repo, path)
+      reasons.push((await worktreeManager.destroyWorktree(repo, path, `sf/${name}`, true))!)
+    }
+    expect(reasons[0]).toContain('cleanup hook skipped: absent or not executable on refs/heads/main)')
+    expect(reasons[1]).toContain('cleanup hook skipped: no default branch ref found)')
+    for (const r of reasons) expect(r).not.toContain('set-head')
+  })
+})
+
 describe('the scratchpad sweep', () => {
   // Regression: a made worktree under the scratchpad was removed by the sweep without the in-use check made worktrees get.
   test('skips a worktree the session adopted and removes the others', async () => {
