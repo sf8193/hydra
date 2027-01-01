@@ -23,6 +23,7 @@ import type { BridgeTransport } from '../sessions/bridge-transport.js'
 import { baseModel, parseContextFooter, resolveClaudeContext, type ContextFooter } from '../shared/context-footer.js'
 import { safeSend } from '../infra/util.js'
 import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
+import { exactTarget } from '../infra/tmux-target.js'
 import { claude } from '../shared/engines/claude.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
@@ -228,7 +229,7 @@ export function discoverClaudeSessionId(tmuxName: string, host?: HostName): stri
     return remoteStatus({ host, tmuxName })?.claudeSessionId ?? null
   }
   try {
-    const panePid = tmuxSync(['list-panes', '-t', tmuxName, '-F', '#{pane_pid}']).trim()
+    const panePid = tmuxSync(['list-panes', '-t', exactTarget(tmuxName), '-F', '#{pane_pid}']).trim()
     if (!panePid) return null
 
     // Primary: read Claude's session file at $CLAUDE_CONFIG_DIR/sessions/<pid>.json
@@ -581,7 +582,7 @@ export class ClaudeEngine implements EngineAdapter {
     if (tmuxConfirmedAlive) {
       try {
         mkdirSync(SPAWN_LOGS_DIR, { recursive: true, mode: 0o700 })
-        tmuxSync(['pipe-pane', '-o', '-t', tmuxName, `cat >> ${shq(logs.spawnLog)}`])
+        tmuxSync(['pipe-pane', '-o', '-t', exactTarget(tmuxName), `cat >> ${shq(logs.spawnLog)}`])
         spawnLogPath = logs.spawnLog
         process.stderr.write(`daemon: spawn ${tmuxName}: pane capture -> ${logs.spawnLog}\n`)
       } catch (err) {
@@ -678,7 +679,7 @@ export class ClaudeEngine implements EngineAdapter {
 
   private paneFooter(info: ClaudeSubject): ContextFooter | null {
     try {
-      const pane = tmuxSync(['capture-pane', '-t', info.tmuxName, '-p'])
+      const pane = tmuxSync(['capture-pane', '-t', exactTarget(info.tmuxName), '-p'])
       return parseContextFooter(pane)
     } catch { return null }
   }

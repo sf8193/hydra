@@ -28,6 +28,7 @@ import { configCheckCommand } from './config-check.js'
 import { slackCommand } from './slack.js'
 import { AUTO_ENABLE_EVENTS } from '../connectors/slack/config-token.js'
 import { attachArgv } from '../infra/host/ssh-argv.js'
+import { exactTarget } from '../infra/tmux-target.js'
 import { hostCommand } from './host-connect.js'
 import { eventsCommand } from './events.js'
 import { progressLogCommand } from './progress-log.js'
@@ -781,7 +782,7 @@ async function main(): Promise<void> {
         console.error(`error: session "${name}" has no attachable surface — is it still running?`)
         process.exit(1)
       }
-      const [bin, ...args] = via ? attachArgv(via, target) : ['tmux', 'attach', '-t', target]
+      const [bin, ...args] = via ? attachArgv(via, target) : ['tmux', 'attach-session', '-t', exactTarget(target)]
       process.exit(spawnSync(bin!, args, { stdio: 'inherit' }).status ?? 1)
     }
 

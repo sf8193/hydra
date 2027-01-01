@@ -20,6 +20,7 @@ import { RUN_FILE_VERSION, readRunRecords, guestsClaimedByRuns, hasUnreadableRun
 import { transport } from '../../sessions/bridge-transport.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { _setTmuxForTesting } from '../../infra/tmux.js'
+import { exactTarget } from '../../infra/tmux-target.js'
 import review from '../../protocols/review.js'
 import { TOTAL_PHASE_CAP_FACTOR } from '../../app/protocol/state.js'
 import './arm-gate.js'
@@ -73,7 +74,7 @@ function bootRegistry(opts: { gone?: string[] } = {}): void {
   const tmuxOf = new Set((opts.gone ?? []).map(sid => registry.get(sid)!.tmuxName))
   registry.persist()
   _setTmuxForTesting({ exec: ((cmd: string, args: string[]) => {
-    if (args[0] === 'has-session' && [...tmuxOf].some(n => args.includes(`=${n}`))) throw Object.assign(new Error('no such session'), { status: 1 })
+    if (args[0] === 'has-session' && [...tmuxOf].some(n => args.includes(exactTarget(n)))) throw Object.assign(new Error('no such session'), { status: 1 })
     return ''
   }) as any })
   const reg = registry as unknown as { sessions: Map<string, SessionInfo>; loadPersisted(): void }
@@ -133,7 +134,7 @@ describe('a run is kept on disk', () => {
       expect(reg.has(critic)).toBe(true)
       expect(reg.has('orphan-guest')).toBe(false)
       expect(reg.getByThread('host-thread')).toBeUndefined()   // a guest never takes its host's thread
-      expect(killed.flat()).toContain('orphan-guest')
+      expect(killed.flat()).toContain('=orphan-guest:')
       expect(killed.flat()).not.toContain(critic)
 
       // Its tmux gone, the claimed guest is dropped like any: the run resumes it from the id in its file.

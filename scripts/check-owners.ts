@@ -160,6 +160,23 @@ export const RULES: Rule[] = [
     why: 'run tmux through tmuxSync in infra/tmux.ts (bounded, SIGKILL), not a raw sync exec',
   },
   {
+    name: 'tmux target by a bare name',
+    // Each `-t` (and a `-s` that names a window or pane to take) whose nearest command before it is a tmux one. It must be followed
+    // by exactTarget(...), a name that says it holds one (exact..., paneId), or, in a shell script, a literal `=name:`.
+    // Not seen: a `-t` more than 200 characters after its command, a target joined into the same string or variable as its `-t`, a
+    // name `exact...` that lies, and `tmux attach -t`, which is how hydra writes the command it prints for a person to type (code
+    // that runs it says attach-session). Tests are out of scope: they run on a private server.
+    pattern: /(?<=\s)-[ts]\s(?!(?:\$ )?(?:shq )?(?:(?:\w+\.)*(?:exact\w*|paneId)\b|=[^ ]+:))/g,
+    okAt: (flat, i) => {
+      const before = flat.slice(Math.max(0, i - 200), i)
+      const command = [...before.matchAll(/(?<![\w-])(?:ssh|SSH_BIN|attach|new-session|(?:has|kill|rename|attach)-session|switch-client|(?:list|select|kill|move|swap|link|unlink|new|rename|split|respawn|resize)-windows?|(?:list|select|kill|move|swap|join|break|capture|pipe|respawn|resize|split)-panes?|display-message|(?:set|show)(?:-window)?-options?|send-keys|paste-buffer|copy-mode)(?![\w-])/g)].at(-1)?.[0]
+      if (!command || /^(?:ssh|SSH_BIN|attach|new-session)$/.test(command)) return true
+      return flat[i + 1] === 's' && !/^(?:link|move|swap|join|break)-/.test(command)
+    },
+    allowed: [], tests: false, ts: false,
+    why: 'wrap the target in exactTarget() (infra/tmux-target.ts): tmux takes a bare name for any session that starts with it',
+  },
+  {
     name: 'raw ssh spawn',
     // Normalized text drops quotes and brackets, so spawn('ssh', [...]), exec('ssh host ...'), Bun.spawn(['ssh', ...]), execa('ssh'), spawn('/usr/bin/ssh') and
     // the `$` template form ($`ssh host ls`, read `$ ssh`) all match. What it cannot see: ssh named through a variable (const bin = 'ssh'; spawn(bin, ...)) and a

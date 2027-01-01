@@ -14,6 +14,7 @@ import { removeLaunchFiles, shq, signInStage, writeSessionToken, writeSpawnPromp
 import { modsExport } from '../mods.js'
 import { BRIDGE_MCP_SERVER_KEY, syncHydraBridge } from '../plugin-manifest.js'
 import { tmuxSync } from '../tmux.js'
+import { exactTarget } from '../tmux-target.js'
 
 const HYDRA_DIR = join(import.meta.dir, '..', '..')
 
@@ -122,7 +123,7 @@ export async function launchClaudeOnHost(spec: ClaudeLaunchSpec, ctx: LocalLaunc
     let spawnLogPath: string | undefined
     if (created === 'alive') {
       try {
-        tmuxSync(['pipe-pane', '-o', '-t', spec.tmuxName, `cat >> ${shq(logs.spawnLog)}`])
+        tmuxSync(['pipe-pane', '-o', '-t', exactTarget(spec.tmuxName), `cat >> ${shq(logs.spawnLog)}`])
         spawnLogPath = logs.spawnLog
       } catch (err) {
         process.stderr.write(`host: spawn ${spec.tmuxName}: pipe-pane setup failed (non-fatal): ${reasonOf(err)}\n`)

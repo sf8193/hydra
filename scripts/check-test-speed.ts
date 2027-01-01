@@ -102,6 +102,7 @@ export const ALLOWED_SPAWNS: Readonly<Record<string, number>> = {
   'cli/__tests__/helpers-config.test.ts': 4,
   'connectors/clock/__tests__/jobs-clock.test.ts': 4,
   'daemon/__tests__/vitals.tmux.test.ts': 4,
+  'daemon/__tests__/exact-target.tmux.test.ts': 3,
   'daemon/__tests__/agy-hook.test.ts': 3,
   'daemon/__tests__/env-wins-on-restart.test.ts': 3,
   'daemon/__tests__/session-token-launch.test.ts': 3,

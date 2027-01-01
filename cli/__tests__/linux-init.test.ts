@@ -193,7 +193,7 @@ function tick(env: Record<string, string> = {}) {
   // Starting the daemon's session makes the socket, as the daemon would.
   writeFileSync(join(bin, 'tmux'), `#!/bin/sh
 case "$1" in
-  has-session) for a; do n=$a; done; test -e "${home}/session-\${n#=}" ;;
+  has-session) for a; do n=\${a%:}; done; test -e "${home}/session-\${n#=}" ;;
   new-session) case "$*" in
     *"-s web-daemon"*) : > "${home}/session-web-daemon"; (cd "${state}"; sleep 1; python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("daemon.sock")') >/dev/null 2>&1 & ;;
     *"-s web-byte"*) : > "${home}/session-web-byte" ;;

@@ -51,7 +51,7 @@ describe('peek', () => {
       })
       await peek([], undefined)
       const attachCall = calls().find(
-        c => c[0].includes('attach-session') && c[0].includes("'spark'")
+        c => c[0].includes('attach-session') && c[0].includes("'=spark:'")
       )
       expect(attachCall).toBeDefined()
     })
@@ -147,7 +147,7 @@ describe('peek', () => {
 
       // Only spark is live — should direct-attach, not split
       const attachCall = calls().find(
-        c => c[0].includes('attach-session') && c[0].includes("'spark'")
+        c => c[0].includes('attach-session') && c[0].includes("'=spark:'")
       )
       expect(attachCall).toBeDefined()
       // No hydra-peek session created
@@ -167,7 +167,7 @@ describe('peek', () => {
       await peek(['pixel'], undefined)
 
       const attachCall = calls().find(
-        c => c[0].includes('attach-session') && c[0].includes("'pixel'")
+        c => c[0].includes('attach-session') && c[0].includes("'=pixel:'")
       )
       expect(attachCall).toBeDefined()
       // Should NOT create hydra-peek

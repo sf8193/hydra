@@ -18,15 +18,19 @@ import { _setTmuxForTesting } from '../../infra/tmux.js'
 export const maskTmuxPath = (call: string) =>
   call.replace(` -e PATH=${process.env.PATH} -d `, ' -d ')
 
+/** The `name` or `name:window` an exact target (infra/tmux-target.ts) stands for; undefined for a bare name, which the fake finds nothing for. */
+export const namedBy = (target: string | undefined): string | undefined => /^=([^:]+(?::.+)?):?$/.exec(target ?? '')?.[1]?.replace(/:$/, '')
+
 const TMUX = `#!/bin/sh
 D=$(dirname "$0")
 echo "$*" >> "$D/calls"
 if [ -f "$D/fail-$1" ]; then cat "$D/fail-$1" >&2; exit 1; fi
+case "$3" in =*:*) T=\${3#=}; T=\${T%:} ;; *) T=no-exact-target ;; esac
 case "$1" in
-  list-panes) cat "$D/pid-$3" 2>/dev/null ;;
-  has-session) [ -f "$D/alive-\${3#=}" ] ;;
-  capture-pane) cat "$D/pane-$3" 2>/dev/null ;;
-  display|display-message) cat "$D/activity-$3" 2>/dev/null ;;
+  list-panes) cat "$D/pid-$T" 2>/dev/null ;;
+  has-session) [ -f "$D/alive-$T" ] ;;
+  capture-pane) cat "$D/pane-$T" 2>/dev/null ;;
+  display|display-message) cat "$D/activity-$T" 2>/dev/null ;;
   *) : ;;
 esac
 `
@@ -77,7 +81,7 @@ export function withFakeTmux(opts?: { subprocess?: boolean }): FakeTmux {
   const fakeExec = ((_cmd: string, args: string[]) => {
       recorded.push(args.join(' '))
       const sub = args[0] ?? ''
-      const target = args[2] ?? ''
+      const target = namedBy(args[args.indexOf('-t') + 1]) ?? ''
       if (failures.has(sub)) {
         const stderr = failures.get(sub)!
         reject(stderr || `tmux ${sub} failed`, stderr)
@@ -89,8 +93,7 @@ export function withFakeTmux(opts?: { subprocess?: boolean }): FakeTmux {
           return v + '\n'
         }
         case 'has-session': {
-          const name = target.replace(/^=/, '')
-          if (!aliveSet.has(name)) reject("can't find session")
+          if (!aliveSet.has(target)) reject("can't find session")
           return ''
         }
         case 'capture-pane': {

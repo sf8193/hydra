@@ -113,7 +113,7 @@ fi
 # Already running — leave it alone. (Quiet under --auto: supervisors call this
 # every cycle.) NOTE: a crashed server PARKS in its session (see below), which
 # also lands here — kill the session to allow a restart.
-if tmux has-session -t "$SESSION" 2>/dev/null; then
+if tmux has-session -t "=$SESSION:" 2>/dev/null; then
   [ "$AUTO" = 1 ] || echo "Transcribe sidecar already running (tmux '$SESSION')."
   exit 0
 fi
@@ -157,7 +157,7 @@ ENVP="PATH=$(shq "$PATH") HYDRA_MOCK_PORT=$PORT"
 # the session instead of dying: the supervisors' has-session check then holds,
 # so a broken sidecar fails ONCE with its error on screen and in the log —
 # not a model-load crash-loop every watchdog tick.
-PARK_MSG="transcribe sidecar exited — parked to avoid a supervised crash-loop; inspect the error above (or $LOG), fix it, then: tmux kill-session -t $SESSION"
+PARK_MSG="transcribe sidecar exited — parked to avoid a supervised crash-loop; inspect the error above (or $LOG), fix it, then: tmux kill-session -t '=$SESSION:'"
 if [ -f "$SCRIPT_DIR/scrub-secrets.sh" ]; then
   . "$SCRIPT_DIR/scrub-secrets.sh"
 elif env | grep -E '^(DISCORD_BOT_TOKEN|SLACK_(BOT|APP)_TOKEN|SLOPBOT_SLACK_|HYDRA_SLACK_|HYDRA_HOST_TOKEN_)' >/dev/null; then

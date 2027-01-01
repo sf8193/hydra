@@ -1,4 +1,5 @@
 import { shq } from '../exported-file.js'
+import { exactTarget } from '../tmux-target.js'
 
 /** The ssh program: named here once. */
 export const SSH_BIN = 'ssh'
@@ -11,4 +12,4 @@ export const FAR_PATH = 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH'
 
 /** The ssh command line (program first) for `hydra attach` to a session whose tmux is on `via`: an interactive terminal, host keys checked, tmux run under `FAR_PATH`. The far login shell reads this line again, so the tmux name is quoted. */
 export const attachArgv = (via: string, tmuxTarget: string): string[] =>
-  [SSH_BIN, '-t', ...HOST_KEY_FLAGS, '--', via, 'env', FAR_PATH, 'tmux', 'attach', '-t', shq(tmuxTarget)]
+  [SSH_BIN, '-t', ...HOST_KEY_FLAGS, '--', via, 'env', FAR_PATH, 'tmux', 'attach-session', '-t', shq(exactTarget(tmuxTarget))]

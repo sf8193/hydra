@@ -25,6 +25,7 @@ import { codexHomeDir as codexHomeDirFn, startCodexAppServer, stopCodexAppServer
 import { codexRoot } from '../shared/constants.js'
 import { parseContextPercent, safeSend } from '../infra/util.js'
 import { tmuxCreateSession, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
+import { exactTarget } from '../infra/tmux-target.js'
 import { SOCK_PATH, SPAWN_LOGS_DIR, drawsPlan } from '../infra/config.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { codexTurnOutcome, defaultTurnSources, isCodexWorking } from './codex-observation.js'
@@ -328,7 +329,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     }
     // Fall back to pane-capture approach
     try {
-      const pane = tmuxSync(['capture-pane', '-t', `${info.tmuxName}:${this.window}`, '-p'])
+      const pane = tmuxSync(['capture-pane', '-t', exactTarget(`${info.tmuxName}:${this.window}`), '-p'])
       const percent = parseContextPercent(pane)
       if (percent === null) return null
       return { usedTokens: 0, contextWindow: 0, percent }
@@ -348,7 +349,7 @@ export class CodexEngineAdapter implements EngineAdapter {
         tmuxCreateSession(info.tmuxName, ['-n', 'hydra-anchor', 'while :; do sleep 3600; done'], { encoding: 'utf8', timeout: 2000 })
         process.stderr.write(`daemon: codex adapter recreated tmux container for ${info.tmuxName}\n`)
       }
-      const windows = tmuxSync(['list-windows', '-t', info.tmuxName, '-F', '#{window_name}'])
+      const windows = tmuxSync(['list-windows', '-t', exactTarget(info.tmuxName), '-F', '#{window_name}'])
       if (windows.split('\n').includes(this.window)) return target
       // Never start a TUI against a dead server; the anchor alone would let this through.
       if (!this.engine.isConnected(info.sessionId)) return null
@@ -356,7 +357,7 @@ export class CodexEngineAdapter implements EngineAdapter {
       const codexHome = codexHomeDirFn(homeName)
       const socket = codexSocketPath(homeName)
       const command = `export CODEX_HOME=${shq(codexHome)} && codex resume ${shq(info.codexThreadId)} --remote ${shq(`unix://${socket}`)}`
-      tmuxSync(['new-window', '-n', this.window, '-t', info.tmuxName, command])
+      tmuxSync(['new-window', '-n', this.window, '-t', exactTarget(info.tmuxName), command])
       process.stderr.write(`daemon: codex adapter recreated TUI for ${info.tmuxName}\n`)
       return target
     } catch (err) {
@@ -374,7 +375,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     return { queued: false }
   }
 
-  private async waitForComposer(target: string): Promise<void> {
+  private async waitForComposer(paneId: string): Promise<void> {
     const deadline = nowMs() + CodexEngineAdapter.COMPOSER_DEADLINE_MS
     do {
       // A newly created window is not necessarily a ready TUI. Inspect the live
@@ -384,8 +385,8 @@ export class CodexEngineAdapter implements EngineAdapter {
       const remaining = deadline - nowMs()
       if (remaining <= 0) break
       try {
-        const { stdout } = await execFileAsync('tmux', ['display-message', '-p', '-t', target,
-          '#{cursor_flag} #{cursor_x} #{cursor_y}', ';', 'capture-pane', '-p', '-t', target],
+        const { stdout } = await execFileAsync('tmux', ['display-message', '-p', '-t', paneId,
+          '#{cursor_flag} #{cursor_x} #{cursor_y}', ';', 'capture-pane', '-p', '-t', paneId],
           { timeout: Math.min(1000, remaining) })
         const [cursor, ...lines] = stdout.split('\n')
         const match = cursor.match(/^1 (\d+) (\d+)$/)
@@ -393,7 +394,7 @@ export class CodexEngineAdapter implements EngineAdapter {
       } catch { /* Missing/cold panes may become ready within the deadline. */ }
       await new Promise(resolve => setTimeout(resolve, Math.min(CodexEngineAdapter.COMPOSER_POLL_MS, Math.max(0, deadline - nowMs()))))
     } while (nowMs() < deadline)
-    throw new Error(`Codex composer is not ready for ${target} after 5s; no text was sent`)
+    throw new Error(`Codex composer is not ready for ${paneId} after 5s; no text was sent`)
   }
 
   async interrupt(info: SessionInfo): Promise<void> {
