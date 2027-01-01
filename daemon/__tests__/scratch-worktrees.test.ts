@@ -2,7 +2,7 @@
 // holding nothing to lose (clean, every commit on a remote).
 
 import { describe, test, expect, afterAll, spyOn } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { _setCleanupHookTimeoutForTesting, cleanScratchWorktrees, createWorktree, destroyWorktree, sessionScratchpads } from '../../infra/worktree-manager.js'
 import * as worktreeManager from '../../infra/worktree-manager.js'
@@ -132,6 +132,56 @@ describe('scratchpad worktree cleanup', () => {
     symlinkSync(extScript, hookPath)
     expect(await destroyWorktree(repo, wtLink, 'wt/link-hook', true)).toBeNull()
     expect(existsSync(marker)).toBe(false)
+
+    // Symlinked parent directory (`bin` -> outside dir) holding a regular file.
+    const wtParentLink = join(root, 'wt-parent-link')
+    const extBin = join(root, 'ext-bin')
+    mkdirSync(join(extBin, 'dev'), { recursive: true })
+    writeFileSync(join(extBin, 'dev', 'on-worktree-remove.sh'), evil, { mode: 0o755 })
+    git(repo, 'worktree', 'add', '-q', '-b', 'wt/parent-link', wtParentLink, 'origin/main')
+    rmSync(join(wtParentLink, 'bin'), { recursive: true })
+    symlinkSync(extBin, join(wtParentLink, 'bin'))
+    expect(await destroyWorktree(repo, wtParentLink, 'wt/parent-link', true)).toBeNull()
+    expect(existsSync(marker)).toBe(false)
+
+    // Staged modification hidden behind trusted working-tree bytes (catches deleting `status --porcelain`).
+    const wtStaged = join(root, 'wt-staged-hook')
+    const stagedMarker = join(root, 'staged-ran')
+    const stagedRepo = repoWithRemote()
+    installHookOnMain(stagedRepo, `#!/bin/sh\ntouch ${stagedMarker}\n`)
+    git(stagedRepo, 'worktree', 'add', '-q', '-b', 'wt/staged', wtStaged, 'origin/main')
+    writeFileSync(join(wtStaged, 'bin', 'dev', 'on-worktree-remove.sh'), '#!/bin/sh\n# staged\n', { mode: 0o755 })
+    git(wtStaged, 'add', 'bin/dev/on-worktree-remove.sh')
+    writeFileSync(join(wtStaged, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${stagedMarker}\n`, { mode: 0o755 })
+    expect(await destroyWorktree(stagedRepo, wtStaged, 'wt/staged', true)).toBeNull()
+    expect(existsSync(stagedMarker)).toBe(false)
+
+    // Non-executable (100644) hook on default branch is skipped (never fails EACCES while lifting a hook lock).
+    const modeMarker = join(root, 'mode-ran')
+    const modeRepo = repoWithRemote()
+    mkdirSync(join(modeRepo, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(modeRepo, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${modeMarker}\n`, { mode: 0o644 })
+    git(modeRepo, 'add', 'bin/dev/on-worktree-remove.sh'); gitCommit(modeRepo, 'non-exec hook'); git(modeRepo, 'push', '-q', 'origin', 'main')
+    const wtMode = join(root, 'wt-nonexec-hook')
+    git(modeRepo, 'worktree', 'add', '-q', '-b', 'wt/nonexec', wtMode, 'origin/main')
+    git(modeRepo, 'worktree', 'lock', '--reason', 'bin/dev/on-worktree-remove.sh unlocks', wtMode)
+    expect(await destroyWorktree(modeRepo, wtMode, 'wt/nonexec', true)).toContain('cleanup hook skipped')
+    expect(existsSync(modeMarker)).toBe(false)
+    expect(existsSync(wtMode)).toBe(true)
+
+    // Non-origin remote (e.g. `upstream`) does not fall back to local main.
+    const upBase = mkdtempSync(join(root, 'upstream-only-'))
+    const upRepo = join(upBase, 'repo')
+    const upMarker = join(upBase, 'up-ran')
+    gitInit(upRepo, '-b', 'main')
+    mkdirSync(join(upRepo, 'bin', 'dev'), { recursive: true })
+    writeFileSync(join(upRepo, 'bin', 'dev', 'on-worktree-remove.sh'), `#!/bin/sh\ntouch ${upMarker}\n`, { mode: 0o755 })
+    git(upRepo, 'add', '.'); gitCommit(upRepo, 'hook')
+    git(upRepo, 'remote', 'add', 'upstream', upBase)
+    const wtUp = join(upBase, 'wt-up')
+    git(upRepo, 'worktree', 'add', '-q', '-b', 'wt/up', wtUp, 'main')
+    expect(await destroyWorktree(upRepo, wtUp, 'wt/up', true)).toBeNull()
+    expect(existsSync(upMarker)).toBe(false)
 
     // Untracked file hidden via .git/info/exclude (even with the exact trusted bytes).
     const wtExcl = join(root, 'wt-excl-hook')
