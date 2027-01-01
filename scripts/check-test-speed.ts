@@ -21,6 +21,9 @@ export const LOCAL_WARN_TOTAL_SEC = 60
 /** 4x PARALLEL ubuntu-latest CI runs take ~105s; 135s warns on creep, 180s fails on runaway regression. */
 export const CI_WARN_TOTAL_SEC = 135
 export const CI_MAX_TOTAL_SEC = 180
+/** 4-way CI shards are bounded by the heaviest browser file (~31s locally) plus runner overhead. */
+export const CI_WARN_SHARD_SEC = 60
+export const CI_MAX_SHARD_SEC = 90
 
 /** Existing test/helper files with non-trivial real sleeps (count ceiling). Only shrinks. */
 export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
@@ -387,34 +390,40 @@ export function violations(
 
 const envIsCI = () => Boolean(process.env.CI && process.env.CI !== '0' && process.env.CI !== 'false')
 
-/** Total-suite timing guard: warns locally (never fails on host load), warns and hard-fails only in CI. */
+/** Total-suite or shard timing guard: warns locally (never fails on host load), warns and hard-fails only in CI. */
 export function timingViolations(
   elapsedSec: number,
   isCI = envIsCI(),
+  totalShards = 1,
 ): { errors: string[]; warnings: string[] } {
+  const sharded = totalShards > 1
+  const label = sharded ? `test shard (1/${totalShards})` : 'full test suite'
+  const ciWarn = sharded ? CI_WARN_SHARD_SEC : CI_WARN_TOTAL_SEC
+  const ciMax = sharded ? CI_MAX_SHARD_SEC : CI_MAX_TOTAL_SEC
   if (isCI) {
-    if (elapsedSec > CI_MAX_TOTAL_SEC) {
-      return { errors: [`full test suite took ${elapsedSec}s (CI max ${CI_MAX_TOTAL_SEC}s)`], warnings: [] }
+    if (elapsedSec > ciMax) {
+      return { errors: [`${label} took ${elapsedSec}s (CI max ${ciMax}s)`], warnings: [] }
     }
-    if (elapsedSec > CI_WARN_TOTAL_SEC) {
-      return { errors: [], warnings: [`full test suite took ${elapsedSec}s (CI target <= ${CI_WARN_TOTAL_SEC}s)`] }
+    if (elapsedSec > ciWarn) {
+      return { errors: [], warnings: [`${label} took ${elapsedSec}s (CI target <= ${ciWarn}s)`] }
     }
     return { errors: [], warnings: [] }
   }
   if (elapsedSec > LOCAL_WARN_TOTAL_SEC) {
-    return { errors: [], warnings: [`full test suite took ${elapsedSec}s (target <= ${LOCAL_WARN_TOTAL_SEC}s)`] }
+    return { errors: [], warnings: [`${label} took ${elapsedSec}s (target <= ${LOCAL_WARN_TOTAL_SEC}s)`] }
   }
   return { errors: [], warnings: [] }
 }
 
 export type ParsedCli =
   | { mode: 'static'; list: boolean }
-  | { mode: 'elapsed'; elapsedSec: number }
+  | { mode: 'elapsed'; elapsedSec: number; totalShards: number }
   | { mode: 'error'; message: string }
 
-/** Parse CLI flags strictly so malformed `--elapsed-sec` args never silently exit 0. */
+/** Parse CLI flags strictly so malformed `--elapsed-sec` / `--total` args never silently exit 0. */
 export function parseCliArgs(argv: readonly string[]): ParsedCli {
   let elapsedSec: number | undefined
+  let totalShards: number | undefined
   let list = false
 
   for (let i = 0; i < argv.length; i++) {
@@ -427,12 +436,21 @@ export function parseCliArgs(argv: readonly string[]): ParsedCli {
         return { mode: 'error', message: `--elapsed-sec must be a non-negative number, got "${val ?? ''}"` }
       }
       elapsedSec = Number(val)
+    } else if (arg === '--total') {
+      const val = argv[++i]
+      if (!val || !/^[1-9]\d*$/.test(val)) {
+        return { mode: 'error', message: `--total must be a positive integer, got "${val ?? ''}"` }
+      }
+      totalShards = Number(val)
     } else {
       return { mode: 'error', message: `unknown argument: ${arg}` }
     }
   }
 
-  if (elapsedSec !== undefined) return { mode: 'elapsed', elapsedSec }
+  if (totalShards !== undefined && elapsedSec === undefined) {
+    return { mode: 'error', message: '--total requires --elapsed-sec' }
+  }
+  if (elapsedSec !== undefined) return { mode: 'elapsed', elapsedSec, totalShards: totalShards ?? 1 }
   return { mode: 'static', list }
 }
 
@@ -444,7 +462,7 @@ if (import.meta.main) {
     process.exit(1)
   }
   if (parsed.mode === 'elapsed') {
-    const { errors, warnings } = timingViolations(parsed.elapsedSec)
+    const { errors, warnings } = timingViolations(parsed.elapsedSec, undefined, parsed.totalShards)
     for (const w of warnings) console.error(`check-test-speed: warning: ${w}`)
     if (errors.length) {
       console.error(`check-test-speed: ${errors.join('\n')}`)

@@ -116,8 +116,13 @@ else
   TMUX_TMPDIR=$dir HYDRA_NO_LAUNCHD=1 bun test ${extra:+"$extra"} "$@"
 fi
 status=$?
-if [ "$status" -eq 0 ] && [ "$#" -eq 0 ]; then
-  bun "$root/scripts/check-test-speed.ts" --elapsed-sec "$(($(date +%s) - t0))"
-  status=$?
+if [ "$status" -eq 0 ]; then
+  if [ "$#" -eq 0 ]; then
+    bun "$root/scripts/check-test-speed.ts" --elapsed-sec "$(($(date +%s) - t0))"
+    status=$?
+  elif [ -n "${HYDRA_TEST_SHARD_TOTAL:-}" ]; then
+    bun "$root/scripts/check-test-speed.ts" --elapsed-sec "$(($(date +%s) - t0))" --total "$HYDRA_TEST_SHARD_TOTAL"
+    status=$?
+  fi
 fi
 exit $status
