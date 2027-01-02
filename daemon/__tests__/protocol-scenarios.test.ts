@@ -1,4 +1,5 @@
 import { describe, test, expect, afterEach, beforeEach, spyOn } from 'bun:test'
+import { killsInProgress } from '../../sessions/kills.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { createHarness, createStartedHarness, TestHarness, TOTAL_PHASE_CAP_FACTOR, WARNING_BEFORE_TIMEOUT_MS } from './test-harness.js'
 import { computeToolsForSession } from '../../engines/bridge-tools.js'
@@ -1330,6 +1331,45 @@ describe('review: warning + deferral + backstop lifecycle', () => {
 // ---------------------------------------------------------------------------
 // Resume cancellation guard — exercises isTerminal(run) post-await guards
 // ---------------------------------------------------------------------------
+
+// Guards: a crashed guest resumed without its own items, or an ask left open on both the dead record and the new one.
+test('a crashed guest that is resumed hands its items and its now to the new session, and the dead record keeps no copy of the items', async () => {
+  h = createHarness(review, { rounds: 3 })
+  h.mockResume({ spawnMs: 1_000 })
+  const dead = registry.get(h.sessionId('critic'))!
+  const items = [{ key: 'Review', normKey: 'review', on: { kind: 'me' as const }, text: '', rev: 1, createdAt: 1, updatedAt: 1, life: { state: 'open' as const } }]
+  Object.assign(dead, { now: 'Reading the diff', nowSeen: 5, guestItems: items })
+  h.setSessionDead('critic', 'claude-abc')
+  h.disconnect('critic')
+  await h.tick(3_500)
+  expect(h.spawnOptsSeen.at(-1)).toMatchObject({ resumeFrom: 'claude-abc', carryOver: { now: 'Reading the diff', nowSeen: 5 } })
+  const changed = [{ ...items[0]!, text: 'changed while it was being started' }]
+  dead.guestItems = changed
+  const told = spyOn(transport, 'writeOrQueue')
+  try {
+    await h.tick(1_500)
+    expect([...registry.values()].filter(s => s.guestItems).map(s => [s === dead, s.guestItems])).toEqual([[false, changed]])
+    expect(told.mock.calls.map(([, m]) => (m as any).meta?.open_items)).toContainEqual(expect.stringContaining('Review'))
+  } finally { told.mockRestore() }
+})
+
+test.each([
+  ['killed', (id: string) => { registry.delete(id) }],
+  ['being killed', (id: string) => { killsInProgress.add(id) }],
+] as const)('a crashed guest that is %s while its resume starts hands nothing on', async (_, end) => {
+  h = createHarness(review, { rounds: 3 })
+  h.mockResume({ spawnMs: 1_000 })
+  const dead = registry.get(h.sessionId('critic'))!
+  dead.guestItems = [{ key: 'Review', normKey: 'review', on: { kind: 'me' }, text: '', rev: 1, createdAt: 1, updatedAt: 1, life: { state: 'open' } }]
+  h.setSessionDead('critic', 'claude-abc')
+  h.disconnect('critic')
+  await h.tick(3_500)
+  end(dead.sessionId)
+  const before = new Set(registry.values())
+  await h.tick(1_500)
+  killsInProgress.delete(dead.sessionId)
+  expect([...registry.values()].filter(s => !before.has(s)).map(s => s.guestItems)).toEqual([undefined])
+})
 
 describe('review: cancel during auto-resume kills spawned session', () => {
   test('cancellation during waitForBridge hits second guard', async () => {

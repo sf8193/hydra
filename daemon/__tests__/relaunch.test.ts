@@ -384,8 +384,8 @@ describe('a relaunch for the tools', () => {
     await until(() => !heldFor({ threadId: s.threadId }))
     expect(registry.get('rl-rl-slow-2')).toBeDefined()
   })
-  // Guards: a saveServed write failure (e.g. ENOSPC) after a silent resume skipping holdsUntold on the new session.
-  test('a saveServed error after resume still marks holdsUntold on a session with active holds', async () => {
+  // Guards: a saveServed write failure (e.g. ENOSPC) after a silent resume skipping stateUntold on the new session.
+  test('a saveServed error after resume still marks stateUntold on a session with active holds', async () => {
     const { spyOn } = await import('bun:test')
     const atomicWrite = await import('../../infra/atomic-write.js')
     const s = mk('rl-hold-err'); inThread(s)
@@ -396,7 +396,7 @@ describe('a relaunch for the tools', () => {
     try {
       const r = await relaunchInThread({ tmuxName: s.tmuxName, sessionId: s.sessionId, threadId: s.threadId }, 't', 'tools')
       expect(r.ok).toBe(true)
-      expect(registry.get('rl-rl-hold-err-2')?.holdsUntold).toBe(true)
+      expect(registry.get('rl-rl-hold-err-2')?.stateUntold).toBe(true)
     } finally {
       spy.mockRestore()
     }

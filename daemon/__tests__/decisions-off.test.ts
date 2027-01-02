@@ -126,7 +126,7 @@ test('off, a session ending or a thread destroyed withdraws nothing, and kill_se
 test('off, a thread deleted in the chat app ends its session as it always did, and says nothing of destroying the thread', () => {
   const info = { sessionId: 'dd', tmuxName: 'dd', topic: 't', threadId: 'th-dd', createdAt: 1, lastActive: 1, listening: false, engine: 'claude', adapter: { stop: async () => {} }, sessionType: 'thread_owner' } as any
   registry.set('dd', info); registry.setThread('th-dd', 'dd')
-  const kill = spyOn(lifecycle, 'killSession').mockImplementation((async () => {}) as any)
+  const kill = spyOn(lifecycle, 'killSession').mockImplementation(async () => ({ withdrawnItems: [] }))
   const heard: string[] = []
   const unsub = on('thread:destroyed', ({ threadId }) => { heard.push(threadId) }, 'test')
   try {

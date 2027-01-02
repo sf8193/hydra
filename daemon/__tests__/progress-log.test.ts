@@ -12,6 +12,7 @@ import { applyProgress } from '../../app/progress.js'
 import { _unbindProgressLogForTesting, bindProgressLog } from '../../app/progress-log.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { keepEndedProgress } from '../../sessions/ended-progress.js'
+import { keepThreadLinks } from '../../sessions/thread-links.js'
 import { progressLogDir, type ProgressEntry } from '../../shared/progress-log.js'
 import { EMPTY_CONFIG } from '../../config/load.js'
 
@@ -129,7 +130,8 @@ describe('recording progress changes', () => {
     markOperatorWrote(a, Date.now(), 'm1')
     applyProgress(a, { in_flight: 'merging', next: 'Watch', needs_you: [], holder: 'me' })
     const thread = {} as ThreadMetadata
-    keepEndedProgress([], thread, { ...a, artifacts: ['https://github.com/o/r/pull/1'] }, Date.now())
+    keepEndedProgress([], thread, a, Date.now())
+    keepThreadLinks(thread, { artifacts: ['https://github.com/o/r/pull/1'] })
     const kept = JSON.stringify([readEntries(), a.progress, thread])
     expect(kept).toContain('"answered":true')
     expect(kept).not.toMatch(/"(asks|askedAt|message|links|inFlightSeen)"/)

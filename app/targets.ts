@@ -23,6 +23,7 @@ import { conversationRecipe, ensureSpecialist, SpecialistError } from './special
 import { lastOwnSession } from './revive-identity.js'
 import { untilKilled } from './session-lifecycle.js'
 import { aboutToRevive, currentRecoveryDeps, reviveThreadForDelivery } from './recovery.js'
+import { recordHome } from './thread-kept.js'
 import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
 import { WITHDRAWN, deliverFailureExit, deliverFailureFlags, deliverFailureWord, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure } from '../shared/exit-codes.js'
@@ -229,13 +230,13 @@ export async function toThread(threadId: string, text: string, opts: DeliverOpts
   // A specialist's thread revives as the specialist: its name, its kickoff for a fresh start, its back-off.
   const owner = revive ? specialistForThread(threadId) : undefined
   if (owner) return toSpecialist(owner, text, opts)
-  let revived = false
+  let revived = false, home = recordHome(threadId)
   if (revive) {
     const r = await reviveThreadForDelivery(threadId, opts.initiator, opts.wanted)
     if (!r.ok) return r
-    revived = r.revived
+    revived = r.revived; home = r.threadId
   }
-  const info = occupantOf(threadId)
+  const info = occupantOf(home)
   if (!info) return { ok: false, failure: { kind: 'gone', reason: threadRegistry.get(threadId) ? `thread ${threadId}'s session is gone — deliver --revive to restart it` : `thread ${threadId} not found` } }
   return land(info, text, { ...opts, queue: opts.queue || revive }, revived)
 }

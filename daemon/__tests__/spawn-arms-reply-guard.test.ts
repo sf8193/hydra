@@ -101,11 +101,23 @@ test('a resume keeps the progress with its original time, and when the operator 
     registry.delete(r.sessionId)
     registry.deleteThread(o.existingThreadId)
   }
-  registry.setThread('thread-c', 'old-1')
+  registry.setThread('thread-c', 'old-1'); Object.assign(registry.get('old-1')!, { now: 'Testing', nowSeen: 5 })
   const resumed = await doSpawnSession('t', undefined, undefined, { resumeFrom: 'C-old', existingThreadId: 'thread-c' })
-  expect(registry.get(resumed.sessionId)!.progress).toEqual(progress)
+  expect(registry.get(resumed.sessionId)!).toMatchObject({ progress, now: 'Testing', nowSeen: 5 })
   expect(registry.get(resumed.sessionId)!.lastOperatorMessageAt).toBe(7)
   registry.delete(resumed.sessionId); registry.deleteThread('thread-c'); registry.delete('old-1')
+})
+
+// Guards: a crashed guest coming back without what it said it was doing, which is on its record alone.
+test('a resumed guest keeps its now; a handoff does not take it', async () => {
+  const dead = { sessionId: 'old-g', tmuxName: 'old-g', threadId: 'thread-g', sessionType: 'thread_guest', now: 'Reading the diff', nowSeen: 5 } as any
+  const said = (s: any) => [s.now, s.nowSeen]
+  expect(said(carryOver(dead))).toEqual([undefined, undefined])
+  for (const [o, want] of [[{ resumeFrom: 'C-g' }, ['Reading the diff', 5]], [{}, [undefined, undefined]]] as const) {
+    const r = await doSpawnSession('t', undefined, undefined, { joinThread: 'thread-g', sessionType: 'thread_guest', carryOver: recoveryCarry(dead), ...o })
+    expect(said(registry.get(r.sessionId))).toEqual(want as any)
+    registry.delete(r.sessionId)
+  }
 })
 
 // Guards: a need hydra raised (attentionAt) vanishing from the board on recovery although the operator never answered.

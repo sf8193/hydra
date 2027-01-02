@@ -1,3 +1,4 @@
+import { record } from '../shared/record.js'
 import { readPhase } from '../shared/phases.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { PROGRESS_IGNORED, type ReplyProgress } from '../shared/tool-args.js'
@@ -56,8 +57,6 @@ function holderOf(h: unknown): OverviewHolder | undefined {
   const ext = progressField(record(h)?.external)
   return ext ? { external: firstChars(ext, MAX_KEY).trimEnd() } : undefined
 }
-
-const record = (v: unknown): Record<string, unknown> | undefined => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 
 /** A markdown link or an autolink inside a move: `[text](url)` or `<https://…>`. */
 const MOVE_LINK = /\[[^\]]*\]\([^)]*\)|<https?:\/\/[^>\s]+>/

@@ -2,13 +2,14 @@
 // Every caller (resume, respawn, recover, boot recovery, deliver --revive, a specialist's refill, relaunch)
 // runs this one copy so each carries the same deliverables, keeps the worktree, restores PR watches,
 // tracks unstopped panes, and hands the dead session's children to its successor.
-import { markDead, registry } from '../sessions/registry.js'
+import { gateway } from '../infra/config.js'
+import { markDead, registry, threadRegistry } from '../sessions/registry.js'
 import { repointChildren } from '../sessions/lineage.js'
 import type { ThreadMetadata, ThreadSessionEntry, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts } from '../sessions/registry.js'
 import type { Resumed } from './lifecycle/revive.js'
 import { recoveryCarry, doSpawnSession, killSession, restoreIfNotStarted, tryResume, tryRespawn } from './session-lifecycle.js'
 import type { SessionEnd } from './parent-notice.js'
-import { keptNotice, moveKept } from './thread-kept.js'
+import { keptNotice, moveKept, rehomeRecord, unlinkRehomed } from './thread-kept.js'
 import { keepUnstoppedPane, killThenResume, unstoppedPaneRefusal } from './unstopped-pane.js'
 import { baseNameFromBranch, safeSend } from '../infra/util.js'
 import { hosts } from '../infra/host/pool.js'
@@ -22,7 +23,7 @@ import { hostEngineRefusal } from './placement.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { UnconfirmedStopError, type ProviderId } from '../engines/engine-adapter.js'
 import { activeBackoff, clearBackoff, recordFailure, type Backoff } from '../infra/recovery-backoff.js'
-import { currentKickoff, getSpecialist, kickoffHash, sessionSpecialist } from '../sessions/specialists.js'
+import { currentKickoff, getSpecialist, holdThreadLock, kickoffHash, sessionSpecialist } from '../sessions/specialists.js'
 import { PolicyRefusal } from '../shared/launch-policy.js'
 import { contestedReason, heldElsewhere, reviveIdentity, type ReviveIdentity } from './revive-identity.js'
 import { LOCAL_HOST, type HostName } from '../shared/host-protocol.js'
@@ -366,6 +367,8 @@ async function runRevive(plan: RevivePlan, tornDown: boolean, claudeSessionId: s
   const reservedName = worktree && dead ? (worktree.branch.startsWith('wt/') ? baseNameFromBranch(worktree.branch) : dead.tmuxName) : undefined
   const reservedBranch = reservedName !== undefined && reserve(reservedName)
 
+  let into = thread.threadId   // where the next tier starts: the thread a failed resume was rehomed to, once there is one
+  let releaseInto: (() => void) | undefined
   let busy = false
   let lastError: string | undefined
   let lastRefused = false
@@ -373,9 +376,14 @@ async function runRevive(plan: RevivePlan, tornDown: boolean, claudeSessionId: s
   let revived: Extract<ReviveOutcome, { ok: true }> | undefined
 
   try {
-    revived = req.newThreadIn ? await respawnInNewThread(req.newThreadIn) : await restoreIfNotStarted(dead, cascade, 'revive')
+    revived = req.newThreadIn ? await respawnInNewThread(req.newThreadIn) : await restoreIfNotStarted(dead, async () => {
+      const started = await cascade()
+      if (!started && dead && into !== thread.threadId) rehomeRecord(dead, into)   // it is put back where its state and its crash are
+      return started
+    }, 'revive')
   } finally {
     if (reservedBranch) registry.reservedNames.delete(reservedName!)
+    releaseInto?.()
   }
 
   if (revived) {
@@ -386,8 +394,10 @@ async function runRevive(plan: RevivePlan, tornDown: boolean, claudeSessionId: s
     return revived
   }
 
+  // A thread's back-off goes with it: the next try asks the new id's.
+  const backoffKey = req.backoffKey === thread.threadId ? into : req.backoffKey
   if (unstopped) {
-    const backoff = req.backoffKey ? recordFailure(req.backoffKey, unstopped.message) : undefined
+    const backoff = backoffKey ? recordFailure(backoffKey, unstopped.message) : undefined
     return {
       ok: false, lastTmuxName,
       failure: { kind: 'unstopped-pane', tmuxName: unstopped.tmuxName, host: unstopped.host, tornDown, fresh: true, ...(backoff && { backoff }), reason: unstopped.message },
@@ -403,7 +413,7 @@ async function runRevive(plan: RevivePlan, tornDown: boolean, claudeSessionId: s
     return { ok: false, lastTmuxName, failure: { kind: 'refused', tornDown, reason } }
   }
 
-  const backoff = req.backoffKey ? recordFailure(req.backoffKey, lastError ?? 'all recovery methods failed') : undefined
+  const backoff = backoffKey ? recordFailure(backoffKey, lastError ?? 'all recovery methods failed') : undefined
   return { ok: false, lastTmuxName, failure: { kind: 'exhausted', tornDown, ...(backoff && { backoff }), reason } }
 
   function ok(result: Resumed, method: ReviveMethod): Extract<ReviveOutcome, { ok: true }> {
@@ -414,7 +424,7 @@ async function runRevive(plan: RevivePlan, tornDown: boolean, claudeSessionId: s
     if (err instanceof UnconfirmedStopError) {
       const host = hosts.nameOf(err.pane)
       const message = `${errorText(err)}. ${killThenResume(err.pane)}`
-      keepUnstoppedPane(thread, err.pane)
+      keepUnstoppedPane(threadRegistry.get(into) ?? thread, err.pane)
       unstopped = { tmuxName: err.pane.tmuxName, host, message }
       process.stderr.write(`daemon: ${what} failed (stop unconfirmed for ${err.pane.tmuxName}): ${err}\n`)
       return 'halt'
@@ -445,7 +455,15 @@ async function runRevive(plan: RevivePlan, tornDown: boolean, claudeSessionId: s
           topic: thread.topic, threadId: thread.threadId, claudeSessionId: r.resumeFrom, threadUrl: thread.threadUrl, model, label,
           ...reuse, ...named, ...acting, ...limited,
           ...(worktree && { worktree, preserveWorktree: true }), ...(carriedOut && { carryOver: carriedOut }), ...budget, ...quiet,
+          // Held to the end of the cascade: a `resume` typed there must not start beside the next tier.
+          onRehomed: async id => { into = id; releaseInto = await holdThreadLock(id) },
         })
+        if (!result && into !== thread.threadId && !await gateway.threadExists(into)) {
+          lastError = `its new thread ${into} was deleted while it started`
+          unlinkRehomed(into)
+          into = thread.threadId
+          return undefined
+        }
       } else if (r && ('resumeSession' in r || 'resumeCodex' in r)) {
         const cont = 'resumeCodex' in r ? { kind: 'resume-codex' as const, ...r.resumeCodex } : { kind: 'resume-session' as const, fromSessionId: r.resumeSession.fromSessionId }
         const home = resolveEngine(engine).resumeHome?.(cont)
@@ -475,7 +493,7 @@ async function runRevive(plan: RevivePlan, tornDown: boolean, claudeSessionId: s
       try {
         if (!recoveryPlan.fork) throw new Error('cannot fork this session')
         return ok(await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
-          ...common, existingThreadId: thread.threadId, forkFrom: recoveryPlan.fork, ...(req.promptPrefix && { promptPrefix: req.promptPrefix }),
+          ...common, existingThreadId: into, forkFrom: recoveryPlan.fork, ...(req.promptPrefix && { promptPrefix: req.promptPrefix }),
         }), 'forked')
       } catch (err) {
         if (handleTierError(err, `resume tier 2 (fork-from-dead) for ${lastTmuxName}`) === 'halt') return undefined
@@ -486,7 +504,7 @@ async function runRevive(plan: RevivePlan, tornDown: boolean, claudeSessionId: s
     if (kickoffChanged || restartedFresh) delete thread.plan
     try {
       const { prompt, kickoffHash: bornUnder } = respawnPrompt()
-      const result = await recoveryDeps.tryRespawn(thread.threadId, prompt, restartedFresh ? undefined : entry?.tmuxName ?? dead?.tmuxName, model, {
+      const result = await recoveryDeps.tryRespawn(into, prompt, restartedFresh ? undefined : entry?.tmuxName ?? dead?.tmuxName, model, {
         ...shared, ...(bornUnder && { kickoffHash: bornUnder }), ...req.respawnOpts, ...(req.promptPrefix && { promptPrefix: req.promptPrefix }), ...(cwd && { cwd }),
       })
       if (result) return ok(result, 'respawned')
@@ -507,7 +525,7 @@ async function runRevive(plan: RevivePlan, tornDown: boolean, claudeSessionId: s
       const spawned = await recoveryDeps.doSpawnSession(prompt, channel, undefined, {
         model, engine, label, carryOver: carriedOut, ...(bornUnder && { kickoffHash: bornUnder }), ...(kept && { promptPrefix: kept }), ...keep, ...named, ...acting, ...origin, ...limited, ...(cwd && { cwd }), ...pinnedHostOpt,
       })
-      moveKept(thread, spawned.threadId, lastTmuxName)
+      moveKept(thread.threadId, spawned.threadId, lastTmuxName)
       return ok(spawned, 'respawned')
     } catch (err) {
       handleTierError(err, `revive ${lastTmuxName}: a new thread in ${channel}`)

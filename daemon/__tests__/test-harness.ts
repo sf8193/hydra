@@ -381,6 +381,7 @@ export class TestHarness {
       killSession: async (info: any, _reason: string) => {
         harness.killedSessions.push(info.sessionId)
         registry.delete(info.sessionId)
+        return { withdrawnItems: [] }
       },
     })
   }

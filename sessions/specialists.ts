@@ -276,6 +276,10 @@ export function withThreadLock<T>(threadId: string, fn: () => Promise<T>): Promi
   return withTargetLock(targetKeyForThread(threadId), fn)
 }
 
+/** Takes this thread's lock until the release it resolves to is called: for a thread made while another's lock is held. Only ever a new thread's after an old one's, so the two cannot deadlock. */
+export const holdThreadLock = (threadId: string): Promise<() => void> =>
+  new Promise(held => { void withThreadLock(threadId, () => new Promise<void>(release => held(release))) })
+
 /** Someone holds (or waits on) this thread's lock: a person asking by hand is told so instead of queued. */
 export function threadLockHeld(threadId: string): boolean {
   return locks.has(targetKeyForThread(threadId))

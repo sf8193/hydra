@@ -99,6 +99,8 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     autoHandoff: opts?.carryOver?.autoHandoff,
     lastOperatorMessageAt: opts?.carryOver?.lastOperatorMessageAt,
     attentionAt: opts?.carryOver?.attentionAt,
+    now: opts?.carryOver?.now,
+    nowSeen: opts?.carryOver?.nowSeen,
     // The launch policy of the conversation this start continues or replaces (resume, fork): see restricted.ts.
     // The records it continues or replaces, for resolvePolicy: what a recovery carries, then the record in the thread.
     actingRecords: [opts?.carryOver],
@@ -226,7 +228,7 @@ async function spawnOnHost(host: HostName, args: {
   const spawnType: SessionType = restrictedPolicy ? 'thread_owner' : opts?.sessionType ?? (isJoin ? 'thread_guest' : 'thread_owner')
   const { prompt, armFirstReply } = buildInitialPrompt({
     sessionId, tmuxName, threadId: thread.threadId, topic, engine, effectiveCwd, worktree,
-    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, continuesThread: continuesThread(opts, thread), sessionType: spawnType, opts: promptOpts,
+    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, continuesThread: continuesThread(opts, thread), rehomedFrom: thread.rehomedFrom, sessionType: spawnType, opts: promptOpts,
   })
   // --- Launch via engine adapter ---
   // Private protocol children use this hook to install their fail-closed policy
@@ -318,6 +320,7 @@ async function spawnOnHost(host: HostName, args: {
         ...(resume && carry.lastWorkAt !== undefined ? { lastWorkAt: carry.lastWorkAt } : {}),
         ...(resume && carry.autoHandoff ? { autoHandoff: { ...carry.autoHandoff } } : {}),
         ...(resume && carry.attentionAt ? { attentionAt: carry.attentionAt } : {}),
+        ...(resume && carry.now ? { now: carry.now, nowSeen: carry.nowSeen } : {}),
         lastOperatorMessageAt: resume ? carry.lastOperatorMessageAt ?? 0 : 0,
         ...(launchCwd ? { launchCwd } : {}),
         ...(carry.disallowedTools?.length ? { disallowedTools: carry.disallowedTools } : {}),

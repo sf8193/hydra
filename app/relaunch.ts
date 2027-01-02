@@ -11,7 +11,7 @@ import { join } from 'path'
 import { STATE_DIR } from '../infra/config.js'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { safeSend } from '../infra/util.js'
-import { ownerHoldsOf, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
+import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { getSpecialist, targetKeyForThread, withTargetLock } from '../sessions/specialists.js'
 import { awaitingReply, busyFrom, idleTtlMs } from '../sessions/idle-limit.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
@@ -19,7 +19,7 @@ import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { isProtocolParticipant } from '../sessions/protocol-registry.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
-import { transport } from '../sessions/bridge-transport.js'
+import { retellState, transport } from '../sessions/bridge-transport.js'
 import { holdThread, type HoldOutcome } from '../sessions/relaunch-hold.js'
 import { UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import { nowMs } from '../shared/clock.js'
@@ -127,16 +127,16 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
         movePendingReplies(p.sessionId, out.result.sessionId)
         retired = false
       }
-      // Best-effort save: a disk error must not misreport a live relaunch or skip marking holdsUntold below.
+      // Best-effort save: a disk error must not misreport a live relaunch or skip marking stateUntold below.
       if (due.delete(p.sessionId)) {
         try { saveServed(toolsHash()) } catch (err) {
           process.stderr.write(`daemon: relaunch: saveServed failed for ${out.result.name}: ${err}\n`)
         }
       }
-      // Only a silent resume skips buildInitialPrompt; a fork or respawn fallback already included active holds in its start prompt.
+      // Only a silent resume skips buildInitialPrompt; a fork or respawn fallback already included what the thread keeps in its start prompt.
       if (when === 'tools' && out.method === 'resumed') {
         const next = registry.get(out.result.sessionId)
-        if (next && ownerHoldsOf(next)?.length) { next.holdsUntold = true; registry.persist() }
+        if (next) retellState(next)
       }
       // Silent, nobody would hear of a launch that never connected: for the tools, that is a failure (what was queued waits for it to connect).
       if (when === 'tools' && out.result.bridge) {

@@ -29,7 +29,7 @@ import * as recoveryMod from '../../app/recovery.js'
 import { progressLogDir, type ProgressEntry } from '../../shared/progress-log.js'
 import { EMPTY_CONFIG } from '../../config/load.js'
 import { buildResumedNotice } from '../../shared/prompts/session.js'
-import { withHoldsNotice } from '../../shared/holds.js'
+import { withKept } from '../../app/thread-kept.js'
 
 const DIR = progressLogDir(STATE_DIR)
 const NOW = Date.UTC(2026, 11, 25, 19, 0, 0)
@@ -225,7 +225,7 @@ describe('setting, surviving, updating and lifting holds', () => {
     })
     expect(guestPrompt.prompt).not.toContain(holdId)
     const guestDelivered: string[] = []
-    guest.holdsUntold = true
+    guest.stateUntold = true
     guest.adapter = { isConnected: () => true, liveness: () => 'alive', deliver: async (_i: SessionInfo, m: { content: string }) => { guestDelivered.push(m.content); return { status: 'accepted', via: 'bridge' } } } as any
     await deliverToAdapter(guest, { type: 'notification', content: 'hi guest', meta: {} } as any, { connected: true })
     expect(guestDelivered[0]).toBe('hi guest')
@@ -373,7 +373,7 @@ describe('setting, surviving, updating and lifting holds', () => {
     expect(delivered2[2].meta?.active_holds).toBeUndefined()
   })
 
-  test('item 5: tools relaunch sets holdsUntold only on resumed, not when falling back to forked', async () => {
+  test('item 5: tools relaunch sets stateUntold only on resumed, not when falling back to forked', async () => {
     const idleAdapter = {
       isConnected: () => true, liveness: () => 'alive', toolsFixedAtLaunch: true,
       turn: () => ({ live: 'idle', liveSince: NOW - 5 * 60_000 }), pendingWakeup: () => 'none',
@@ -391,9 +391,9 @@ describe('setting, surviving, updating and lifting holds', () => {
     try {
       const resFork = await relaunchInThread({ tmuxName: old1.tmuxName, sessionId: old1.sessionId, threadId: old1.threadId }, 'tools', 'tools')
       expect(resFork.ok).toBe(true)
-      expect(forked.holdsUntold).toBeUndefined()
+      expect(forked.stateUntold).toBeUndefined()
 
-      // Resumed DOES set holdsUntold
+      // Resumed DOES set stateUntold
       const old2 = makeSession('rold2', 'beta', { adapter: idleAdapter })
       apply(old2, { in_flight: 'w', next: 'n', needs_you: [], holder: 'me', add_holds: [{ dont: 'wait 2', until: 'done', by: 'you' }] })
       const resumed = makeSession('rnew2', 'beta', { threadId: old2.threadId, adapter: idleAdapter })
@@ -405,7 +405,7 @@ describe('setting, surviving, updating and lifting holds', () => {
       })
       const resResume = await relaunchInThread({ tmuxName: old2.tmuxName, sessionId: old2.sessionId, threadId: old2.threadId }, 'tools', 'tools')
       expect(resResume.ok).toBe(true)
-      expect(resumed.holdsUntold).toBe(true)
+      expect(resumed.stateUntold).toBe(true)
     } finally { reviveSpy.mockRestore() }
   })
 
@@ -656,13 +656,13 @@ describe('start context tells successor active holds across every restart and /c
     const revive = buildInitialPrompt({ ...base, isHandoff: false, isFork: false, isResurrect: false, isResume: false, opts: { existingThreadId: s.threadId } })
     expect(revive.prompt).toContain(hold.id)
 
-    // 5. Resume (Codex/agy/omp via buildInitialPrompt & Claude via buildResumedNotice + withHoldsNotice)
+    // 5. Resume (Codex/agy/omp via buildInitialPrompt & Claude via buildResumedNotice + withKept)
     const resume = buildInitialPrompt({ ...base, isHandoff: false, isFork: false, isResurrect: false, isResume: true })
     expect(resume.prompt).toContain(hold.id)
-    const claudeResume = withHoldsNotice(buildResumedNotice({ sessionId: 's2', threadId: s.threadId }), threadRegistry.get(s.threadId)?.holds)
+    const claudeResume = withKept(buildResumedNotice({ sessionId: 's2', threadId: s.threadId }), s)
     expect(claudeResume).toContain(hold.id)
 
-    // 6. /clear via holdsUntold (keys: /clear or quiet relaunch) AND via changed currentConversationId (tmux /clear)
+    // 6. /clear via stateUntold (keys: /clear or quiet relaunch) AND via changed currentConversationId (tmux /clear)
     const delivered: Array<{ content: string; meta?: Record<string, string> }> = []
     let convId = 'cc-1'
     s.adapter = {
@@ -680,12 +680,12 @@ describe('start context tells successor active holds across every restart and /c
     expect(delivered[0].content).toBe('hi')
     expect(delivered[0].meta?.active_holds).toBeUndefined()
 
-    // keys: /clear sets holdsUntold -> next message carries active holds once in meta.active_holds
-    s.holdsUntold = true
+    // keys: /clear sets stateUntold -> next message carries active holds once in meta.active_holds
+    s.stateUntold = true
     await deliverToAdapter(s, { type: 'notification', content: 'after keys clear', meta: {} } as any, { connected: true })
     expect(delivered[1].content).toBe('after keys clear')
     expect(delivered[1].meta?.active_holds).toContain(hold.id)
-    expect(s.holdsUntold).toBeUndefined()
+    expect(s.stateUntold).toBeUndefined()
 
     // Direct tmux /clear changes currentConversationId -> next message carries active holds once in meta.active_holds without mutating claudeSessionId
     convId = 'cc-2'

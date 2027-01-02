@@ -368,6 +368,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     if (meta?.downloaded_files) trailing.push(`[attachments: ${escape(meta.downloaded_files)}]`)
     if (meta?.active_holds) trailing.push(`[system — active holds on this thread: ${escape(meta.active_holds)}]`)
     if (meta?.pending_waits) trailing.push(`[system — waits pending on this thread: ${escape(meta.pending_waits)}]`)
+    if (meta?.open_items) trailing.push(`[system — open items on this thread: ${escape(meta.open_items)}]`)
     const deliveryText = formatCodexPaste(prefixItems, text, meta, trailing)
     return this.paster.send(info, deliveryText, () => codexHookState(info.sessionId) !== null)
   }

@@ -592,7 +592,7 @@ describe('the wait\'s life', () => {
   })
 
   test('after /clear the next message carries the pending waits', async () => {
-    const a = session('a', { holdsUntold: true }); await ask('a', { in_minutes: 5, why: 'the build' })
+    const a = session('a', { stateUntold: true }); await ask('a', { in_minutes: 5, why: 'the build' })
     await deliverToAdapter(a, { type: 'notification', content: 'hi', meta: {} } as never, { connected: true } as never)
     expect(got('a')[0]!.meta!.pending_waits).toContain('the build')
   })
@@ -604,14 +604,14 @@ describe('the wait\'s life', () => {
     ]
     try {
       const a = session('a')
-      await tryResume({ topic: 'x', threadId: tid('a'), claudeSessionId: 'c1', quiet: true }); expect(a.holdsUntold).toBeUndefined()
+      await tryResume({ topic: 'x', threadId: tid('a'), claudeSessionId: 'c1', quiet: true }); expect(a.stateUntold).toBeUndefined()
       await ask('a', { in_minutes: 5, why: 'the build' })
-      await tryResume({ topic: 'x', threadId: tid('a'), claudeSessionId: 'c1', quiet: true }); expect(a.holdsUntold).toBe(true)
+      await tryResume({ topic: 'x', threadId: tid('a'), claudeSessionId: 'c1', quiet: true }); expect(a.stateUntold).toBe(true)
     } finally { for (const s of spies) s.mockRestore() }
   })
 
   test('the wake itself does not list the wait it delivers as pending', async () => {
-    session('a', { holdsUntold: true }); await ask('a', { in_minutes: 5, why: 'the build' }); await ask('a', { in_minutes: 50, why: 'the deploy' })
+    session('a', { stateUntold: true }); await ask('a', { in_minutes: 5, why: 'the build' }); await ask('a', { in_minutes: 50, why: 'the deploy' })
     await at(NOW + 5 * MIN)
     expect(got('a')[0]!.meta!.pending_waits).toContain('the deploy'); expect(got('a')[0]!.meta!.pending_waits).not.toContain('the build')
   })

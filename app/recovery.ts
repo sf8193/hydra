@@ -1,5 +1,6 @@
 // Post-reboot / crash recovery engine: manual `recover [name]` and automatic post-reboot recovery share recoverOne, dedup, and single-flight locking.
 import { gateway } from '../infra/config.js'
+import { recordHome } from './thread-kept.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import type { ThreadMetadata, SessionConversation, SessionInfo } from '../sessions/registry.js'
@@ -14,7 +15,7 @@ import { unwatchBySession } from '../connectors/github/pr-watch.js'
 import { dedupForRecovery } from './recovery-dedup.js'
 import { notifyOperator } from '../sessions/access.js'
 import { parseIdleTtl } from '../shared/constants.js'
-import { conversationOf, isOwnSessionOf, declaredEngineOf, declaredInToml, getSpecialist, readKickoff, setSpecialistThread, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock, type Specialist } from '../sessions/specialists.js'
+import { conversationOf, isOwnSessionOf, declaredEngineOf, declaredInToml, getSpecialist, readKickoff, setSpecialistThread, specialistForThread, targetKeyForThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { formatAutoRecoverySummary, formatRecoveryGap, leftIdleNote, markListed, seedHeard, splitIdle, type LeftIdle, type RecoverResult } from './recover-idle.js'
 import { isPlainWorker } from '../shared/policy-record.js'
 import type { InboundMessage } from '../gateways/gateway.js'
@@ -27,13 +28,21 @@ export { _setRecoveryDeps, _resetRecoveryDeps, _activeResumeLocksForTesting, cur
 import { backoffRefusal, currentRecoveryDeps, deliverFailureForRevive, reviveThread, warnUnstoppedPane, type ReviveOutcome } from './revive-thread.js'
 
 /** Test seam: the platform's answer to "is this thread still there?" (`threadExists` reports gone only on a definitive code). */
-export const reviveDeps = {
-  threadExists: (threadId: string) => gateway.threadExists(threadId),
-}
+export const reviveDeps = { threadExists: (threadId: string) => gateway.threadExists(threadId) }
 
 export type ThreadReviveResult =
-  | { ok: true; revived: boolean }
+  | { ok: true; revived: boolean; /** Where the session is: not the thread asked for when that id cannot be addressed. */ threadId: string }
   | { ok: false; failure: DeliverFailure }
+
+/** Runs `fn` with the thread `asked` goes on in now, under that thread's lock (or `own`, its specialist's): a revive that held it may have moved the thread while this waited. */
+async function atHome<T>(asked: string, own: string | undefined, fn: (threadId: string) => Promise<T>): Promise<T> {
+  const threadId = recordHome(asked)
+  const done = await withTargetLock(own ?? targetKeyForThread(threadId), async () => {
+    const now = recordHome(threadId)
+    return own || now === threadId ? { result: await fn(now) } : undefined
+  })
+  return done ? done.result : atHome(threadId, own, fn)
+}
 
 /**
  * `deliver --thread <id> --revive` for a thread no specialist owns: an unnamed thread heals only when asked. Under
@@ -41,12 +50,12 @@ export type ThreadReviveResult =
  * off is refused before the platform is asked; otherwise, while the platform still has the thread, a session is
  * revived there with the plain resume prompt, even when hydra has no record of the thread. A deleted thread is exit 3.
  */
-export function reviveThreadForDelivery(threadId: string, initiator?: string, wanted?: () => boolean): Promise<ThreadReviveResult> {
-  return withThreadLock(threadId, async () => {
+export function reviveThreadForDelivery(asked: string, initiator?: string, wanted?: () => boolean): Promise<ThreadReviveResult> {
+  return atHome(asked, undefined, async threadId => {
     const home = registry.get(registry.getByThread(threadId) ?? '')
     const occ = occupancy(home)
     if (occ === 'orphaned') return { ok: false, failure: { kind: 'orphaned', reason: `${home!.tmuxName} is running but not connected; resume it in the thread, and kill it only if that fails` } }
-    if (occupied(occ)) return { ok: true, revived: false }
+    if (occupied(occ)) return { ok: true, revived: false, threadId }
     const refusal = backoffRefusal(threadId)
     if (refusal) return { ok: false, failure: { kind: 'failed', reason: refusal.reason } }
     // An id the platform cannot address is no deleted thread. A record that stored one (a session id where a thread id belongs) is revived into
@@ -58,10 +67,10 @@ export function reviveThreadForDelivery(threadId: string, initiator?: string, wa
     const thread = threadRegistry.get(threadId) ?? threadStub(threadId, 'Continue the work in this thread.')
     const outcome = await reviveThread({ thread, backoffKey: threadId, ...(initiator && { initiator }), trigger: 'deliver --revive' })
     if (!outcome.ok) {
-      if (outcome.failure.kind === 'unstopped-pane') await warnUnstoppedPane(threadId, outcome.failure)
+      if (outcome.failure.kind === 'unstopped-pane') await warnUnstoppedPane(recordHome(threadId), outcome.failure)
       return { ok: false, failure: deliverFailureForRevive(outcome.failure) }
     }
-    return { ok: true, revived: true }
+    return { ok: true, revived: true, threadId: outcome.result.threadId }
   })
 }
 
@@ -175,7 +184,7 @@ async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; cl
     registry.persist()
   }
   // Summary/DM callers already report the reason; post only to the thread here to avoid double-warning.
-  if (!outcome.ok && outcome.failure.kind === 'unstopped-pane' && outcome.failure.fresh) await safeSend(thread.threadId, `⚠️ ${outcome.failure.reason}`)
+  if (!outcome.ok && outcome.failure.kind === 'unstopped-pane' && outcome.failure.fresh) await safeSend(recordHome(thread.threadId), `⚠️ ${outcome.failure.reason}`)
   if (!outcome.ok) return { name: lastTmuxName, method: 'failed', reason: outcome.failure.reason, threadUrl: thread.threadUrl, displayName }
   const method = outcome.method === 'respawned' ? 'resurrected' : outcome.method
   return { name: lastTmuxName, method, newName: outcome.result.name, threadUrl: thread.threadUrl, displayName }
@@ -211,10 +220,10 @@ function recoverLocked(info: SessionInfo, input: Parameters<typeof recoverOne>[0
   const own = getSpecialist(info.tmuxName) ? info.tmuxName : undefined
   const ownOf = conversationOf(info)
   const sameConversation = (i: SessionInfo) => ownOf?.id !== undefined ? isOwnSessionOf(i, ownOf.specialist, ownOf.id) : i.tmuxName === info.tmuxName
-  return withTargetLock(own ?? targetKeyForThread(info.threadId), async () => {
-    const home = [info.threadId, own && getSpecialist(own)?.threadId].map(t => t ? registry.get(registry.getByThread(t) ?? '') : undefined).find(h => h && occupied(occupancy(h)))
+  return atHome(info.threadId, own, async threadId => {
+    const home = [threadId, own && getSpecialist(own)?.threadId].map(t => t ? registry.get(registry.getByThread(t) ?? '') : undefined).find(h => h && occupied(occupancy(h)))
       ?? (conversationOf(info) ? [...registry.values()].find(i => i !== info && sameConversation(i) && occupied(occupancy(i))) : undefined)
-    if (!home) return gateway.isThreadId(info.threadId) && !(await reviveDeps.threadExists(info.threadId)) ? recoverFromGoneThread(info, own, input) : recoverOne(input)
+    if (!home) return gateway.isThreadId(threadId) && !(await reviveDeps.threadExists(threadId)) ? recoverFromGoneThread(info, own, input) : recoverOne({ ...input, thread: threadRegistry.get(threadId) ?? input.thread })
     // Home elsewhere: the record is superseded, so no later boot revives it in its old thread (a `recover` by hand asks again).
     if (home.threadId !== info.threadId) { info.suppressAutoRecover = true; registry.persist() }
     return { name: info.tmuxName, method: 'already-live', liveAs: home.tmuxName, threadUrl: threadRegistry.get(home.threadId)?.threadUrl ?? input.thread.threadUrl }
@@ -275,7 +284,7 @@ export async function handleRecoverIntercept(msg: InboundMessage, targetName?: s
           const r = await recoverLocked(info, toRecoverInput(info))
           if (r.method !== 'failed' && r.method !== 'already-live') {
             const e = emojiOfName(r.newName)
-            void safeSend(info.threadId, `${e} \`${r.newName}\` recovered (${r.method})`)
+            void safeSend(recordHome(info.threadId), `${e} \`${r.newName}\` recovered (${r.method})`)
           }
           return r
         } catch (err) {

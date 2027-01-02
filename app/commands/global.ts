@@ -17,6 +17,7 @@ import type { SpawnTemplate } from '../templates.js'
 import { buildTemplateSpawnOpts, runTemplateAction } from '../templates.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
+import { formatWithdrawnItemsNote } from '../../shared/items.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 const RESTART_PENDING_FILE = join(STATE_DIR, 'restart-pending.json')
@@ -170,8 +171,8 @@ export async function handleKillIntercept(msg: InboundMessage, name: string): Pr
     await safeSend(msg.channelId, `No session found matching "${name}"`, { replyTo: msg.id })
     return
   }
-  await killSession(target, 'session ended', { ended: 'killed' })
-  await safeSend(msg.channelId, `Killed session **${target.tmuxName}**`, { replyTo: msg.id })
+  const { withdrawnItems } = await killSession(target, 'session ended', { ended: 'killed' })
+  await safeSend(msg.channelId, [`Killed session **${target.tmuxName}**`, formatWithdrawnItemsNote(withdrawnItems)].filter(Boolean).join('\n'), { replyTo: msg.id })
   debouncedRefreshListDisplay()
 }
 

@@ -57,7 +57,7 @@ function fakeDeps(connects = true, name?: string) {
       return { sessionId, threadId, name: tmuxName, url: 'u' }
     },
     waitForBridge: async () => connects,
-    killSession: async (info, _reason, opts) => { calls.kill.push(opts); registry.delete(info.sessionId) },
+    killSession: async (info, _reason, opts) => { calls.kill.push(opts); registry.delete(info.sessionId); return { withdrawnItems: [] } },
     setChatGroup: (thread, group) => { calls.groups.push([thread, group]); return undefined },
     guessGroup: async (_s, thread) => { calls.guesses.push(thread) },
   }
@@ -122,7 +122,7 @@ describe('import', () => {
     const { deps } = fakeDeps()
     let held: unknown = 'not asked'
     deps.setChatGroup = () => { throw new Error('disk full') }
-    deps.killSession = async info => { held = threadRegistry.get(info.threadId)!.waits; registry.delete(info.sessionId) }
+    deps.killSession = async info => { held = threadRegistry.get(info.threadId)!.waits; registry.delete(info.sessionId); return { withdrawnItems: [] } }
     expect((await handleImport(request({ group: 'ops', waits: [{ id: 'w-1', at: 1, why: 'x', setAt: 1, setBy: 's' }] }), deps)).ok).toBe(false)
     expect(held).toBeUndefined()
   })
@@ -204,7 +204,7 @@ describe('what `hydra move` asks of the source daemon', () => {
   test('kill with keepWorktree keeps every worktree, and is refused with destroy', async () => {
     const info = { sessionId: 'sess-keep', threadId: 'th-keep', tmuxName: 'keeper', topic: 't', createdAt: 1, lastActive: 1, listening: false, adapter: engines.claude } as SessionInfo
     registry.set(info.sessionId, info)
-    const kill = spyOn(lifecycle, 'killSession').mockImplementation(async () => {})
+    const kill = spyOn(lifecycle, 'killSession').mockImplementation(async () => ({ withdrawnItems: [] }))
     restore.push(() => { kill.mockRestore(); registry.delete(info.sessionId) })
     expect((await cli('kill', { name: 'keeper', destroy: true, keepWorktree: true })).ok).toBe(false)
     expect(kill).not.toHaveBeenCalled()

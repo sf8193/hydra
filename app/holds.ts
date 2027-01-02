@@ -205,7 +205,7 @@ export function activeHoldsKillNote(threadId: string): string | undefined {
   return `${holds.length} active hold${holds.length === 1 ? '' : 's'} remain on this thread (${formatActiveHoldsList(holds)})`
 }
 
-/** Moves active holds from a gone thread onto the newly spawned replacement thread and logs the move. */
+/** Moves a thread's active holds to the thread its work goes on in, and logs the move. */
 export function moveThreadHolds(fromThread: ThreadMetadata, toThreadId: string, sessionLabel: string): void {
   if (!fromThread.holds?.length) return
   const dest = threadRegistry.get(toThreadId)
@@ -214,7 +214,7 @@ export function moveThreadHolds(fromThread: ThreadMetadata, toThreadId: string, 
   dest.holds = [...(dest.holds ?? []), ...moved]
   delete fromThread.holds
   threadRegistry.persist()
-  process.stderr.write(`daemon: revive ${sessionLabel}: moved ${moved.length} active hold(s) from gone thread ${fromThread.threadId} to new thread ${toThreadId}\n`)
+  process.stderr.write(`daemon: ${sessionLabel}: moved ${moved.length} active hold(s) from thread ${fromThread.threadId} to ${toThreadId}\n`)
 }
 
 /** Active holds on threads with no live occupant (ended threads), linked to their thread for the board's `Holds` block. */

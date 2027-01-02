@@ -1,5 +1,5 @@
 import { endIsTrouble, seeEnd, type SessionEnd, type SessionEndRecord } from './session-end.js'
-import { keepEndedProgress, type EndedProgress, type KeptLinks } from './ended-progress.js'
+import { keepEndedProgress, type EndedProgress } from './ended-progress.js'; import { keepThreadLinks, type KeptLinks } from './thread-links.js'
 import { randomBytes } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -13,11 +13,10 @@ import { SESSION_CATALOG, SESSION_NAMES } from '../shared/session-catalog.js'
 import { classifyPersisted } from '../engines/boot.js'
 import { keepGuest } from './run-store.js'
 import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
-import type { MessageTally } from './message-tally.js'
 import type { OverviewHolder, OverviewItem, ProgressOverview } from '../shared/home-board.js'; import type { Hold } from '../shared/holds.js'
-import type { Wait } from '../shared/waits.js'
-import { dropMalformed } from './stored-thread.js'
-import type { ReplyMarks } from '../infra/home-status.js'
+import type { Wait } from '../shared/waits.js'; import type { ThreadItem } from '../shared/items.js'
+import { dropMalformed, dropMalformedGuestItems } from './stored-thread.js'
+import type { ReplyMarks } from '../infra/home-status.js'; import type { MessageTally } from './message-tally.js'
 import type { AdoptedWorktree, HostName, InboxFile, SessionWorktree } from '../shared/host-protocol.js'
 import { cleanLaunchFilesOf, hosts } from '../infra/host/pool.js'
 import { nowMs } from '../shared/clock.js'
@@ -79,9 +78,9 @@ export type SessionInfo = ReplyMarks & {
   reportOwedSince?: number
   sessionMetadata?: SessionMetadata
   respawnCount?: number
-  resumeCount?: number; idUntold?: true; holdsUntold?: true; holdsToldConvId?: string  // idUntold/holdsUntold/holdsToldConvId: silent relaunch id and per-conversation active-holds delivery state (bridge-transport deliverToAdapter)
+  resumeCount?: number; idUntold?: true; stateUntold?: true; holdsToldConvId?: string  // idUntold/stateUntold/holdsToldConvId: silent relaunch id, and whether this conversation was told the thread's holds, waits and items (bridge-transport deliverToAdapter)
   threadUrl?: string
-  lastReplyId?: string
+  lastReplyId?: string; now?: string; nowSeen?: number; guestItems?: ThreadItem[]  // now/nowSeen: what it says it is doing, and when those words were first said (ms); guestItems: a thread_guest's own items (sessions/items.ts writes all three)
   progress?: SessionProgress  // the latest `progress` it set, on a posted reply or with set_progress (app/progress.ts), shown on the Home tab
   lastWorkAt?: number  // when a message from a person or another session last reached this session (sessions/message-tally.ts); excludes hydra notices
   autoHandoff?: AutoHandoffMarks  // per-climb markers for converge nudge and automatic handoffs (app/auto-handoff.ts)
@@ -262,7 +261,7 @@ export type ThreadMetadata = {
   forkedFrom?: { thread: string; /** When the turn it was cut after ended. */ at: string }
   /** The chat ids its conversation was held under before it was moved here: its messages under them are this chat's. */
   formerThreadIds?: string[]
-  endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]; waits?: Wait[]; deletedPosts?: string[]; plan?: import('../shared/plan.js').Plan  // deletedPosts: ids of posts deleted from it (sessions/deleted-posts.ts); endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts); waits: what the thread waits for (shared/waits.ts, app/waits.ts)
+  endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]; waits?: Wait[]; items?: ThreadItem[]; deletedPosts?: string[]; plan?: import('../shared/plan.js').Plan  // deletedPosts: ids of posts deleted from it (sessions/deleted-posts.ts); endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts); waits: what the thread waits for (shared/waits.ts, app/waits.ts); items: what it carries and its asks (shared/items.ts, sessions/items.ts)
   listenOverride?: boolean
   /** The operator's move of this chat to a web-app group: a group id, or '' for none, which no rule or guess then changes. */
   group?: string
@@ -328,7 +327,7 @@ export type SpawnOpts = {
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)
   reuseWorktree?: SessionWorktree  // recovery: explicit worktree to adopt in place — survives even after the dead record it came from is deleted (resume-fail fallback tiers)
-  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastWorkAt?: number; autoHandoff?: AutoHandoffMarks; lastOperatorMessageAt?: number; attentionAt?: number; host?: HostName; respawnCount?: number }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
+  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastWorkAt?: number; autoHandoff?: AutoHandoffMarks; lastOperatorMessageAt?: number; attentionAt?: number; now?: string; nowSeen?: number; host?: HostName; respawnCount?: number }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
 }
 
 // ---------------------------------------------------------------------------
@@ -446,7 +445,7 @@ export class SessionRegistry {
 
   persist(): void {
     try {
-      const data = [...this.sessions.values()].map(({ adapter, ...rest }) => rest)
+      const data = [...this.sessions.values()].map(({ adapter, ...rest }) => rest.stateUntold ? { ...rest, holdsUntold: true } : rest)  // holdsUntold: stateUntold's old name, so the release before the rename still reads it after a rollback
       atomicWriteFileSync(this.sessionsFile, JSON.stringify(data, null, 2) + '\n')
     } catch (err) {
       process.stderr.write(`daemon: failed to persist sessions: ${err}\n`)
@@ -565,14 +564,9 @@ export class SessionRegistry {
         }
         // Factory is gone: its builders become plain workers, its bookkeeping fields are dropped.
         if (raw.sessionType === 'factory_builder') raw.sessionType = 'thread_owner'
-        delete raw.factoryPmThreadId
-        delete raw.factoryTicket
-        delete raw.factoryPhase
-        delete raw.allowMainTools
-        delete raw.isJoinMember
-        delete raw.isFactoryBuilder
-        delete raw.factorySupervised
-        delete raw.supervised
+        if (raw.holdsUntold) raw.stateUntold = true  // renamed: it covers the thread's waits and items too
+        for (const gone of ['holdsUntold', 'factoryPmThreadId', 'factoryTicket', 'factoryPhase', 'allowMainTools', 'isJoinMember', 'isFactoryBuilder', 'factorySupervised', 'supervised']) delete raw[gone]
+        dropMalformedGuestItems(info)
         delete raw.turnState // retired: derived live from the provider now (session-activity.ts)
 
         // Strip invalid capabilities from intermediate persisted states
@@ -778,7 +772,11 @@ export class ThreadRegistry {
 
   private closeEntry(entry: ThreadSessionEntry, info: SessionInfo, at: number, ended?: SessionEnd): void {
     entry.endedAt = at; if (ended) entry.endedAs = ended; else delete entry.endedAs; delete entry.endSeen; delete entry.hostDown
-    const thread = this.threads.get(info.threadId); if (thread) keepEndedProgress(this.threads.values(), thread, info, at); if (thread && info.description) thread.description = info.description   // what it said it did outlives it: Recent and the ended-session list read it
+    const thread = this.threads.get(info.threadId)
+    if (thread) {
+      keepThreadLinks(thread, info); keepEndedProgress(this.threads.values(), thread, info, at)
+      if (info.description) thread.description = info.description   // what it said it did outlives it: Recent and the ended-session list read it
+    }
     entry.messageCount = info.messageCount ?? 0
     if (info.messageTally) entry.messageTally = { ...info.messageTally }   // a copy: a revive reopens the record, which goes on counting
     if (info.claudeSessionId) entry.claudeSessionId = info.claudeSessionId
@@ -897,6 +895,8 @@ export class ThreadRegistry {
 export const threadRegistry = new ThreadRegistry()
 export const ownerHoldsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): readonly Hold[] | undefined => info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)?.holds  // thread_guest shares a host thread and never owns or inherits its holds
 export const ownerWaitsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): readonly Wait[] | undefined => info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)?.waits  // likewise: a guest never owns its host thread's waits
+export const ownerItemsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): readonly ThreadItem[] | undefined => info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)?.items  // likewise
+export const sessionItemsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId' | 'guestItems'>): readonly ThreadItem[] => (info.sessionType === 'thread_guest' ? info.guestItems : ownerItemsOf(info)) ?? []  // the session's own items: a guest's are on its record, an owner's on its thread
 /** The one writer of a death (markRevived is its undoing): `deadAt` on the record and `endedAt` on its history entry, together, with how it ended (`ended`, said at every call; null for a kept-record end nobody classified, which records none). Keeps the first stamp. Returns true on the alive -> dead transition. */
 export function markDead(info: SessionInfo, ended: SessionEnd | null, at = nowMs()): boolean {
   const fresh = info.deadAt === undefined
