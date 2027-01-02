@@ -18,14 +18,12 @@ export const reopenedSince = (prUrl: string, at: number): boolean => at < (openA
 
 export const prEndedTold = (end: PrEnd): boolean => checkIdempotency(keyOf(end)).blocked
 
-/** The telling of `end` under way, if any: whether it lands. A poll that finds one shares its failure, and the next poll tries again. */
-export const prEndTelling = (end: PrEnd): Promise<boolean> | undefined => telling.get(keyOf(end))?.done
-
-/** Runs `tell` unless `to` has been told. Another caller telling it now is waited for, and its failure leaves this one to tell. `at`: when GitHub was asked, so an older answer is known as one however long `tell` takes. True: `tell` landed. */
-export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean>, at = nowMs()): Promise<boolean> {
+/** Runs `tell` unless `to` has been told. Another caller telling it now is waited for, and its failure leaves this one to tell, or with `leave`, a later call. `at`: when GitHub was asked, so an older answer is known as one however long `tell` takes. True: `tell` landed. */
+export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean>, at = nowMs(), ifOtherFails: 'tell' | 'leave' = 'tell'): Promise<boolean> {
   const key = keyOf(end)
-  for (let other = telling.get(key); other; other = telling.get(key)) if (await other.done) return false
-  if (prEndedTold(end) || (end.how === 'closed' && reopenedSince(end.prUrl, at))) return false
+  let left = false
+  for (let other = telling.get(key); other; other = telling.get(key)) { if (await other.done) return false; left = ifOtherFails === 'leave' }
+  if (left || prEndedTold(end) || (end.how === 'closed' && reopenedSince(end.prUrl, at))) return false
   const ours = (): boolean => telling.get(key)?.done === done   // not once forgotten: a close since then is another
   const run = tell().then(landed => { if (landed && ours()) registerIdempotency(key, '', TOLD_TTL_MS, 'completed', at); return landed }).finally(() => { if (ours()) telling.delete(key) })
   const done = run.catch(() => false)

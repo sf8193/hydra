@@ -34,7 +34,8 @@ import { currentHydraConfig } from '../infra/hydra-config.js'
 import { DEFAULT_LAYOUT, LINE_MODULES, NEEDS_LAYOUT, lineOf, type HolderGroup, type HomeLayout, type HomeModule, type HomeSetting } from '../shared/home-layout.js'
 import { nest, rowCount } from '../shared/home-tree.js'
 import { classicTab } from './home-classic.js'
-import { linkKey } from '../shared/board-links.js'
+import { checksOf } from '../shared/board-links.js'
+import { prKey } from '../shared/pr-url.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 import { nowMs } from '../shared/clock.js'
 import { on } from '../infra/event-bus.js'
@@ -266,12 +267,13 @@ const PROGRESS_STALE_MS = 30 * 60_000
 
 /** What a row's overview draws of the sessions folded into it, and the CI of the PRs it and they watch. */
 function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: ReadonlySet<string>, known: readonly BoardKid[]): OverviewContext {
+  const watches = [r, ...kids].flatMap(k => k.watches), checkOf = checksOf(watches)
   return {
     ...(r.statusNeed && !r.turnCarried ? { statusNeed: true as const } : {}),
     kids: kids.map(boardKid),
     known,
     shown,
-    ci: new Map([r, ...kids].flatMap(k => k.watches.filter(w => w.lastCheckStatus !== 'unknown').map(w => [w.prUrl, w.lastCheckStatus] as const))),
+    ci: new Map(watches.map(w => [w.prUrl, checkOf(w.prUrl)])),
   }
 }
 const boardKid = (k: SessionRow): BoardKid => {
@@ -297,7 +299,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
     return { ...rest, ...(waitLine ? { waitLine } : {}) }
   }
   const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !(stated && overview?.groups.some(g => g.items.length)) && !listed.has(selfListedKey(r.sessionId)) ? { self: selfOf(it.self) } : {}) }
-  const watches = [r, ...kids].flatMap(k => k.watches)
+  const watches = [r, ...kids].flatMap(k => k.watches), checkOf = checksOf(watches)
   return {
     sessionId: r.sessionId,
     ...(own ? { own: true as const } : {}),
@@ -315,8 +317,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
         // Newest artifacts first, as `links` has them.
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts.toReversed()],
         // The PRs a folded session watches are the row's too: no item holding one leaves it in this line, since that session has no row.
-        // The last one in wins, so those that know the checks go in again: a watch that only waits for the close never learns them.
-        ci: [...new Map([...watches, ...watches.filter(w => w.lastCheckStatus !== 'unknown')].map(w => [linkKey(w.prUrl), w] as const)).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
+        ci: [...new Map(watches.map(w => [prKey(w.prUrl), w])).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: checkOf(w.prUrl) })),
         ...(p && r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
         ...board,
       },

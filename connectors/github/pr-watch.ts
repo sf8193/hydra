@@ -27,7 +27,7 @@ import { openMergeAsks } from '../../sessions/items.js'
 import { isThreadAbove } from '../../sessions/lineage.js'
 import { fetchCommentsForGroup, type CommentLookup } from './pr-comments.js'
 import { recordMergedPr } from './merged-prs.js'
-import { forgetPrClosed, prEndTelling, reopenedSince, tellPrEndedOnce } from './pr-end.js'
+import { forgetPrClosed, prEndedTold, reopenedSince, tellPrEndedOnce } from './pr-end.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 export {
@@ -328,18 +328,18 @@ export function endWatchesAbove(prUrl: string, askerThreadId: string): void {
 async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed', at: number): Promise<void> {
   // Asked again after each wait: the watch may have ended, or the PR been opened again, which leaves the watch to the next poll.
   const stands = (): boolean => hasWatch(entry) && !(reason === 'closed' && reopenedSince(entry.prUrl, at))
-  let owed = false
+  let owed: boolean | undefined
   if (wakesOn(entry, 'close')) {
     const note = `[PR Watch] ${entry.owner}/${entry.repo}#${entry.prNumber} was ${reason === 'merged' ? 'merged' : 'closed without merging'} (${entry.prUrl}), and is no longer watched. Clear any ask about it from your progress, then do what comes next.`
     // Keyed by the thread it lands in: a specialist's watch names the specialist, the ask that closed names the thread.
-    const end = { prUrl: entry.prUrl, how: reason, to: watchThreadTarget(entry) }, other = prEndTelling(end)
-    if (other) owed = !await other   // such as the ask this same poll closed
-    else await tellPrEndedOnce(end, async () => {
+    const end = { prUrl: entry.prUrl, how: reason, to: watchThreadTarget(entry) }
+    await tellPrEndedOnce(end, async () => {
       if (!stands()) return false
       const { outcome, transient, changed } = await deliverToWatchThread(entry, undefined, note)
       owed = transient || changed
       return outcome.ok
-    }, at)
+    }, at, 'leave')   // one try a poll: the ask it closed may be telling the same thread
+    owed ??= !prEndedTold(end)
   }
   if (owed || !stands()) return
   endWatch(entry, reason)

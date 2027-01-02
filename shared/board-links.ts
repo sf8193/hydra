@@ -3,12 +3,20 @@
  * Extracted from shared/home-board.ts to keep board modules small and cohesive.
  */
 
+import { prKey } from './pr-url.js'
+
 /** A URL as one key, so the same page spelled two ways is one link. GitHub reads a PR's owner and repo in any case. */
 export const linkKey = (url: string): string => { try { return new URL(url).href.replace(/^https?:(\/\/github\.com\/[^/]+\/[^/]+\/pull\/)/, (_, pr) => `https:${pr.toLowerCase()}`) } catch { return url } }
 
 export type CheckStatusType = 'pending' | 'success' | 'failure' | 'unknown'
 /** A watched PR's checks in words. */
 export const CHECK_WORDS: Record<CheckStatusType, string | undefined> = { success: 'checks passed', failure: 'checks failed', pending: 'checks running', unknown: undefined }
+
+/** What the watches of a PR know of its checks, by any spelling of its address: one that only waits for the close never learns them. */
+export const checksOf = (watches: readonly { prUrl: string; lastCheckStatus: CheckStatusType }[]): ((prUrl: string) => CheckStatusType) => {
+  const known = new Map(watches.filter(w => w.lastCheckStatus !== 'unknown').map(w => [prKey(w.prUrl), w.lastCheckStatus]))
+  return url => known.get(prKey(url)) ?? 'unknown'
+}
 
 /** As linkKey, a trailing slash apart. */
 export const slashlessKey = (url: string): string => linkKey(url).replace(/\/+$/, '')

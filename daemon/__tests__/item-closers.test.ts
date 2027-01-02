@@ -214,6 +214,7 @@ test('when Home could not tell the asker, hydra does, once, and its parent is st
   fail()
   expect(await merging).toBeUndefined()
   await poll
+  expect(listWatches()).toEqual([])   // the poll's watch followed hydra's own notice too, not only Home's that failed
   await _pollAllForTesting()
   expect(told).toEqual(['t-kid'])
 })

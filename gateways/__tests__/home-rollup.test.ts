@@ -227,7 +227,7 @@ describe('the sessions under an overview-sending one are rolled into its items',
 
   // Guards: a close-only watch, which never learns the checks, hiding what another watch of the PR knows, in the CI line or on its item.
   test('a PR watched twice shows the checks one of its watches knows, whichever comes first', () => {
-    const cased = (n: number) => pr(n).replace(/github\.com\/[^/]+\/[^/]+/, m => `github.com${m.slice(10).toUpperCase()}`)
+    const cased = (n: number) => pr(n).replace(/github\.com\/[^/]+\/[^/]+/, m => `github.com${m.slice(10).toUpperCase()}`) + '/files'
     const watch = (url: string, n: number, lastCheckStatus: string) => ({ prUrl: url, prNumber: n, lastCheckStatus })
     for (const knownFirst of [true, false]) {
       const known = [watch(cased(555), 555, 'failure'), watch(cased(1949), 1949, 'success')], blind = [watch(pr(555), 555, 'unknown'), watch(pr(1949), 1949, 'unknown')]
