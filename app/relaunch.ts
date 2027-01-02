@@ -89,7 +89,6 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
     // For the tools, from the kill on: what it owed (the kill clears it), and whether its deliveries are being queued for the new launch.
     let owed: ReturnType<typeof takePendingReplies> = []
     let retired = false
-    let tornDown = false
     const budgetLeft = info.budgetDeadline !== undefined ? info.budgetDeadline - nowMs() : 0
     try {
       const out = await reviveThread({
@@ -111,7 +110,7 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
       if (!out.ok && killing) return { ok: false, kind: 'not-started', reason: BEING_KILLED }
       if (!out.ok && lastWord) return { ok: false, kind: 'busy', reason: lastWord }
       if (!out.ok) {
-        tornDown = wasTornDown(out.failure)
+        const tornDown = wasTornDown(out.failure)
         if (when !== 'tools' && out.failure.kind === 'unstopped-pane') {
           await warnUnstoppedPane(p.threadId, out.failure)
             .catch(err => process.stderr.write(`daemon: relaunch: failed to warn unstopped pane for ${p.tmuxName}: ${err}\n`))
@@ -131,17 +130,22 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
         movePendingReplies(p.sessionId, out.result.sessionId)
         retired = false
       }
-      // Best-effort post-launch bookkeeping: a persist error must not misreport a live relaunch as failed/not-started.
-      try {
-        // Any relaunch loads the tools served now: a session due one is not due any more.
-        if (due.delete(p.sessionId)) saveServed(toolsHash())
-        // Only a silent resume skips buildInitialPrompt; a fork or respawn fallback already included active holds in its start prompt.
-        if (when === 'tools' && out.method === 'resumed') {
-          const next = registry.get(out.result.sessionId)
-          if (next && ownerHoldsOf(next)?.length) { next.holdsUntold = true; registry.persist() }
+      // Best-effort post-launch bookkeeping: a persist error must not misreport a live relaunch as failed/not-started,
+      // and a saveServed error must not skip marking holdsUntold on a resumed session with active holds.
+      if (due.delete(p.sessionId)) {
+        try { saveServed(toolsHash()) } catch (err) {
+          process.stderr.write(`daemon: relaunch: saveServed failed for ${out.result.name}: ${err}\n`)
         }
-      } catch (err) {
-        process.stderr.write(`daemon: relaunch: post-launch persist failed for ${out.result.name}: ${err}\n`)
+      }
+      // Only a silent resume skips buildInitialPrompt; a fork or respawn fallback already included active holds in its start prompt.
+      if (when === 'tools' && out.method === 'resumed') {
+        const next = registry.get(out.result.sessionId)
+        if (next && ownerHoldsOf(next)?.length) {
+          next.holdsUntold = true
+          try { registry.persist() } catch (err) {
+            process.stderr.write(`daemon: relaunch: registry.persist failed for ${out.result.name}: ${err}\n`)
+          }
+        }
       }
       // Silent, nobody would hear of a launch that never connected: for the tools, that is a failure (what was queued waits for it to connect).
       if (when === 'tools' && out.result.bridge) {
@@ -151,9 +155,8 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
       return { ok: true, method: out.method, sessionId: out.result.sessionId, tmuxName: out.result.name }
     } catch (err) {
       // Between the queueing and the move, a throw would leave the session deaf: its queue is dropped, counted, and the relaunch has failed.
-      if (retired) return dropAll(err instanceof Error ? err.message : String(err))
-      if (tornDown) return { ok: false, kind: 'torn-down', reason: err instanceof Error ? err.message : String(err), dropped: 0 }
-      throw err
+      if (!retired) throw err
+      return dropAll(err instanceof Error ? err.message : String(err))
     }
 
     function dropAll(why: string): Relaunched {
