@@ -706,6 +706,7 @@ export function bindDashboard(): () => void {
     on('session:woken', () => refreshDashboard(), 'dashboard: refresh when a waiting session is woken'),
     ...(drawsChats() ? [on('session:need-answered', () => refreshDashboard(), 'dashboard: refresh when the operator answers a session')] : []),
     on('waits:changed', () => refreshDashboard(), 'dashboard: refresh when a wait is set or ends'),
+    on('session:holds-changed', () => refreshDashboard(), 'dashboard: refresh when a hold is set or lifted'),
   ]
   return () => { for (const off of offs) off() }
 }

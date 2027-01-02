@@ -8,9 +8,11 @@ import {
   formatHoldsNotice,
   hasHoldIntent,
   holdIdentityKey,
+  holdsText,
   MAX_HOLDS_PER_THREAD,
   parseAddHolds,
   parseLiftHolds,
+  readHoldCall,
   sanitizeStoredHolds,
   type BoardHold,
   type Hold,
@@ -81,6 +83,56 @@ describe('parseAddHolds & parseLiftHolds', () => {
   })
 })
 
+describe('readHoldCall', () => {
+  const set = { dont: "don't deploy", until: 'tests pass', by: 'you' }
+  const refusal = (raw: unknown) => { const r = readHoldCall(raw); return 'refused' in r ? r.refused : undefined }
+
+  test('reads each of the three calls', () => {
+    for (const nothing of [{}, undefined, null, 'x', { dont: null, lift: undefined }]) expect(readHoldCall(nothing)).toEqual({ kind: 'list' })
+    expect(readHoldCall({ lift: ' h-1 ', reason: 'merged\nand deployed' })).toEqual({ kind: 'lift', id: 'h-1', reason: 'merged and deployed' })
+    expect(readHoldCall({ ...set, key: 'CASE-1' })).toEqual({ kind: 'set', dont: "don't deploy", until: 'tests pass', by: 'you', key: 'CASE-1' })
+    expect(readHoldCall({ ...set, key: '  ' })).toEqual({ kind: 'set', dont: "don't deploy", until: 'tests pass', by: 'you' })
+  })
+
+  test('by takes you, me or a bare name', () => {
+    const by = (v: unknown) => { const r = readHoldCall({ ...set, by: v }); return 'kind' in r && r.kind === 'set' ? r.by : undefined }
+    expect([by('you'), by(' me '), by('the\nbank')]).toEqual(['you', 'me', { external: 'the bank' }])
+    for (const bad of [undefined, '', ' ', 7, {}, { external: 'bank' }, 'n'.repeat(41)]) expect(by(bad)).toBeUndefined()
+  })
+
+  // Guards: copying `lifted by: the operator` back from a list stored a stranger called "the operator".
+  test('by reads you and me in any case, and as the list prints them', () => {
+    const by = (v: string) => { const r = readHoldCall({ ...set, by: v }); return 'kind' in r && r.kind === 'set' ? r.by : undefined }
+    expect(['You', 'YOU', 'the operator', 'The Operator'].map(by)).toEqual(['you', 'you', 'you', 'you'])
+    expect(['Me', "this thread's session", "This thread's session"].map(by)).toEqual(['me', 'me', 'me'])
+    expect(by('Bank')).toEqual({ external: 'Bank' })
+    expect(refusal({ dont: 'x', until: 'y' })).toBe('by must be "you", "me", or a name')
+  })
+
+  test('refuses a set mixed with a lift, whichever field is the odd one', () => {
+    for (const extra of [{ dont: 'x' }, { until: 'x' }, { by: 'me' }, { key: 'x' }]) expect(refusal({ lift: 'h-1', reason: 'done', ...extra })).toContain('lift goes alone')
+    expect(refusal({ ...set, lift: 'h-1' })).toContain('lift goes alone')
+    expect(refusal({ ...set, reason: 'why' })).toContain('lift goes alone')
+  })
+
+  test('refuses a missing, empty or overlong field by its name, and takes one at the limit', () => {
+    expect(refusal({ until: 'x', by: 'me' })).toStartWith('dont')
+    expect(refusal({ ...set, until: '' })).toStartWith('until')
+    expect(refusal({ key: 'CASE-1' })).toStartWith('dont')
+    expect(refusal({ lift: 'h-1' })).toStartWith('reason')
+    expect(refusal({ reason: 'done' })).toStartWith('lift')
+    expect(refusal({ ...set, key: 5 })).toStartWith('key')
+    expect(refusal({ ...set, by: ' ' })).toStartWith('by must')
+    expect(refusal({ ...set, by: 'n'.repeat(41) })).toStartWith('by is 41')
+    expect(refusal({ ...set, dont: 'x'.repeat(201) })).toContain('201')
+    expect(refusal({ ...set, until: 'x'.repeat(201) })).toContain('201')
+    expect(refusal({ ...set, key: 'x'.repeat(41) })).toContain('41')
+    expect(refusal({ lift: 'x'.repeat(41), reason: 'r' })).toContain('41')
+    expect(refusal({ lift: 'h-1', reason: 'x'.repeat(201) })).toContain('201')
+    expect(refusal({ dont: 'x'.repeat(200), until: 'x'.repeat(200), by: 'n'.repeat(40), key: 'x'.repeat(40) })).toBeUndefined()
+  })
+})
+
 describe('identity, notices and board attachment', () => {
   const h1: Hold = { id: 'h-111111', dont: "don't deploy the new certs", until: 'the bank grants the role', by: { external: 'bank' }, key: 'CASE-3', setAt: NOW, setBy: 'lead' }
   const h2: Hold = { id: 'h-222222', dont: "don't do the real catch-up", until: 'the dry run counts are read', by: 'me', setAt: NOW + 1000, setBy: 'alpha' }
@@ -88,6 +140,11 @@ describe('identity, notices and board attachment', () => {
   test('holdIdentityKey normalizes key case and dont whitespace/case', () => {
     expect(holdIdentityKey({ key: 'CASE-3', dont: "Don't  deploy   the new certs" })).toBe(holdIdentityKey(h1))
     expect(holdIdentityKey({ dont: "don't deploy the new certs" })).not.toBe(holdIdentityKey(h1))
+  })
+
+  test('holdsText lists each hold in full, or says there is none', () => {
+    expect(holdsText([])).toBe('No active holds on this thread.')
+    expect(holdsText([h1, h2])).toBe(`Active holds on this thread:\n- h-111111 [CASE-3]: ${h1.dont} — until ${h1.until} (lifted by: bank)\n- h-222222: ${h2.dont} — until ${h2.until} (lifted by: this thread's session)`)
   })
 
   test('formatHoldsNotice lists id/dont/until/by when active', () => {
@@ -98,7 +155,7 @@ describe('identity, notices and board attachment', () => {
     expect(out).toContain('the bank grants the role')
     expect(out).toContain('bank')
     expect(out).toContain('h-222222')
-    expect(formatHoldsNotice([h1])).toContain('lift_holds')
+    expect(formatHoldsNotice([h1])).toContain('hold({ lift: id, reason })')
     // Item 4: successor prompt says "the operator" and "this thread's session", never ambiguous "you" or "me"
     const hOp: Hold = { id: 'h-333333', dont: "don't run setup", until: 'PR merges', by: 'you', setAt: NOW, setBy: 'alpha' }
     const promptNotice = formatHoldsNotice([hOp, h2, h1])
@@ -109,6 +166,7 @@ describe('identity, notices and board attachment', () => {
     expect(promptNotice).not.toContain('lifted by: me')
     const meta = formatHoldsMeta([hOp, h2])
     expect(meta).not.toMatch(/[\r\n]/)
+    expect(meta).toContain('hold({ lift: id, reason })')
     expect(meta).toContain('lifted by: the operator')
     expect(meta).toContain("lifted by: this thread's session")
     expect(sanitizeStoredHolds('not-an-array').dropped).toHaveLength(1)

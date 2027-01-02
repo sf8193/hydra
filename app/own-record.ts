@@ -1,10 +1,12 @@
 // What a session writes onto its own record, or its own thread's, and nothing else: its description (set_description), its progress
-// (set_progress) and its waits (app/waits.ts). None posts; each refreshes what draws it.
+// (set_progress), its waits (app/waits.ts) and its holds (app/holds.ts). None posts; each refreshes what draws it.
 import { registry } from '../sessions/registry.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
+import { HOLD_TOOL } from '../shared/holds.js'
 import { WAIT_TOOL } from '../shared/waits.js'
 import { refreshDashboard } from './dashboard.js'
+import { holdTool } from './holds.js'
 import { applyProgress, refusalLead } from './progress.js'
 import { waitTool } from './waits.js'
 
@@ -32,8 +34,8 @@ export function setProgress(callerSessionId: string | undefined, { progress }: T
   return `progress set, nothing posted${r.note ? `\n${r.note}` : ''}`
 }
 
-type OwnRecordCall = Extract<ParsedToolCall, { name: 'set_description' | 'set_progress' | typeof WAIT_TOOL }>
-export const isOwnRecordTool = (call: ParsedToolCall): call is OwnRecordCall => call.name === 'set_description' || call.name === 'set_progress' || call.name === WAIT_TOOL
+type OwnRecordCall = Extract<ParsedToolCall, { name: 'set_description' | 'set_progress' | typeof WAIT_TOOL | typeof HOLD_TOOL }>
+export const isOwnRecordTool = (call: ParsedToolCall): call is OwnRecordCall => call.name === 'set_description' || call.name === 'set_progress' || call.name === WAIT_TOOL || call.name === HOLD_TOOL
 
 /** Runs one of them, and returns what the session is told. */
 export function runOwnRecordTool(call: OwnRecordCall, callerSessionId: string | undefined): string {
@@ -41,5 +43,6 @@ export function runOwnRecordTool(call: OwnRecordCall, callerSessionId: string | 
     case 'set_description': return setDescription(call.args)
     case 'set_progress': return setProgress(callerSessionId, call.args)
     case WAIT_TOOL: return waitTool(callerSessionId, call.args)
+    case HOLD_TOOL: return holdTool(callerSessionId, call.args)
   }
 }

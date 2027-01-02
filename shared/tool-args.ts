@@ -2,6 +2,7 @@
 // Pure Tier-0 module: types and runtime parsers only, no I/O.
 
 import type { ToolName } from './tool-definitions.js'
+import { HOLD_TOOL } from './holds.js'
 import { WAIT_TOOL } from './waits.js'
 import type { OverviewHolder, ProgressOverview } from './home-board.js'
 
@@ -176,6 +177,15 @@ export type ToolArgsMap = {
     why?: string
     note?: string
     cancel?: string
+  }
+  [HOLD_TOOL]: {
+    dont?: string
+    until?: string
+    /** "you", "me" or a name. */
+    by?: string
+    key?: string
+    lift?: string
+    reason?: string
   }
   bind_session: {
     chat_id: string
@@ -430,6 +440,14 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     why: 'string',
     note: 'string',
     cancel: 'string',
+  },
+  [HOLD_TOOL]: {
+    dont: 'string',
+    until: 'string',
+    by: 'string',
+    key: 'string',
+    lift: 'string',
+    reason: 'string',
   },
   bind_session: {
     chat_id: { kind: 'string', required: true },

@@ -66,6 +66,7 @@ import { recordLegibilityGate, withDaemonLegibilityGate } from './legibility-gat
 import { takeStandards } from '../infra/standards.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { WAIT_TOOL } from '../shared/waits.js'
+import { HOLD_TOOL } from '../shared/holds.js'
 const PRIVATE_HELPER_ALLOWED_TOOLS = new Set([
   'fetch_messages', 'list_sessions', 'peek_session', 'download_attachment',
   'set_description', 'set_progress', 'send_to_thread', 'report_legibility_gate', 'take_standards',
@@ -163,7 +164,7 @@ export function restrictedRefusal(callerSessionId: string, name: string, args: R
 /** The place rule a restricted and a write-confined session share: it describes only itself and acts only in its own conversation (or a Slack one bound to its specialist). */
 export function ownPlaceRefusal(callerSessionId: string, name: string, args: Record<string, unknown>, who: string): string | undefined {
   if (name === 'set_description') return args.session_id === callerSessionId ? undefined : `set_description: ${who} describes only itself; session_id must be this session's own`
-  if (name === 'set_progress' || name === 'report_legibility_gate' || name === WAIT_TOOL) return undefined   // names no chat place: sets only the caller's progress or waits, or logs a legibility-gate check
+  if (name === 'set_progress' || name === 'report_legibility_gate' || name === WAIT_TOOL || name === HOLD_TOOL) return undefined   // names no chat place: sets only the caller's progress, waits or holds, or logs a legibility-gate check
   const arg = PLACE_ARG[name]
   const target = arg ? args[arg] : undefined
   const own = registry.get(callerSessionId)

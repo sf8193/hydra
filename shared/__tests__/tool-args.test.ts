@@ -39,6 +39,7 @@ describe('parseToolCall', () => {
       advance: { content: 'done', verdict: 'approve' },
       bind_session: { chat_id: '123' },
       wait_for: { in_minutes: 20, why: 'CI on the PR', note: 'read every check' },
+      hold: { dont: "don't deploy", until: 'tests pass', by: 'bank', key: 'CASE-1' },
       disown_session: { name: 'cedar' },
       extend_phase: { reason: 'more time', minutes: 10 },
       report_usage: { rate_limits: [{ kind: 'five_hour', percent_used: 50 }] },
