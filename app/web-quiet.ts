@@ -4,7 +4,7 @@ import { answeredAt, cardsOf, dismissSaid, markOperatorDismissed } from '../infr
 import { on } from '../infra/event-bus.js'
 import { changeQuiet, unsnooze } from '../infra/web-quiet.js'
 import { nowMs } from '../shared/clock.js'
-import { isSaidAsk, isTroubleAsk, saidAskId, saidLinesOf, troubleAskId } from '../shared/home-board.js'
+import { isSaidAsk, isTroubleAsk, saidAskId, saidLinePrefix, troubleAskId } from '../shared/home-board.js'
 import { isQuietTime, LATER_MAX_MS } from '../shared/quiet.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { dismissItems, isItemAsk } from '../sessions/items.js'
@@ -39,17 +39,17 @@ export function dismissAsks(targets: readonly DoneTarget[], now = nowMs()): stri
   for (const { askId, rev } of others) {
     const info = [...registry.values()].find(s => troubleAskId(s.sessionId, 'attention') === askId)
     if (info) {
-      if ((info.attentionAt ?? 0) > rev) return CHANGED
       if ((info.attentionAt ?? 0) <= answeredAt(info)) continue
+      if ((info.attentionAt ?? 0) > rev) return CHANGED
       // Asked since the call, and the page showed the call alone: closing it would close that unread.
-      if ((info.progress?.at ?? 0) > rev && progressAsks(info)) return CHANGED
+      if ((info.progress?.at ?? 0) >= rev && progressAsks(info)) return CHANGED
       called.add(info)
       continue
     }
     const ask = asks.get(askId)
     if (!ask && isSaidAsk(askId)) {
       // A line is named by its words: gone while its session asks others, it may be one of them, reworded. Else it is done already.
-      const lines = saidLinesOf(askId)
+      const lines = saidLinePrefix(askId)
       if (lines && [...asks.keys()].some(id => id.startsWith(lines))) return CHANGED
       continue
     }

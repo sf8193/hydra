@@ -35,7 +35,7 @@ const PREFETCH_FRESH_MS = 15_000
 const WARM_CHATS = 3
 const WARM_STAGGER_MS = 150
 /** How long the page says that a change was not taken. */
-const REFUSAL_MS = 6000
+export const REFUSAL_MS = 6000
 
 /** `shown`: this hydra is the one on screen. `routed`: the chat the page is at. `warm`: chats may be read ahead unasked. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
 export function useLive(hydra: Hydra, shown: boolean, routed: string | undefined, warm: boolean, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>, reader: { sync: () => void; read: () => void }) {

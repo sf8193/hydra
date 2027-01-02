@@ -153,7 +153,7 @@ export const itemAskKey = (key: string, move: string): string => `item\n${key}\n
 export const saidAskId = (sessionId: string, line: string): string => `said:${sessionId}\n${lineAskKey(line)}`
 export const saidItemId = (sessionId: string, key: string): string => `said-item:${sessionId}\n${key.toLowerCase()}`
 /** What the ids of a session's lines begin with, from the id of one; undefined for any other ask. */
-export const saidLinesOf = (askId: string): string | undefined => /^said:[^\n]*\n/.exec(askId)?.[0]
+export const saidLinePrefix = (askId: string): string | undefined => /^said:[^\n]*\n/.exec(askId)?.[0]
 export const isSaidAsk = (askId: string): boolean => /^said(-item)?:/.test(askId)
 /** What names a session's trouble, which nobody asked: `attention` is hydra's own call, the one Done clears. */
 export const troubleAskId = (sessionId: string, kind: HomeStatus | 'attention' | 'crashed'): string => `tr:${sessionId}:${kind}`

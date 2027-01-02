@@ -1,7 +1,7 @@
 // The board of what the stores hold now (shared/project-board.ts), and what one session says of its work, whether it says it with items or with `progress`.
 
 import type { Asked } from '../infra/decision-log.js'
-import { answeredAt, type CardsByThread, cardsOf, homeTroubleLabel, needsOperator, openLines, openNeed, standingProgress, turnSeenOf } from '../infra/home-status.js'
+import { answeredAt, type CardsByThread, homeTroubleLabel, needsOperator, openLines, openNeed, standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { occupied } from '../sessions/occupancy.js'
 import { authorityId, registry, sessionItemsOf, threadRegistry, type SessionInfo, type SessionProgress, type ThreadMetadata } from '../sessions/registry.js'
@@ -26,7 +26,7 @@ export function heldLive(): (s: SessionInfo) => boolean {
 function saidAsks(info: SessionInfo, cards: CardsByThread): BoardSaid[] {
   const stands = standingProgress(info)
   if (!stands) return []
-  const p = turnIsCard(stands, cardsOf(cards, info).some(a => a.session === info.tmuxName)) ? { ...stands, holder: undefined } : stands
+  const p = turnIsCard(stands, !!cards.get(info.threadId)?.some(a => a.session === info.tmuxName)) ? { ...stands, holder: undefined } : stands
   const own = sessionItemsOf(info), sent = { ...p, askUrls: undefined, ...(p.overview && { overview: { ...p.overview, items: p.overview.items.filter(i => !replacedBy(own, i)) } }) }
   const needs = needsOf({ sessionId: info.sessionId, name: info.tmuxName, url: '', openLines: openLines(info), progress: sent })
   // Behind its lines too: an item of a parent's that follows it asks it by this id.

@@ -833,7 +833,8 @@ test('Done clears what waits on the operator in a chat and sends the session not
     const reader = (await fetch(`${base}/api/events`)).body!.pipeThrough(new TextDecoderStream()).getReader()
     changeQuiet({ kind: 'snooze', askIds: [saidAskId('done-1', 'Look at the logs')], until: Date.now() + 60_000 })
     expect((await post('/api/quiet', { kind: 'done', thread: info.threadId })).status).toBe(400)
-    expect((await post('/api/quiet', { kind: 'done', targets: targetsOf('done-1') })).status).toBe(200)
+    // The page lists hydra's call only for a session that asks nothing else.
+    expect((await post('/api/quiet', { kind: 'done', targets: targetsOf('done-1').filter(t => t.askId !== troubleAskId('done-1', 'attention')) })).status).toBe(200)
     expect([needsOperator(info, []), readQuiet().snoozedUntil]).toEqual([false, {}])
     expect(persist).toHaveBeenCalled()
     expect(heard).toHaveLength(0)
@@ -917,10 +918,12 @@ test('Done is refused where the session has asked something else since', async (
   const call = troubleAskId('done-9', 'attention'), said = (...needsYou: string[]) => ({ inFlight: '', needsYou, next: '', at: 9 })
   try {
     const info = asker(9, { attentionAt: 5, progress: said('Which?') })
-    expect([await press(call, 5), needsOperator(info, [])]).toEqual([409, true])
+    for (const at of [9, 5]) { info.progress.at = at; expect([await press(call, 5), needsOperator(info, [])]).toEqual([409, true]) }
     expect(await press(saidAskId('done-9', 'Which one?'), 1)).toBe(409)
     info.progress = said()
     expect([await press(call, 5), needsOperator(info, [])]).toEqual([200, false])
+    // Answered already, whatever the page had of it.
+    expect(await press(call, 4)).toBe(200)
     expect(await press(saidAskId('done-9', 'Which one?'), 1)).toBe(200)
     // Named by its key, an item gone is done, whatever else is asked.
     info.progress = { ...said('Else?'), at: Date.now() + 1000 }
@@ -959,6 +962,7 @@ test('an item whose decision card is open is refused Done', async () => {
     Object.assign(info, { attentionAt: 5 })
     Object.assign(info.progress, { at: 9, holder: 'you', next: 'Decide', act: { verb: 'decide', via: 'card' } })
     info.progress.overview!.items = [{ key: 'Z', move: 'sign', holder: 'you', seen: 1 }]
+    // Its own open cards say it, not the guest's.
     expect(targetsOf('done-8')).not.toContainEqual(expect.objectContaining({ askId: saidAskId('done-8', 'Decide') }))
     info.progress.holder = 'me'
     const targets = targetsOf('done-8').filter(t => t.askId === saidItemId('done-8', 'Z'))
