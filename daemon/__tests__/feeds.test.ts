@@ -272,6 +272,7 @@ describe('the next session in a thread is compared with the last one', () => {
     const id = `feeds-s${++n}`   // its own: killSession refuses a second kill of an id for a few seconds
     ids.push(id)
     const info = session(id, { threadId, adapter: fakeAdapter({ stop: async () => {} } as any), ...over })
+    if (info.sessionType !== 'thread_guest') registry.setThread(threadId, id)   // what an item's change finds its session by
     if (info.sessionType !== 'thread_guest') threadRegistry.recordSpawn(threadId, { topic: 't', respawnCount: 0, sessionId: id, tmuxName: id, originType: 'spawn', engine: 'claude', label: undefined })
     return info
   }
@@ -282,7 +283,7 @@ describe('the next session in a thread is compared with the last one', () => {
   const two = [item(), item({ key: 'B-2' })]
 
   beforeEach(async () => { feeds({}); first = start(); say(first, 'me', two); await posted() })
-  afterEach(() => { setSystemTime(); threadRegistry.delete(T); threadRegistry.delete('feeds-other'); for (const id of ids.splice(0)) registry.delete(id) })
+  afterEach(() => { setSystemTime(); threadRegistry.delete(T); threadRegistry.delete('feeds-other'); registry.deleteThread(T); registry.deleteThread('feeds-other'); for (const id of ids.splice(0)) registry.delete(id) })
 
   test('a handoff that keeps the same items posts nothing, and one that moves an item posts that line', async () => {
     await end(first)
@@ -356,7 +357,9 @@ describe('the next session in a thread is compared with the last one', () => {
   test('an item the successor ended before it first speaks of its overview is not told again', async () => {
     await end(first)
     const kid = start()
-    applySessionItems(kid, null, [{ key: 'A-1', on: 'me' }]); applySessionItems(kid, null, [{ key: 'A-1', on: 'done' }]); await posted()
+    applySessionItems(kid, null, [{ key: 'A-1', on: 'me' }]); await posted()
+    applySessionItems(kid, null, [{ key: 'A-1', on: 'done' }])
+    expect(await posted()).toEqual([expect.stringMatching(/A-1.*→ removed/)])
     say(kid, 'me', [two[1]!])
     expect(await posted()).toEqual([])
   })
