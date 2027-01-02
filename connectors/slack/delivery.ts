@@ -700,14 +700,16 @@ export class Delivery {
         // Still owed: it stays in `owed`, so the catch-up pass fetches it again. Unless the owed list was full and cut it.
         this.host.deps.log(`daemon: slack connector: delivery to ${spelledBare(target.to)} failed for ${key} (${first}..${last}): ${f.reason}\n`)
         this.failing.set(key, oneLine(f.reason, 200))
-        if ((f.kind === 'no-specialist' || f.kind === 'malformed') && fallback) {
-          this.host.deps.log(`daemon: slack connector: the guard redirected ${key} (${first}..${last}) to ${target.to}, which has no session record; delivering to ${fallback}\n`)
-          this.host.notices.alertOnce(`guard-redirect:${target.to}`, fallback, `⚠️ The guard redirected a Slack message in ${placeName(cfg, entry.channel)} to "${target.to}", which has no session record (${f.reason}), so it went to ${fallback} instead.`, appOfEntry(entry))
-          // The words the guard cleared were judged for this conversation's own specialist; the sidecar's, judged for the redirect's target, do not follow it there.
-          await this.deliverGroup(key, entry, { to: fallback }, batch.map(i => i.spokenCleared === undefined ? i : { ...i, spoken: i.spokenCleared || undefined }), cfg)
-          continue
+        if (f.kind === 'no-specialist' || f.kind === 'malformed') {
+          if (fallback) {
+            this.host.deps.log(`daemon: slack connector: the guard redirected ${key} (${first}..${last}) to ${target.to}, which has no session record; delivering to ${fallback}\n`)
+            this.host.notices.alertOnce(`guard-redirect:${target.to}`, fallback, `⚠️ The guard redirected a Slack message in ${placeName(cfg, entry.channel)} to "${target.to}", which has no session record (${f.reason}), so it went to ${fallback} instead.`, appOfEntry(entry))
+            // The words the guard cleared were judged for this conversation's own specialist; the sidecar's, judged for the redirect's target, do not follow it there.
+            await this.deliverGroup(key, entry, { to: fallback }, batch.map(i => i.spokenCleared === undefined ? i : { ...i, spoken: i.spokenCleared || undefined }), cfg)
+            continue
+          }
+          this.host.notices.alertOnce(`no-such-specialist:${target.to}`, undefined, `⚠️ Slack messages in ${placeName(cfg, entry.channel)} are owed but undeliverable: ${f.reason}. The conversation is bound to "${target.to}", ${f.kind === 'malformed' ? 'which hydra cannot read as a target' : `which has no session record; check [specialists.${target.to}] in hydra.toml`}. They stay owed for up to a day.`, appOfEntry(entry))
         }
-        if (f.kind === 'no-specialist' || f.kind === 'malformed') this.host.notices.alertOnce(`no-such-specialist:${target.to}`, undefined, `⚠️ Slack messages in ${placeName(cfg, entry.channel)} are owed but undeliverable: ${f.reason}. The conversation is bound to "${target.to}", ${f.kind === 'malformed' ? 'which hydra cannot read as a target' : `which has no session record; check [specialists.${target.to}] in hydra.toml`}. They stay owed for up to a day.`, appOfEntry(entry))
         const cut = batch.filter(i => i.kind === 'edit' ? !entry.owedEdits?.[i.ts] : !entry.owed?.includes(i.ts)).map(itemKey)
         if (cut.length && this.host.entries.get(key) === entry) this.host.notices.drop('owed-full', entry, cut, OWED_FULL_WHY)
         continue

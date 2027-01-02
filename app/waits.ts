@@ -92,13 +92,14 @@ function tellStuck(threadId: string, batch: readonly Wait[], reason: string, now
 }
 
 /** Why a due wait did not reach its session, for the operator: a delivery's own `reason` speaks to a script that sends again. */
+const causeOf = (f: DeliverFailure): string | undefined => 'cause' in f ? f.cause : undefined
+
 function whyStuck(info: SessionInfo | undefined, failure: DeliverFailure): string {
   switch (info && occupancy(info)) {
     case 'unreachable': return 'its host is not answering'
     case 'orphaned': return 'it runs but is not connected to hydra (type `resume` here to reconnect it)'
   }
-  const cause = 'cause' in failure ? failure.cause : undefined
-  return cause ?? (failure.kind === 'deferred' ? 'it is busy starting or ending' : failure.reason)
+  return causeOf(failure) ?? (failure.kind === 'deferred' ? 'it is busy starting or ending' : failure.reason)
 }
 
 /** The waits a step is delivering: a revive can outlast the clock's step. By wait, not by thread: a revive in a new thread takes its waits there. */
@@ -177,7 +178,7 @@ async function wake(fromThreadId: string): Promise<void> {
     if (isUncertainDeliverFailure(f)) {
       const left = standing()
       if (!left.length) return
-      const text = waitsUncertainForOperator(nameIn(threadId), left, ('cause' in f ? f.cause : undefined) ?? f.reason, now)
+      const text = waitsUncertainForOperator(nameIn(threadId), left, causeOf(f) ?? f.reason, now)
       dropWaits(threadId, 'its delivery may have landed, so it is not repeated', left)
       void safeSend(threadId, text)
       return
