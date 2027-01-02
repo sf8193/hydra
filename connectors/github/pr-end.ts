@@ -22,7 +22,7 @@ export const prEndedTold = (end: PrEnd): boolean => checkIdempotency(keyOf(end))
 export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean>, at = nowMs()): Promise<boolean> {
   const key = keyOf(end)
   for (let other = telling.get(key); other; other = telling.get(key)) if (await other.done) return false
-  if (prEndedTold(end)) return false
+  if (prEndedTold(end) || (end.how === 'closed' && reopenedSince(end.prUrl, at))) return false
   const ours = (): boolean => telling.get(key)?.done === done   // not once forgotten: a close since then is another
   const run = tell().then(landed => { if (landed && ours()) registerIdempotency(key, '', TOLD_TTL_MS, 'completed', at); return landed }).finally(() => { if (ours()) telling.delete(key) })
   const done = run.catch(() => false)

@@ -462,7 +462,7 @@ test('a PR reopened while its close is being told has its next close told too', 
   const first = tellPrEndedOnce(end, () => new Promise(r => { land = () => r(true) }))
   emit('pr:observed', { prUrl: PR, state: 'OPEN', at: NOW + 1 })
   land()
-  expect([await first, await notifyPrEndedOnce(end)]).toEqual([true, true])
+  expect([await first, await notifyPrEndedOnce({ ...end, at: NOW + 2 })]).toEqual([true, true])
 })
 
 // Guards: a tap on Merge, and every read of that PR's state, held for minutes behind another message's download.
@@ -634,6 +634,19 @@ test('a watch told late of a close hears the next one, when the PR was seen open
   const next = _pollAllForTesting(); await settle(); await settle()
   land(); await next
   expect([told.length, listWatches().length]).toEqual([2, 0])
+})
+
+// Guards: a close that waited behind another telling told, and recorded, after the PR was opened again.
+test('a close that waited its turn is not told once the PR has been seen open since', async () => {
+  session('kid')
+  let fail!: () => void
+  const end = { prUrl: PR, how: 'closed', to: 't-kid' } as const
+  const first = tellPrEndedOnce(end, () => new Promise(r => { fail = () => r(false) }), NOW)
+  const waiting = notifyPrEndedOnce({ ...end, at: NOW + 1 })
+  emit('pr:observed', { prUrl: PR, state: 'OPEN', at: NOW + 2 })
+  fail()
+  expect([await first, await waiting, told]).toEqual([false, false, []])
+  expect(await notifyPrEndedOnce({ ...end, at: NOW + 3 })).toBe(true)
 })
 
 // Guards: a watch on an open PR ended, and its session told, by an answer from before the PR was opened again.
