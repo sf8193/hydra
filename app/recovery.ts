@@ -108,7 +108,7 @@ export type ReviveOutcome =
    *  `worktree`: refused for its worktree before anything was torn down or started, and `reason` says why, for the operator;
    *  `heldIn`: refused before anything started, because a running session in that thread holds the name this revive claims;
    *  `contested`: refused before anything started, because the session is one specialist's and the thread is now another's; `tornDown`: the orphan was ended before it failed. */
-  | { ok: false; reason: string; lastTmuxName: string; busy?: true; backoff?: Backoff; worktree?: WorktreeRefusal; refused?: true; heldIn?: string; contested?: true; tornDown?: true } // refused: deterministic refusal, skip backoff
+  | { ok: false; reason: string; lastTmuxName: string; busy?: true; backoff?: Backoff; worktree?: WorktreeRefusal; refused?: true; stopUncertain?: true; heldIn?: string; contested?: true; tornDown?: true } // refused: deterministic refusal, skip backoff
 
 /**
  * Put a session back in a thread whose session is gone: resume its conversation, else fork it, else
@@ -237,6 +237,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   let busy = false
   let lastError: string | undefined
   let lastRefused = false   // the last tier failed with a refusal hydra.toml caused (a policy that cannot be read or satisfied), not a fault
+  let stopUncertain = false // a resumed pane could not be confirmed stopped; callers must warn instead of masking it
   let revived: Extract<ReviveOutcome, { ok: true }> | undefined
   try {
     revived = req.newThreadIn ? await respawnInNewThread(req.newThreadIn) : await restoreIfNotStarted(dead, cascade, 'revive')
@@ -257,7 +258,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // Total failure: `restoreIfNotStarted` put the dead record back (its PR watches deliver to the thread, and stayed).
   // A refusal hydra.toml caused is not a failure to back off from: once the operator fixes the config, the next revive must run.
   const backoff = req.backoffKey && !lastRefused ? recordFailure(req.backoffKey, lastError ?? 'all recovery methods failed') : undefined
-  return { ok: false, lastTmuxName, reason: lastError ? `start failed: ${lastError}` : 'all recovery methods failed', ...(lastRefused ? { refused: true as const } : {}), ...(backoff && { backoff }), ...(req.orphan && { tornDown: true as const }) }
+  return { ok: false, lastTmuxName, reason: lastError ? `start failed: ${lastError}` : 'all recovery methods failed', ...(lastRefused ? { refused: true as const } : {}), ...(stopUncertain ? { stopUncertain: true as const } : {}), ...(backoff && { backoff }), ...(req.orphan && { tornDown: true as const }) }
 
   function ok(result: Resumed, method: ReviveMethod): Extract<ReviveOutcome, { ok: true }> {
     return { ok: true, result, method, lastTmuxName }
@@ -297,7 +298,6 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         for (const k of locks) activeResumeLocks.add(k)
         const reservedHome = homeKey !== undefined && reserve(homeKey)
         const what = 'resumeCodex' in r ? `codex resume of ${r.resumeCodex.threadId} in home ${r.resumeCodex.homeName}` : `${engine} resume of session ${r.resumeSession.fromSessionId}`
-        let stopUncertain = false
         try {
           result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
             ...common, existingThreadId: thread.threadId,

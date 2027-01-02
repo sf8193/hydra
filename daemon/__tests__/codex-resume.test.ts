@@ -436,7 +436,7 @@ describe('handleResumeIntercept — Codex', () => {
     }
   })
 
-  test('UnconfirmedStopError halts cascade without falling through to tier 3 respawn', async () => {
+  test('UnconfirmedStopError halts cascade, marks stopUncertain, and surfaces warning in resumeThread', async () => {
     const fake = withFakeTmux()
     const dead = seedDead('codex', { codexHomeName: 'r16stop' })
     const { UnconfirmedStopError } = await import('../../engines/engine-adapter.js')
@@ -450,7 +450,14 @@ describe('handleResumeIntercept — Codex', () => {
       const out = await reviveThread({ thread: threadRegistry.get(THREAD)!, dead })
       expect(out.ok).toBe(false)
       expect(attempted).toEqual([{ kind: 'resume-session', fromSessionId: dead.sessionId }])
-      if (!out.ok) expect(out.reason).toContain('stop unconfirmed')
+      if (!out.ok) {
+        expect(out.stopUncertain).toBe(true)
+        expect(out.reason).toContain('stop unconfirmed')
+      }
+      sent = []
+      const err = await handleResumeIntercept(msg())
+      expect(err).toContain('stop unconfirmed')
+      expect(sent.join('\n')).toContain('stop unconfirmed')
     } finally {
       engines.codex.launch = savedLaunch
       rmSync(codexStateFile(dead.sessionId), { force: true })
