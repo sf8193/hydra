@@ -1,7 +1,7 @@
 // The board of what the stores hold now (shared/project-board.ts), and what one session says of its work, whether it says it with items or with `progress`.
 
 import type { Asked } from '../infra/decision-log.js'
-import { answeredAt, homeTroubleLabel, needsOperator, openLines, openNeed, standingProgress, turnSeenOf } from '../infra/home-status.js'
+import { answeredAt, type CardsByThread, cardsOf, homeTroubleLabel, needsOperator, openLines, openNeed, standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { occupied } from '../sessions/occupancy.js'
 import { authorityId, registry, sessionItemsOf, threadRegistry, type SessionInfo, type SessionProgress, type ThreadMetadata } from '../sessions/registry.js'
@@ -10,7 +10,7 @@ import { confirmedStuckState } from './pane-probe.js'
 import { readCards } from './open-cards.js'
 import { nowMs } from '../shared/clock.js'
 import type { FeedState } from '../shared/feed.js'
-import { itemAskKey, lineAskKey, linesAreNeeds, mergePrUrl, needsOf, saidAskId } from '../shared/home-board.js'
+import { itemAskKey, lineAskKey, linesAreNeeds, mergePrUrl, needsOf, saidAskId, turnIsCard } from '../shared/home-board.js'
 import { isOpen, openItems, type ThreadItem } from '../shared/items.js'
 import { ownLines, projectBoard, replacedBy, withLines, type BoardMember, type BoardSaid, type BoardSnapshot, type ProjectedAsk, type ProjectedBoard, type ProjectedItem } from '../shared/project-board.js'
 
@@ -23,11 +23,13 @@ export function heldLive(): (s: SessionInfo) => boolean {
 }
 
 /** What a session asks in its `progress` and not in an item: the overview items on the operator, its open `needs_you` lines, and its turn of "you". */
-function saidAsks(info: SessionInfo): BoardSaid[] {
-  const p = standingProgress(info)
-  if (!p) return []
+function saidAsks(info: SessionInfo, cards: CardsByThread): BoardSaid[] {
+  const stands = standingProgress(info)
+  if (!stands) return []
+  const p = turnIsCard(stands, cardsOf(cards, info).some(a => a.session === info.tmuxName)) ? { ...stands, holder: undefined } : stands
   const own = sessionItemsOf(info), sent = { ...p, askUrls: undefined, ...(p.overview && { overview: { ...p.overview, items: p.overview.items.filter(i => !replacedBy(own, i)) } }) }
   const needs = needsOf({ sessionId: info.sessionId, name: info.tmuxName, url: '', openLines: openLines(info), progress: sent })
+  // Behind its lines too: an item of a parent's that follows it asks it by this id.
   const turn = p.holder === 'you' && p.next && linesAreNeeds(p) ? { text: p.next, askId: saidAskId(info.sessionId, p.next), act: p.act, moveUrl: p.nextUrl, since: turnSeenOf(p) } : undefined
   return [...new Map([...needs, ...(turn ? [turn] : [])].map((n): [string, BoardSaid] => {
     const prUrl = mergePrUrl(n), contextMsgId = p.askIds?.['key' in n && n.key ? itemAskKey(n.key, n.text) : lineAskKey(n.text)]
@@ -49,9 +51,10 @@ function choiceOf(a: Asked): NonNullable<BoardSnapshot['decisions']>[number] {
 }
 
 /** Every ask of the operator: items, decision cards, what sessions say with `progress` alone, and trouble. What Done, Later, alerts and the merge card go by. */
-export const asksNow = (): ProjectedAsk[] => boardNow(undefined, undefined, {
-  decisions: [...readCards(nowMs()).values()].flat().map(choiceOf), said: [...registry.values()].flatMap(saidAsks), troubleOf,
-}).allAsks
+export function asksNow(): ProjectedAsk[] {
+  const cards = readCards(nowMs())
+  return boardNow(undefined, undefined, { decisions: [...cards.values()].flat().map(choiceOf), said: [...registry.values()].flatMap(s => saidAsks(s, cards)), troubleOf }).allAsks
+}
 
 /** `live`: what counts as running, by default what hydra holds in memory. `include`: the sessions a board of one session's tree is of. Only their items are on it, so what one asks is never under an item that board does not draw. */
 export function boardNow(include: (sessionId: string) => boolean = () => true, live = heldLive(), { troubleOf, ...more }: Pick<BoardSnapshot, 'decisions' | 'said'> & { troubleOf?: (s: SessionInfo) => BoardMember['trouble'] } = {}): ProjectedBoard {

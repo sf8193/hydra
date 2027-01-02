@@ -3,7 +3,7 @@ import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 import type { Act } from '../shared/acts.js'
 import type { Phase } from '../shared/phases.js'
-import { holderNeed, linesAreNeeds, mergePrUrl, saidAskId, saidItemId, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
+import { holderNeed, linesAreNeeds, saidAskId, saidItemId, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
 import { openDecisions, type Asked, type Entry } from './decision-log.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { nowMs } from '../shared/clock.js'
@@ -140,7 +140,7 @@ export function markOperatorDismissed(info: OperatorMarkTarget, now = nowMs()): 
   markAnswered(info, now, { dismissed: true })
 }
 
-/** The operator's Done on asks of the session's `progress` (app/thread-board.ts saidAsks), by their ids. With nothing left that it asks (`stillAsks`), its turn of "you" and hydra's own call close too; but a turn to merge ends on GitHub alone. */
+/** The operator's Done on asks of the session's `progress` (app/thread-board.ts saidAsks), by their ids. With nothing left that it asks (`stillAsks`), its turn of "you" and hydra's own call close too. */
 export function dismissSaid(info: SessionInfo, ids: ReadonlySet<string>, stillAsks: (info: SessionInfo) => boolean, now = nowMs()): void {
   const p = info.progress, cleared = (line: string): boolean => ids.has(saidAskId(info.sessionId, line))
   if (!p) return
@@ -148,8 +148,7 @@ export function dismissSaid(info: SessionInfo, ids: ReadonlySet<string>, stillAs
   const ended = cleared(p.next)
   for (const i of p.overview?.items ?? []) if (i.holder === 'you' && ids.has(saidItemId(info.sessionId, i.key))) i.dismissed = now
   p.needsYou = p.needsYou.filter(line => !cleared(line))
-  const toMerge = !ended && standingProgress(info)?.holder === 'you' && mergePrUrl({ act: p.act, moveUrl: p.nextUrl })
-  if (!toMerge && !stillAsks(ended ? { ...info, progress: { ...p, holder: undefined } } : info)) markOperatorDismissed(info, now)
+  if (!stillAsks(ended ? { ...info, progress: { ...p, holder: undefined } } : info)) markOperatorDismissed(info, now)
   else if (ended && p.holder === 'you') delete p.holder
 }
 

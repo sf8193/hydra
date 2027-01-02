@@ -902,11 +902,11 @@ test('Done on the lines or the last item leaves a merge and a turn of its own', 
       for (const some of oneByOne ? targets.map(t => [t]) : [targets]) expect((await post('/api/quiet', { kind: 'done', targets: some })).status).toBe(200)
       expect([info.progress.holder, left('done-9')]).toEqual(['you', [turn.next]])
     }
-    // Said with its overview, the turn is the overview's to ask: no ask of its own, and a merge still is not closed.
-    const old = asker(9, { progress: { inFlight: '', needsYou: [], at: 5, ...merge, overview: overview() } })
-    expect(left('done-9')).toEqual(['fix'])
-    expect((await post('/api/quiet', { kind: 'done', targets: targetsOf('done-9') })).status).toBe(200)
-    expect([old.progress.holder, (old as { lastOperatorMessageAt?: number }).lastOperatorMessageAt]).toEqual(['you', undefined])
+    // Said with its overview, the turn is the overview's to ask: no ask of its own, and it ends with the last item, as hydra's call does.
+    const old = asker(9, { attentionAt: 5, progress: { inFlight: '', needsYou: [], at: 5, ...merge, overview: overview() } })
+    expect(left('done-9').sort()).toEqual(['Needs you', 'fix'])
+    expect((await post('/api/quiet', { kind: 'done', targets: targetsOf('done-9').filter(t => t.askId === saidItemId('done-9', 'K')) })).status).toBe(200)
+    expect([needsOperator(old, []), left('done-9')]).toEqual([false, []])
   } finally { persist.mockRestore(); registry.delete('done-9') }
 })
 
@@ -941,7 +941,7 @@ test('Done on the last item closes the call beside it, and leaves a turn said si
   } finally { registry.delete('done-7') }
 })
 
-// Guards: Done dismissing an item while the card that asks it is still open, or closing hydra's call while one is; or an ended guest's card holding its host's item.
+// Guards: a turn that says an open card again listed as an ask beside it; Done dismissing an item while the card that asks it is still open, or closing hydra's call while one is; or an ended guest's card holding its host's item.
 test('an item whose decision card is open is refused Done', async () => {
   const info = asker(8, { progress: { inFlight: '', needsYou: [], holder: 'me', next: '', at: 5, overview: { at: 5, items: [{ key: 'K', move: 'pick', holder: 'you', seen: 1 }] } } })
   threadRegistry.threads.set(info.threadId, { threadId: info.threadId, sessionHistory: [] } as never)
@@ -957,7 +957,10 @@ test('an item whose decision card is open is refused Done', async () => {
     appendLog(STATE_DIR, { event: 'asked', kind: 'ask', id: 'card-z', session: 'gone-guest', thread: info.threadId, messageId: 'z', question: 'Which?', options: ['x', 'y'], pick: 'a', case: 'Z', at: new Date().toISOString() } as never)
     threadRegistry.threads.get(info.threadId)!.items = []
     Object.assign(info, { attentionAt: 5 })
+    Object.assign(info.progress, { at: 9, holder: 'you', next: 'Decide', act: { verb: 'decide', via: 'card' } })
     info.progress.overview!.items = [{ key: 'Z', move: 'sign', holder: 'you', seen: 1 }]
+    expect(targetsOf('done-8')).not.toContainEqual(expect.objectContaining({ askId: saidAskId('done-8', 'Decide') }))
+    info.progress.holder = 'me'
     const targets = targetsOf('done-8').filter(t => t.askId === saidItemId('done-8', 'Z'))
     expect((await serve().post('/api/quiet', { kind: 'done', targets })).status).toBe(200)
     expect([targetsOf('done-8').map(t => t.askId), (info as { lastOperatorMessageAt?: number }).lastOperatorMessageAt]).toEqual([[troubleAskId('done-8', 'attention')], undefined])

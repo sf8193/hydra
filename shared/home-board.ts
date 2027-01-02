@@ -283,6 +283,8 @@ function keyedNeed(r: Pick<OnYouRow, 'kids' | 'names'>, i: OverviewItem, now?: n
 
 /** Hydra's call for a session with no line to say what it needs. */
 const ATTENTION_NEED = { text: 'needs you', state: true as const, label: '⚠ Needs you' }
+/** A turn that says "decide by card" beside an open card of its session's is that card, said twice. */
+export const turnIsCard = (p: { act?: Act } | undefined, ownCard: boolean): boolean => ownCard && !!p?.act && isCardAct(p.act)
 /** What one session puts on the operator: its items held by "you" (itemsOf), a derived one keyless (it is the session's line or card, not a keyed case). */
 export function needsOf(r: OnYouRow, now?: number): Omit<BoardNeed, 'session'>[] {
   const ownPhase = r.progress?.phase ? { phase: r.progress.phase } : {}
@@ -291,8 +293,7 @@ export function needsOf(r: OnYouRow, now?: number): Omit<BoardNeed, 'session'>[]
     if (i.derived) return { text: i.move, askId: i.decision ?? saidAskId(r.sessionId, i.move), ...(i.decision ? { decision: i.decision } : ownPhase), ...(i.case ? { case: i.case } : {}), ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), since: i.since ?? i.seen }
     return { ...keyedNeed(r, i, now), askId: i.askId ?? saidItemId(r.sessionId, i.key) }
   })
-  // A turn that says "decide by card" beside an open card is that card, said twice.
-  const turn = r.progress?.act && isCardAct(r.progress.act) && r.decisions?.some(d => !d.guest) ? undefined : holderNeed(r.progress)
+  const turn = turnIsCard(r.progress, !!r.decisions?.some(d => !d.guest)) ? undefined : holderNeed(r.progress)
   const turnWait = turn ? waitStatusText(r.progress!.waitUntil, r.progress!.wokenAt, now) : undefined
   const unkeyed = (r.ownHolds ?? []).filter(h => !h.key)
   const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, askId: saidAskId(r.sessionId, turn), ...ownPhase, ...(r.progress!.act ? { act: r.progress!.act } : {}), ...(turnWait ? { waitLine: turnWait } : {}), ...(r.progress!.meanwhile ? { meanwhile: r.progress!.meanwhile } : {}), ...(unkeyed.length ? { holds: unkeyed } : {}), moveUrl: r.progress!.nextUrl ?? r.progress!.askUrls?.[lineAskKey(turn)] ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
