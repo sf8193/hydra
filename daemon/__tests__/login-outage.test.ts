@@ -771,7 +771,7 @@ describe('login outage with a fallback sign-in', () => {
   })
 
   it('a relaunch that fails alerts as before, saying why', async () => {
-    outcome = () => ({ ok: false, reason: 'worktree gone' })
+    outcome = () => ({ ok: false, kind: 'failed', reason: 'worktree gone' })
     await lost(withFallback(addSession('vale', 's1', 't1')))
     expect(outageOpen()).toBe(true)
     expect(alert()).toContain('paused: **vale**')
@@ -825,7 +825,7 @@ describe('login outage with a fallback sign-in', () => {
     await returnToLogin()
     expect(ontos).toEqual(['fallback'])   // not back yet: nothing moves
     loginBack = true
-    outcome = (p, onto) => onto === 'login' ? { ok: false, reason: 'busy', busy: true } : { ok: true, method: 'resumed', sessionId: 's1-new', tmuxName: p.tmuxName }
+    outcome = (p, onto) => onto === 'login' ? { ok: false, kind: 'busy', reason: 'busy' } : { ok: true, method: 'resumed', sessionId: 's1-new', tmuxName: p.tmuxName }
     await returnToLogin()
     expect(ontos).toEqual(['fallback', 'login'])   // in a turn: left for the next tick
     expect(sent.at(-1)!.text).not.toContain('relaunched on it')
@@ -840,7 +840,7 @@ describe('login outage with a fallback sign-in', () => {
   it('a moved session gone from its thread by the time the login is back is dropped, with no line', async () => {
     await lost(withFallback(addSession('vale', 's1', 't1')))
     loginBack = true
-    outcome = () => ({ ok: false, reason: 'the session was no longer in its thread' })
+    outcome = () => ({ ok: false, kind: 'failed', reason: 'the session was no longer in its thread' })
     const before = sent.length
     await returnToLogin()
     await returnToLogin()
@@ -961,7 +961,7 @@ describe('login outage with a fallback sign-in', () => {
 
 it('the relaunch refuses a session no longer in its thread (ended or moved while it waited for the thread lock)', async () => {
   const { relaunchForSignIn } = await import('../../app/login-fallback.js')
-  expect(await relaunchForSignIn(paused('gone', 'no-such-session', 'no-such-thread'), 'fallback')).toEqual({ ok: false, reason: 'the session was no longer in its thread' })
+  expect(await relaunchForSignIn(paused('gone', 'no-such-session', 'no-such-thread'), 'fallback')).toEqual({ ok: false, kind: 'failed', reason: 'the session was no longer in its thread' })
 })
 
 it('the sessions on the fallback are read from the registry: live records whose launch took it and that have a fallback now', async () => {
@@ -976,7 +976,7 @@ it('the sessions on the fallback are read from the registry: live records whose 
   rec('fb4', { signInVia: 'fallback', adapter: adapter(null) })   // its token since removed, or confined
   rec('fb5', {})                                                  // launched with no fallback set
   const ontos: string[] = []
-  _setLoginOutageIO({ relaunch: async (s, onto) => { ontos.push(`${s.tmuxName}:${onto}`); return { ok: false, reason: 'test' } }, send: async () => [] })
+  _setLoginOutageIO({ relaunch: async (s, onto) => { ontos.push(`${s.tmuxName}:${onto}`); return { ok: false, kind: 'failed', reason: 'test' } }, send: async () => [] })
   try { await returnToLogin() } finally { for (const id of ['fb1', 'fb2', 'fb3', 'fb4', 'fb5', 'fb6']) registry.delete(id) }
   expect(ontos).toEqual(['fb-fb1:login'])
 })

@@ -29,10 +29,25 @@ import { movePendingReplies, restorePendingReplies, sessionsWithPendingReplies, 
 import { killsInProgress } from './lifecycle/kill.js'
 import { deliveryBlocked } from './restricted.js'
 import { notifyParentOfEnd } from './parent-notice.js'
-import type { SessionRef, SignInRelaunch } from './login-outage.js'
+import type { SessionRef } from './login-outage.js'
 
-/** What a relaunch did: which tier ran and the session it started, or why it could not (busy: not now, so later). */
-export type Relaunched = SignInRelaunch
+/**
+ * Tagged failure union for a relaunch attempt.
+ * - `busy`: still running and cannot relaunch right now; retry later.
+ * - `not-started`: refused or failed before tearing down the session; do not retry as busy.
+ * - `torn-down`: old session was torn down and no new session started; `dropped` notifications were discarded.
+ * - `unconnected`: old session was torn down and a new launch started, but its bridge has not connected; `waiting` notifications remain queued.
+ */
+export type RelaunchFailure =
+  | { kind: 'busy'; reason: string }
+  | { kind: 'not-started'; reason: string }
+  | { kind: 'torn-down'; reason: string; dropped: number }
+  | { kind: 'unconnected'; reason: string; waiting: number }
+
+/** What a relaunch did: which tier ran and the session it started, or a tagged `RelaunchFailure`. */
+export type Relaunched =
+  | { ok: true; method: 'resumed' | 'forked' | 'respawned'; sessionId: string; tmuxName: string }
+  | ({ ok: false } & RelaunchFailure)
 
 /**
  * When a relaunch may run. `now`: whatever the session is doing. `quiet`: not in a turn, blocked on a person, running background work, or
@@ -54,7 +69,8 @@ const BEING_KILLED = 'it is being killed'
  * second session. The new launch keeps the phase budget's time left and a quiet-ending session's idle limit. For the tools only (a Claude
  * session, whose queue drains through its bridge): right before the kill, what comes for the session is queued (transport.retire) and the
  * replies it owes are taken; once the new launch runs, that queue, later deliveries picked for the old id and those replies go to the new one.
- * If none starts, or anything throws on the way, the queue is dropped and counted (`dropped`) and the relaunch counts as failed.
+ * If none starts, or anything throws on the way, the queue is dropped and counted (`dropped`) and the relaunch returns `kind: 'torn-down'`.
+ * If the new launch has not connected, queued notifications remain waiting (`kind: 'unconnected'`, `waiting`).
  */
 export async function relaunchInThread(p: SessionRef, reason: string, when: RelaunchWhen): Promise<Relaunched> {
   // The lock a delivery's fill takes (recovery.ts recoverLocked): a specialist's own session's is the specialist's, else the thread's.
@@ -63,10 +79,10 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
     const info = registry.get(p.sessionId)
     const thread = threadRegistry.get(p.threadId)
     // Ended or moved while it waited for the lock: nothing of it to relaunch here.
-    if (!info || !thread || registry.getByThread(p.threadId) !== p.sessionId) return { ok: false, reason: 'the session was no longer in its thread' }
-    if (killsInProgress.has(p.sessionId)) return { ok: false, reason: BEING_KILLED }
+    if (!info || !thread || registry.getByThread(p.threadId) !== p.sessionId) return { ok: false, kind: 'not-started', reason: 'the session was no longer in its thread' }
+    if (killsInProgress.has(p.sessionId)) return { ok: false, kind: 'not-started', reason: BEING_KILLED }
     const notNow = when === 'tools' ? await toolsWait(info) : await busyFor(when, info) ? 'busy' : undefined
-    if (notNow) return { ok: false, reason: notNow, busy: true }
+    if (notNow) return { ok: false, kind: 'busy', reason: notNow }
     // For the tools, asked again once the worktree is settled (git can take a while), right before the kill.
     let lastWord: string | undefined
     let killing = false
@@ -91,15 +107,19 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
         // An ephemeral session stays one, on its own idle limit or the default.
         ...(info.ephemeral && { idleMs: idleTtlMs(info) }),
       })
-      if (!out.ok && killing) return { ok: false, reason: BEING_KILLED }
-      if (!out.ok && lastWord) return { ok: false, reason: lastWord, busy: true }
+      if (!out.ok && killing) return { ok: false, kind: 'not-started', reason: BEING_KILLED }
+      if (!out.ok && lastWord) return { ok: false, kind: 'busy', reason: lastWord }
       if (!out.ok) {
         const tornDown = wasTornDown(out.failure)
         if (when !== 'tools' && out.failure.kind === 'unstopped-pane') await warnUnstoppedPane(p.threadId, out.failure)
-        if (!retired) return { ok: false, reason: out.failure.reason, ...(tornDown && { tornDown: true as const }) }
-        // Refused before the kill: it runs on, with its queue and what it owed. Torn down and not started: what waited for it goes nowhere.
-        if (!tornDown) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId); return { ok: false, reason: out.failure.reason } }
-        return dropAll(out.failure.reason)
+        if (!tornDown) {
+          // Refused before the kill: it runs on, with its queue and what it owed.
+          if (retired) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId) }
+          return { ok: false, kind: 'not-started', reason: out.failure.reason }
+        }
+        return retired
+          ? dropAll(out.failure.reason)
+          : { ok: false, kind: 'torn-down', reason: out.failure.reason, dropped: 0 }
       }
       if (retired) {
         transport.moveQueue(p.sessionId, out.result.sessionId)
@@ -107,8 +127,12 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
         movePendingReplies(p.sessionId, out.result.sessionId)
         retired = false
       }
-      // Any relaunch loads the tools served now: a session due one is not due any more.
-      if (due.delete(p.sessionId)) saveServed(toolsHash())
+      // Best-effort save: a disk error must not misreport a live relaunch or skip marking holdsUntold below.
+      if (due.delete(p.sessionId)) {
+        try { saveServed(toolsHash()) } catch (err) {
+          process.stderr.write(`daemon: relaunch: saveServed failed for ${out.result.name}: ${err}\n`)
+        }
+      }
       // Only a silent resume skips buildInitialPrompt; a fork or respawn fallback already included active holds in its start prompt.
       if (when === 'tools' && out.method === 'resumed') {
         const next = registry.get(out.result.sessionId)
@@ -117,7 +141,7 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
       // Silent, nobody would hear of a launch that never connected: for the tools, that is a failure (what was queued waits for it to connect).
       if (when === 'tools' && out.result.bridge) {
         const waiting = transport.messageQueues.get(out.result.sessionId)?.filter(m => m.type === 'notification').length ?? 0
-        return { ok: false, reason: 'its new launch has not connected to hydra', tornDown: true, unconnected: true, ...(waiting && { dropped: waiting }) }
+        return { ok: false, kind: 'unconnected', reason: 'its new launch has not connected to hydra', waiting }
       }
       return { ok: true, method: out.method, sessionId: out.result.sessionId, tmuxName: out.result.name }
     } catch (err) {
@@ -128,7 +152,7 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
 
     function dropAll(why: string): Relaunched {
       const dropped = transport.moveQueue(p.sessionId, undefined).filter(m => m.type === 'notification').length
-      return { ok: false, reason: why, tornDown: true, ...(dropped && { dropped }) }
+      return { ok: false, kind: 'torn-down', reason: why, dropped }
     }
   })
 }
@@ -153,8 +177,8 @@ export async function relaunchWaiting(): Promise<void> {
   draining = true
   try {
     for (const [id, w] of [...waiting]) {
-      const r = await relaunchInThread(w.ref, w.reason, 'quiet').catch((err): Relaunched => ({ ok: false, reason: err instanceof Error ? err.message : String(err) }))
-      if (!r.ok && r.busy) continue
+      const r = await relaunchInThread(w.ref, w.reason, 'quiet').catch((err): Relaunched => ({ ok: false, kind: 'not-started', reason: err instanceof Error ? err.message : String(err) }))
+      if (!r.ok && r.kind === 'busy') continue
       waiting.delete(id)
       process.stderr.write(r.ok ? `daemon: relaunch: ${w.ref.tmuxName} relaunched as ${r.tmuxName} (${r.method})\n` : `daemon: relaunch: ${w.ref.tmuxName} not relaunched: ${r.reason}\n`)
     }
@@ -302,7 +326,7 @@ async function relaunchForTools(info: SessionInfo): Promise<void> {
     timer = setTimeout(() => resolve(`${info.tmuxName} is being relaunched to load hydra's new tools, and that took longer than ${Math.round(limitMs / 60_000)} minutes. ${NOT_DELIVERED}`), limitMs)
   })
   const run = relaunchInThread(refOf(info), TOOLS_CHANGED, 'tools')
-    .catch((err): Relaunched => ({ ok: false, reason: err instanceof Error ? err.message : String(err) }))
+    .catch((err): Relaunched => ({ ok: false, kind: 'not-started', reason: err instanceof Error ? err.message : String(err) }))
   const settled = Promise.race([run.then(r => heldOutcome(info, r)), late])
   holdThread(info, settled, run.finally(() => clearTimeout(timer)))
   await settled
@@ -314,10 +338,20 @@ async function relaunchForTools(info: SessionInfo): Promise<void> {
 const NOT_DELIVERED = 'This message was not delivered: send it again'
 /** What a message held during the relaunch does: routed again (the session it named runs, the same one or relaunched), or refused with why. */
 function heldOutcome(info: SessionInfo, r: Relaunched): HoldOutcome {
-  if (r.ok || !r.tornDown) return undefined
-  return r.unconnected
-    ? `${info.tmuxName} was relaunched to load hydra's new tools, but its new launch has not connected to hydra. ${NOT_DELIVERED} once it is back`
-    : `${info.tmuxName} was stopped to load hydra's new tools and did not start again: ${r.reason}. ${NOT_DELIVERED} once it is back`
+  if (r.ok) return undefined
+  switch (r.kind) {
+    case 'busy':
+    case 'not-started':
+      return undefined
+    case 'unconnected':
+      return `${info.tmuxName} was relaunched to load hydra's new tools, but its new launch has not connected to hydra. ${NOT_DELIVERED} once it is back`
+    case 'torn-down':
+      return `${info.tmuxName} was stopped to load hydra's new tools and did not start again: ${r.reason}. ${NOT_DELIVERED} once it is back`
+    default: {
+      const _exhaustive: never = r
+      return _exhaustive
+    }
+  }
 }
 
 /** The one log line of a relaunch for the tools; and, when it ended the session and could not start it again, a line in its thread and to its parent. */
@@ -328,20 +362,31 @@ function reportTools(info: SessionInfo, r: Relaunched): void {
     process.stderr.write(`daemon: relaunch: ${info.tmuxName} relaunched as ${r.tmuxName} (${r.method}): ${TOOLS_CHANGED}\n`)
     return
   }
-  if (r.busy) return
+  if (r.kind === 'busy') return
   if (due.delete(info.sessionId)) saveServed(toolsHash())
   process.stderr.write(`daemon: relaunch: ${info.tmuxName} not relaunched: ${r.reason}\n`)
-  // Refused before anything was torn down: it runs on.
-  if (!r.tornDown) return
-  const n = r.dropped ?? 0
-  const lost = n ? ` ${n} message${n === 1 ? '' : 's'} sent to it meanwhile ${n === 1 ? 'was' : 'were'} not delivered${r.unconnected ? ' yet: they will be if it connects' : ''}.` : ''
-  if (r.unconnected) {
-    // Started, not connected: a `resume` now would only answer "still starting up".
-    void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was relaunched to load hydra's new tools, but its new launch has not connected to hydra.${lost} If it has not connected in a few minutes, say \`resume\` here.`)
-    notifyParentOfEnd(info, 'killed by hydra', "relaunched to load hydra's new tools, but its new launch has not connected to hydra")
-    return
+  switch (r.kind) {
+    case 'not-started':
+      return
+    case 'unconnected': {
+      const n = r.waiting
+      const waitingNote = n ? ` ${n} message${n === 1 ? '' : 's'} sent to it meanwhile ${n === 1 ? 'was' : 'were'} not delivered yet: they will be if it connects.` : ''
+      // Started, not connected: a `resume` now would only answer "still starting up".
+      void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was relaunched to load hydra's new tools, but its new launch has not connected to hydra.${waitingNote} If it has not connected in a few minutes, say \`resume\` here.`)
+      notifyParentOfEnd(info, 'killed by hydra', "relaunched to load hydra's new tools, but its new launch has not connected to hydra")
+      return
+    }
+    case 'torn-down': {
+      const n = r.dropped
+      const lost = n ? ` ${n} message${n === 1 ? '' : 's'} sent to it meanwhile ${n === 1 ? 'was' : 'were'} not delivered.` : ''
+      void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was stopped to load hydra's new tools and did not start again: ${r.reason}.${lost} Say \`resume\` here to bring it back.`)
+      refreshSessionVisual(info.threadId, { state: 'crashed' })
+      notifyParentOfEnd(info, 'killed by hydra', `stopped to load hydra's new tools and did not start again: ${r.reason}`)
+      return
+    }
+    default: {
+      const _exhaustive: never = r
+      return _exhaustive
+    }
   }
-  void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was stopped to load hydra's new tools and did not start again: ${r.reason}.${lost} Say \`resume\` here to bring it back.`)
-  refreshSessionVisual(info.threadId, { state: 'crashed' })
-  notifyParentOfEnd(info, 'killed by hydra', `stopped to load hydra's new tools and did not start again: ${r.reason}`)
 }

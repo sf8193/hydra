@@ -396,6 +396,7 @@ describe('reviveThread split regressions', () => {
     try {
       const r = await relaunch.relaunchInThread({ tmuxName: info.tmuxName, sessionId: info.sessionId, threadId: thread.threadId }, 'test', 'now')
       expect(r.ok).toBe(false)
+      expect(r).toMatchObject({ ok: false, kind: 'torn-down', dropped: 0 })
       if (!r.ok) {
         expect(r.reason).toContain(killSessionCommand('rl-unstopped'))
       }

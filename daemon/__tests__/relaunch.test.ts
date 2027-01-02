@@ -203,7 +203,7 @@ describe('a relaunch for the tools', () => {
     _setRecoveryDeps({ tryResume: resumeAs('rl-recheck-2', seen) })
     markDue(s)
     const r = await relaunchInThread({ tmuxName: s.tmuxName, sessionId: s.sessionId, threadId: s.threadId }, 't', 'tools')
-    expect(r).toEqual({ ok: false, reason: 'a wakeup it scheduled is pending', busy: true })
+    expect(r).toEqual({ ok: false, kind: 'busy', reason: 'a wakeup it scheduled is pending' })
     expect(asked).toBe(2)
     expect(registry.get(s.sessionId)).toBe(s)
     expect(seen).toEqual([])
@@ -291,11 +291,11 @@ describe('a relaunch for the tools', () => {
     markDue(s)
     const ref = { tmuxName: s.tmuxName, sessionId: s.sessionId, threadId: s.threadId }
     killsInProgress.add(s.sessionId)
-    try { expect(await relaunchInThread(ref, 't', 'tools')).toEqual({ ok: false, reason: 'it is being killed' }) } finally { killsInProgress.delete(s.sessionId) }
+    try { expect(await relaunchInThread(ref, 't', 'tools')).toEqual({ ok: false, kind: 'not-started', reason: 'it is being killed' }) } finally { killsInProgress.delete(s.sessionId) }
     // A kill that starts while the worktree is settled: the second read of its facts is right before the kill.
     let reads = 0
     wakeups.set(s.sessionId, () => { if (++reads === 2) killsInProgress.add(s.sessionId); return 'none' })
-    try { expect(await relaunchInThread(ref, 't', 'tools')).toEqual({ ok: false, reason: 'it is being killed' }) } finally { killsInProgress.delete(s.sessionId) }
+    try { expect(await relaunchInThread(ref, 't', 'tools')).toEqual({ ok: false, kind: 'not-started', reason: 'it is being killed' }) } finally { killsInProgress.delete(s.sessionId) }
     expect(seen).toEqual([])
     expect(registry.get(s.sessionId)).toBe(s)
   })
@@ -309,20 +309,31 @@ describe('a relaunch for the tools', () => {
     await relaunchWaiting()
     expect(seen[0]).toMatchObject({ ephemeral: true, idleTtlMs: DEFAULT_IDLE_TTL_MS })
   })
-  // Guards: a silent relaunch whose new launch never connected, which nobody heard of.
+  // Guards: a silent relaunch whose new launch never connected, which nobody heard of, and whose queued message stays waiting.
   test('whose new launch never connects is a failure, said in the thread and to the parent', async () => {
     const parent = mk('rl-op')
     const s = mk('rl-orphan', { parentId: parent.sessionId, originType: 'spawn' }); inThread(s)
     const resume = resumeAs('rl-orphan-2', [])
-    _setRecoveryDeps({ tryResume: (async (dead: Record<string, unknown>) => ({ ...(await resume(dead)), bridge: 'orphan' })) as any })
-    markDue(s)
-    await relaunchWaiting()
-    await until(() => sent.length >= 2)
-    const said = sent.find(m => m.to === s.threadId)!.text
-    expect(said).toContain('was relaunched to load hydra\'s new tools, but its new launch has not connected to hydra')
-    expect(said).not.toContain('did not start again')
-    expect(said).toContain('If it has not connected in a few minutes, say `resume` here')
-    expect(sent.find(m => m.to === parent.threadId)!.text).toContain('`rl-orphan` killed by hydra')
+    _setRecoveryDeps({
+      tryResume: (async (dead: Record<string, unknown>) => {
+        await transport.deliver(s.sessionId, note('while-starting'))
+        return { ...(await resume(dead)), bridge: 'orphan' }
+      }) as any,
+    })
+    try {
+      markDue(s)
+      await relaunchWaiting()
+      await until(() => sent.length >= 2)
+      const said = sent.find(m => m.to === s.threadId)!.text
+      expect(said).toContain('was relaunched to load hydra\'s new tools, but its new launch has not connected to hydra')
+      expect(said).toContain('1 message sent to it meanwhile was not delivered yet: they will be if it connects.')
+      expect(said).not.toContain('did not start again')
+      expect(said).toContain('If it has not connected in a few minutes, say `resume` here')
+      expect(transport.messageQueues.get('rl-rl-orphan-2')?.map(m => m.content)).toEqual(['while-starting'])
+      expect(sent.find(m => m.to === parent.threadId)!.text).toContain('`rl-orphan` killed by hydra')
+    } finally {
+      transport.messageQueues.delete('rl-rl-orphan-2')
+    }
   })
   // Guards: the replies a session owed, cleared by the kill before they could move to the new launch (the review of db22327d, ran).
   test('the replies it owes right before the kill are owed by the new launch', async () => {
@@ -373,6 +384,23 @@ describe('a relaunch for the tools', () => {
     await until(() => !heldFor({ threadId: s.threadId }))
     expect(registry.get('rl-rl-slow-2')).toBeDefined()
   })
+  // Guards: a saveServed write failure (e.g. ENOSPC) after a silent resume skipping holdsUntold on the new session.
+  test('a saveServed error after resume still marks holdsUntold on a session with active holds', async () => {
+    const { spyOn } = await import('bun:test')
+    const atomicWrite = await import('../../infra/atomic-write.js')
+    const s = mk('rl-hold-err'); inThread(s)
+    threadRegistry.get(s.threadId)!.holds = [{ id: 'h-1', dont: 'wait', until: 'done', by: 'you', setAt: 1, setBy: 'rl-hold-err' }]
+    _setRecoveryDeps({ tryResume: resumeAs('rl-hold-err-2', []) })
+    markDue(s)
+    const spy = spyOn(atomicWrite, 'atomicWriteFileSync').mockImplementationOnce(() => { throw new Error('ENOSPC') })
+    try {
+      const r = await relaunchInThread({ tmuxName: s.tmuxName, sessionId: s.sessionId, threadId: s.threadId }, 't', 'tools')
+      expect(r.ok).toBe(true)
+      expect(registry.get('rl-rl-hold-err-2')?.holdsUntold).toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })
 
 describe('a pending ScheduleWakeup, read from a Claude transcript', () => {
@@ -415,7 +443,7 @@ describe('a relaunch asked for', () => {
     expect(sent.filter(m => m.to === parent.threadId).map(m => m.text)[0]).toContain('`rl-kid` killed by hydra — _relaunched by the operator (hydra relaunch)_')
   })
   test('of a session that left its thread does nothing', async () => {
-    expect(await relaunchInThread({ tmuxName: 'x', sessionId: 'no-such', threadId: 'no-thread' }, 'r', 'quiet')).toEqual({ ok: false, reason: 'the session was no longer in its thread' })
+    expect(await relaunchInThread({ tmuxName: 'x', sessionId: 'no-such', threadId: 'no-thread' }, 'r', 'quiet')).toEqual({ ok: false, kind: 'not-started', reason: 'the session was no longer in its thread' })
   })
   // Guards: reportTools keeping its single thread line (with dropped count) and not double-posting on UnconfirmedStopError.
   test('whose new launch throws UnconfirmedStopError posts one reportTools thread line, notifies parent, skips duplicate DM, and clears due', async () => {
