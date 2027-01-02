@@ -342,6 +342,12 @@ export function sessionEmoji(name: string): string {
   return SESSION_CATALOG.find(s => s.name === name)?.emoji ?? '🔹'
 }
 
+/** `save`, once for all the calls made within `ms` of the first. */
+function debounced(save: () => void): (ms?: number) => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return (ms = 2000) => { timer ??= setTimeout(() => { timer = undefined; save() }, ms) }
+}
+
 // ---------------------------------------------------------------------------
 // SessionRegistry — owns sessions + threadToSession Maps
 // ---------------------------------------------------------------------------
@@ -423,15 +429,7 @@ export class SessionRegistry {
   }
 
   onPersist: (() => void) | null = null
-  private _debouncedTimer: ReturnType<typeof setTimeout> | null = null
-
-  debouncedPersist(ms = 2000): void {
-    if (this._debouncedTimer) return
-    this._debouncedTimer = setTimeout(() => {
-      this._debouncedTimer = null
-      this.persist()
-    }, ms)
-  }
+  readonly debouncedPersist = debounced(() => this.persist())
 
   /** Drop a URL from every session's artifact list (a merged or closed PR is no longer a deliverable); persists only when something changed. */
   dropArtifact(url: string): void {
@@ -642,6 +640,7 @@ export function reattachAdapters(resolve: (provider: ProviderId) => EngineAdapte
 export class ThreadRegistry {
   readonly threads = new Map<string, ThreadMetadata>()
   private readonly threadsFile: string
+  readonly debouncedPersist = debounced(() => this.persist())
 
   constructor() {
     this.threadsFile = join(STATE_DIR, 'threads.json')

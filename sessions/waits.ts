@@ -30,7 +30,7 @@ export function noteWoken(threadId: string, at: number): boolean {
   const thread = threadRegistry.get(threadId)
   if (!thread?.waits?.length) return false
   thread.waits = thread.waits.map(w => ({ ...w, wokenAt: at }))
-  threadRegistry.persist()
+  threadRegistry.debouncedPersist()
   return true
 }
 

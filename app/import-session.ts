@@ -16,7 +16,7 @@ import { transcriptPathFor } from '../infra/usage.js'
 import { modelRefusal, resolveSpawnTarget } from '../shared/constants.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { MAX_HOLDS_PER_THREAD, sanitizeStoredHolds } from '../shared/holds.js'
-import { formatItemsNotice, sanitizeStoredItems } from '../shared/items.js'
+import { formatItemsNotice, MAX_OPEN_ITEMS, openItems, sanitizeStoredItems } from '../shared/items.js'
 import { isGroup } from '../shared/session-group.js'
 import { renderedNameProblem } from '../shared/session-name.js'
 import { buildMovedNotice } from '../shared/prompts/session.js'
@@ -73,6 +73,7 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
   if (checkedHolds.holds && checkedHolds.holds.length > MAX_HOLDS_PER_THREAD) return fail(`too many holds (max ${MAX_HOLDS_PER_THREAD})`)
   if (badWaits.length) return fail(`invalid waits: ${badWaits.join('; ')}`)
   if (badItems.length) return fail(`invalid items: ${badItems.join('; ')}`)
+  if (openItems(items).length > MAX_OPEN_ITEMS) return fail(`too many open items (max ${MAX_OPEN_ITEMS})`)
   if (waits.length > MAX_WAITS_PER_THREAD) return fail(`too many waits (max ${MAX_WAITS_PER_THREAD})`)
 
   const check = checkIdempotency(idempotencyKey)

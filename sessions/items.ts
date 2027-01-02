@@ -78,8 +78,8 @@ export function applySessionItems(
   const now = progressField(nowText) || undefined
   const nowChanged = now !== info.now
   if (nowChanged) { info.now = now; info.nowSeen = now ? at : undefined; registry.debouncedPersist() }
-  if (deltas.length) { info.itemsSaidAt = at; registry.debouncedPersist() }
   const { mergeAsksToRefresh, ...applied } = applyItemDelta(store.items, deltas, { ...context, now: at, ownThreadId: info.threadId, resolveChild: name => resolveChild(info, name), mintAskId: askMinter(), isMergedPr })
+  if (applied.accepted) { info.itemsSaidAt = at; registry.debouncedPersist() }
   if (applied.changed) write(store, applied.items, applied.ended)
   else if (nowChanged) emit('items:changed', { ...placeOf(store), was: store.items })
   if (mergeAsksToRefresh.length) emit('items:merge-asked', { ...placeOf(store), asks: mergeAsksToRefresh })

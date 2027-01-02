@@ -1,5 +1,5 @@
 // What the surfaces other than the page read of a session that speaks by items, and that one with `progress` alone reads as before.
-import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, expect, jest, setSystemTime, spyOn, test } from 'bun:test'
 import { readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { isSessionComplete } from '../../app/auto-handoff.js'
@@ -27,6 +27,7 @@ import { killsInProgress } from '../../sessions/kills.js'
 import { countDelivery } from '../../sessions/message-tally.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
 import { discord } from '../../shared/gateways/discord.js'
+import { MAX_OPEN_ITEMS } from '../../shared/items.js'
 import type { ProgressEntry } from '../../shared/progress-log.js'
 import { sanitizeStoredWaits } from '../../shared/waits.js'
 import { fakeAdapter } from './test-harness.js'
@@ -274,6 +275,46 @@ test('a session that speaks by items is complete only with nothing now, nothing 
   setSystemTime(NOW + 10); say(s, null, done); expect(isSessionComplete(s)).toBe(true)   // its word, though nothing of it changed
   setSystemTime(NOW)
   s.progress = { inFlight: '', next: '', needsYou: ['Pay it?'], at: NOW }; expect(isSessionComplete(s)).toBe(false)
+})
+
+// Guards: an old overview item that an item closed or took over keeping the session on "needs you", and never complete.
+test('an old `progress` item that an item closed or took over asks nothing of the operator any more', async () => {
+  const s = session('a', { progress: { inFlight: '', next: '', needsYou: [], at: 1, overview: { at: 1, items: [{ key: 'wire', move: 'stale', holder: 'you', seen: 1 }] } } })
+  const state = async () => (await board()).sessions.find(r => r.name === 'a')!.status.state
+  expect(await state()).toBe('needs_you')
+  say(s, null, { key: 'Wire', on: 'me', phase: 'complete' })
+  expect([await state(), isSessionComplete(s)]).toEqual(['idle', true])
+  say(s, null, { key: 'Wire', on: 'done' })
+  expect([await state(), isSessionComplete(s)]).toEqual(['idle', true])
+  s.progress!.overview!.items[0]!.seen = NOW + 1   // asked since
+  expect([await state(), isSessionComplete(s)]).toEqual(['needs_you', false])
+})
+
+// Guards: a session taken for done after new work, on a list of which nothing was stored.
+test('only a list something was taken of counts as the session\'s word on its items', () => {
+  const s = session('a'), full = Array.from({ length: MAX_OPEN_ITEMS }, (_, n) => ({ key: `k${n}`, on: 'me', phase: 'complete' }))
+  say(s, null, ...full)
+  s.lastWorkAt = NOW + 1; setSystemTime(NOW + 10)
+  say(s, null, { on: 'me' }, { key: 'over', on: 'me' })
+  expect([s.itemsSaidAt, isSessionComplete(s)]).toEqual([NOW, false])
+  say(s, null, { on: 'me' }, full[0])
+  expect([s.itemsSaidAt, isSessionComplete(s)]).toEqual([NOW + 10, true])
+  setSystemTime(NOW + 20); say(s, null, { key: 'k0', on: 'done' })
+  expect(s.itemsSaidAt).toBe(NOW + 20)
+})
+
+// Guards: each message to a waiting session holding its delivery up on a write of all threads.
+test('a message to a waiting session is delivered before its thread is written, which follows', () => {
+  const s = session('a'); threadRegistry.get('t-a')!.waits = [{ id: 'w', at: NOW + 60_000, why: 'x', setAt: 1, setBy: 'a' }]
+  const now = spyOn(threadRegistry, 'persist').mockImplementation(() => {})
+  jest.useFakeTimers()
+  try {
+    countDelivery({ type: 'notification', content: 'hi', meta: { user_id: 'u' } }, s)
+    countDelivery({ type: 'notification', content: 'hi', meta: { user_id: 'u' } }, s)
+    expect(now).not.toHaveBeenCalled()
+    jest.advanceTimersByTime(2000)
+    expect(now).toHaveBeenCalledTimes(1)
+  } finally { jest.useRealTimers(); now.mockRestore() }
 })
 
 // Guards: a woken time kept only on `progress`, lost on a restart, or set on a host's wait by a message to its guest.

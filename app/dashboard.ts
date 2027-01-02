@@ -20,7 +20,7 @@ import { cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, h
 import type { Asked } from '../infra/decision-log.js'
 import { readCards } from './open-cards.js'
 import { effectiveTurnOf, lenderOf, progressOf } from './turn.js'
-import { boardNow, endedAsks, firstAsk, heldLive, runs, saidOf } from './thread-board.js'
+import { boardNow, endedAsks, firstAsk, heldLive, runs, saidOf, withoutReplaced } from './thread-board.js'
 import type { ProjectedBoard } from '../shared/project-board.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
@@ -129,7 +129,7 @@ function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionTy
  *  one reading of both, so a row's status and its cards cannot disagree, and the cards are looked up once. */
 const cardsAndWaits = (cards: CardsByThread, s: SessionInfo, items: ProjectedBoard): { own: readonly Asked[]; waits: boolean } => {
   const own = cardsOf(cards, s)
-  return { own, waits: needsOperator(s, own) || !!firstAsk(s, items) }
+  return { own, waits: needsOperator(withoutReplaced(s), own) || !!firstAsk(s, items) }
 }
 const askedAbove = (s: SessionInfo, items: ProjectedBoard): { askedAbove?: true } => firstAsk(s, items) && !youKeys(saidOf(s, items)?.overview).length ? { askedAbove: true } : {}
 

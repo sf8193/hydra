@@ -66,6 +66,9 @@ export const sentBy = (progress: FeedState | undefined, threadId: string, items:
   return progress || lines.length ? withLines(progress ?? { next: '' }, lines, items ?? []) : undefined
 }
 
+/** The session with its `progress` rid of each item its own items ended or took the place of: what that one still asks. What the items ask is `firstAsk`. */
+export const withoutReplaced = (info: SessionInfo): SessionInfo => ({ ...info, progress: info.progress && withLines(info.progress, [], sessionItemsOf(info)) })
+
 /** What waits on the operator in items nobody running has on a row: each thread's, as the session that ended there asked it. */
 export function endedAsks(board: ProjectedBoard, live: (s: SessionInfo) => boolean): { sessionId: string; name: string; url: string; openLines: false; progress: SessionProgress }[] {
   const left = board.onYou.filter(l => { const s = registry.get(l.sessionId ?? ''); return !s || !live(s) })

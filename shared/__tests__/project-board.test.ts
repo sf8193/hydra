@@ -83,6 +83,15 @@ test('an item that follows an ended thread stays, and says so; a successor there
   expect([next.childChip!.name, next.note]).toEqual(['kid2', undefined])
 })
 
+// Guards: a crashed child, whose items stay open, drawn as if it still worked on them; a live session that has the step called ended.
+test('an item that follows a crashed child with an open item of its key says the child ended; a live holder past it does not', () => {
+  const people = [member('pm'), member('kid', 'pm', { live: false }), member('peer')], follows = (its: ItemHolder) => board({ pm: [item('API', on('kid'))], kid: [item('API', its)] }, people)
+  expect(follows(me).onMe).toMatchObject([{ key: 'API', childChip: { name: 'kid' }, note: 'ended' }])
+  expect(follows(ask()).onYou).toMatchObject([{ key: 'API', childChip: { name: 'kid' }, note: 'ended' }])
+  const held = follows({ kind: 'outside', name: 'peer' }).onMe[0]!
+  expect([held.childChip!.name, held.note]).toEqual(['peer', undefined])
+})
+
 // Guards: a running session in the middle of a chain called ended, or named for a step that another one has.
 test('down a chain the chip and its note are of the session at the end of it', () => {
   const people = [member('a'), member('b', 'a')]

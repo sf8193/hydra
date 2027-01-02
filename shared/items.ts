@@ -65,7 +65,7 @@ export type DeltaContext = {
 } & Pick<AskMeta, 'contextMsgId' | 'contextMsgUrl'>
 
 /** `ended`: what nothing waits on any more, as it ended: items closed, and asks that another ask or holder took the place of (`withdrawn`). */
-export type AppliedItemDelta = { items: ThreadItem[]; ended: ClosedItem[]; mergeAsksToRefresh: MergeAskRef[]; notes: string[]; changed: boolean }
+export type AppliedItemDelta = { items: ThreadItem[]; ended: ClosedItem[]; mergeAsksToRefresh: MergeAskRef[]; notes: string[]; changed: boolean; /** Whether any of the list was taken, be it as what is there already: not when each was malformed or over the cap. */ accepted: boolean }
 
 /** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
 export const readsAsChoice = (text: string): boolean => /\?|\bwhether\b|\bdefault:|\bor\b/i.test(text.replace(/https?:\/\/\S+/gi, ''))
@@ -170,6 +170,7 @@ export function applyItemDelta(existing: readonly ThreadItem[], deltas: readonly
   const byKey = new Map(existing.map(i => [i.normKey, i]))
   const notes: string[] = [], ended: ClosedItem[] = []
   const sent = new Set<string>()
+  let accepted = false
   for (const raw of deltas) {
     const d = readDelta(raw)
     if ('why' in d) { notes.push(`item skipped: ${d.why}`); continue }
@@ -177,11 +178,12 @@ export function applyItemDelta(existing: readonly ThreadItem[], deltas: readonly
     const was = byKey.get(norm)
     if (d.on.toLowerCase() === 'done') {
       if (was && was.life.state !== 'closed') { const done = closeItem(was, 'done', ctx.now); byKey.set(norm, done); ended.push(done) }
+      accepted = true
       continue
     }
     const next = nextItem(was, d, byKey.values(), ctx, notes)
     sent.add(norm)
-    if (!next) continue
+    if (!next) { accepted = true; continue }
     const open = openItems([...byKey.values()])
     if (!(was && isOpen(was)) && open.length >= MAX_OPEN_ITEMS) {
       notes.push(`"${d.key}" NOT stored: ${MAX_OPEN_ITEMS} items are open; close one with on: "done" first (${open.map(i => i.key).join(', ')})`)
@@ -189,6 +191,7 @@ export function applyItemDelta(existing: readonly ThreadItem[], deltas: readonly
     }
     if (was && isOpen(was) && was.on.kind === 'operator' && !(next.on.kind === 'operator' && next.on.askId === was.on.askId)) ended.push(closeItem(was, 'withdrawn', ctx.now))
     byKey.set(norm, next)
+    accepted = true
   }
   const items = pruneTombstones([...byKey.values()], ctx.now)
   // An item made and ended in this one list was never stored open, so nobody is told it ended.
@@ -197,7 +200,7 @@ export function applyItemDelta(existing: readonly ThreadItem[], deltas: readonly
   return {
     items, ended: ended.filter(i => stored.has(idOf(i))), notes,
     mergeAsksToRefresh: items.flatMap(i => sent.has(i.normKey) && isOpen(i) && i.on.kind === 'operator' && i.on.ask === 'merge' && i.on.askedSha === null ? [{ askId: i.on.askId, rev: i.rev, prUrl: i.on.prUrl }] : []),
-    changed: items.length !== existing.length || items.some((i, n) => i !== existing[n]),
+    accepted, changed: items.length !== existing.length || items.some((i, n) => i !== existing[n]),
   }
 }
 

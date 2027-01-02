@@ -13,7 +13,7 @@ import { getIdempotencyEntry } from '../../infra/idempotency.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { removeSpecialist, setSpecialist } from '../../sessions/specialists.js'
 import { on } from '../../infra/event-bus.js'
-import type { ThreadItem } from '../../shared/items.js'
+import { MAX_OPEN_ITEMS, type ThreadItem } from '../../shared/items.js'
 import { MAX_WAITS_PER_THREAD } from '../../shared/waits.js'
 import { EX_ALREADY_THERE, type CLIImportParams, type CLIRequestFor } from '../../shared/cli-protocol.js'
 import type { SpawnOpts } from '../../sessions/registry.js'
@@ -22,6 +22,7 @@ import './arm-gate.js'
 bindCliIdempotency()
 
 const UUID = '11111111-2222-3333-4444-555555555555'
+const openItems = (n: number): ThreadItem[] => Array.from({ length: n }, (_, i) => ({ key: `k${i}`, normKey: `k${i}`, on: { kind: 'me' }, text: '', rev: 1, createdAt: 1, updatedAt: 1, life: { state: 'open' } }))
 let tmux: FakeTmux, cwd: string, seq = 0, sends: any[] = [], restore: Array<() => void> = []
 
 beforeEach(() => {
@@ -80,6 +81,7 @@ describe('import', () => {
       ['invalid holds', request({ holds: [{ id: 'h-1', dont: '', until: 'u', by: 'you', setAt: 1, setBy: 's' }] })],
       ['invalid waits', request({ waits: [{ id: 'w-1' } as never] })],
       ['too many waits', request({ waits: Array.from({ length: MAX_WAITS_PER_THREAD + 1 }, (_, i) => ({ id: `w-${i}`, at: 1, why: 'x', setAt: 1, setBy: 's' })) })],
+      ['too many open items', request({ items: openItems(MAX_OPEN_ITEMS + 1) })],
     ]
     for (const [error, req] of cases) {
       const res = await handleImport(req, deps)

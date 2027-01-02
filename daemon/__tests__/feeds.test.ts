@@ -7,6 +7,7 @@ import { gateway } from '../../infra/config.js'
 import { _resetForTesting as resetBus } from '../../infra/event-bus.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { killSession } from '../../app/session-lifecycle.js'
+import { applySessionItems } from '../../sessions/items.js'
 import { ENDED_PROGRESS_MS } from '../../sessions/ended-progress.js'
 import { markDead, registry, threadRegistry, ThreadRegistry } from '../../sessions/registry.js'
 import type { Feed } from '../../shared/feed.js'
@@ -335,6 +336,20 @@ describe('the next session in a thread is compared with the last one', () => {
     await end(first)
     turnOnly(start(), { overview: null })
     expect((await posted()).filter(l => l.includes('→ removed'))).toHaveLength(2)
+  })
+
+  // Guards: an open item posted as new, or a stale one of its key as removed, because the thread's last session also left items in its `progress`.
+  test('an item open before the successor first speaks of its overview is not new, with its window open already or not', async () => {
+    for (const open of [false, true]) {
+      await end(first)
+      const kid = start()
+      applySessionItems(kid, null, [{ key: 'T-9', on: 'me', text: 'thread item' }, { key: 'B-2', on: 'you', ask: 'do' }]); await posted()
+      if (open) turnOnly(kid)
+      say(kid, 'me', two)
+      expect(await posted()).toEqual([])
+      applySessionItems(kid, null, [{ key: 'T-9', on: 'done' }, { key: 'B-2', on: 'done' }]); await posted()
+      first = kid
+    }
   })
 
   test('the saved items are used once: cleared and sent again, they are new', async () => {

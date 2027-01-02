@@ -117,7 +117,10 @@ async function post(w: Window): Promise<void> {
 function noteProgress(info: SessionInfo, was: FeedState | undefined, items: FeedState['overview']): void {
   if (!Object.keys(currentHydraConfig().feeds ?? {}).length) return
   const w: Window = open.get(info.sessionId) ?? { info, was, timer: setTimeout(() => void post(w), FEED_WINDOW_MS) }
-  if (items) w.was = { next: '', ...w.was, overview: items }
+  if (items) {
+    const had = w.was?.overview?.items ?? [], keys = new Set(had.map(i => i.key.toLowerCase()))
+    w.was = { next: '', ...w.was, overview: { items: [...had, ...items.items.filter(i => !keys.has(i.key.toLowerCase()))] } }
+  }
   open.set(info.sessionId, w)
 }
 
