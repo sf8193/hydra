@@ -315,6 +315,8 @@ test('only a list something was taken of counts as the session\'s word on its it
   expect([s.itemsSaidAt, isSessionComplete(s)]).toEqual([NOW + 10, true])
   setSystemTime(NOW + 20); say(s, null, { key: 'k0', on: 'done' })
   expect(s.itemsSaidAt).toBe(NOW + 20)
+  setSystemTime(NOW + 30); say(s, null, { key: 'k0', on: 'done' })   // said again
+  expect(s.itemsSaidAt).toBe(NOW + 30)
 })
 
 // Guards: each message to a waiting session holding its delivery up on a write of all threads.

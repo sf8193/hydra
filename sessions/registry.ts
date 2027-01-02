@@ -345,7 +345,7 @@ export function sessionEmoji(name: string): string {
 /** `save`, once for all the calls made within `ms` of the first. */
 function debounced(save: () => void): (ms?: number) => void {
   let timer: ReturnType<typeof setTimeout> | undefined
-  return (ms = 2000) => { timer ??= setTimeout(() => { timer = undefined; save() }, ms) }
+  return (ms = 2000) => { timer ??= setTimeout(() => { timer = undefined; save() }, ms).unref() }
 }
 
 // ---------------------------------------------------------------------------

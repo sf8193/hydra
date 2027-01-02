@@ -96,7 +96,7 @@ type SessionRow = {
   now: number
 }
 
-/** A session's status, given whether something waits on the operator (needsOperator, read with its thread's decision cards). */
+/** A session's status, given whether something waits on the operator (waitsOnOperator, read with its thread's decision cards). */
 type Probe = (s: SessionInfo, waitsOnOperator: boolean) => Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }>
 
 function outOfUsage(s: SessionInfo): boolean {
@@ -136,7 +136,7 @@ const askedAbove = (s: SessionInfo, items: ProjectedBoard): { askedAbove?: true 
 /** The status of a connected session whose stuck dialog a probe already confirmed (a login, a limit, a plan, a dialog): the one status hydra holds without reading the screen again. */
 const confirmedStatus = (s: SessionInfo): HomeStatus | undefined => transport.has(s.sessionId) ? confirmedStuckState(s.tmuxName)?.kind : undefined
 
-/** Whether the operator holds this session's turn as far as hydra knows without a probe: what its progress or a decision card in its thread says (`needsOperator`) or the turn the board would read it at (effectiveTurnOf, at the status a confirmed dialog gives). The past-cap read takes exactly these, so the cap never hides a need. */
+/** Whether the operator holds this session's turn as far as hydra knows without a probe: what its progress or a decision card in its thread says (`waitsOnOperator`) or the turn the board would read it at (effectiveTurnOf, at the status a confirmed dialog gives). The past-cap read takes exactly these, so the cap never hides a need. */
 const holdsOperatorTurn = (cards: CardsByThread, s: SessionInfo, items: ProjectedBoard): boolean => cardsAndWaits(cards, s, items).waits || youKeys(saidOf(s, items)?.overview).length > 0 || effectiveTurnOf(s, confirmedStatus(s)).holder === 'you'
 
 /** Trouble hydra holds without a probe of the screen: the session has no bridge (Disconnected), a stuck dialog was already confirmed, or its engine said it is out of usage. */
@@ -357,7 +357,7 @@ const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActiv
 /**
  * Every row with the turns of the sessions under it beside it (`turns`, turnsUnder), for an overview item that names one as its builder and follows it
  * to follow (itemsFollowing); and `turnCarried` on a session whose turn some item took, so a status or declared "you" of it that the item says is counted
- * and listed once, as that item. A row's own status stays what needsOperator says of its items as stored: an item that follows a builder is not read there.
+ * and listed once, as that item. A row's own status stays what waitsOnOperator says of its items as stored: an item that follows a builder is not read there.
  */
 function withBuilderTurns(rows: SessionRow[]): SessionRow[] {
   if (!rows.some(r => r.progress?.overview?.items.some(i => i.builder && !i.notStarted))) return rows
