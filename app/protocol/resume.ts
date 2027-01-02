@@ -32,7 +32,7 @@ const RECONNECT_WINDOW_MS = 30_000
 const PROTOCOLS: Record<string, Protocol> = Object.fromEntries([reviewProto, spikeProto].map(p => [p.name, p]))
 
 /** What a participant's session is at boot: running (re-attach it), or gone (resume it from its Claude session id, if the file has one). */
-export type GuestState = { role: string; sessionId: string; claudeSessionId?: string; host?: HostName; running: boolean }
+export type GuestState = { role: string; sessionId: string; claudeSessionId?: string; host: HostName; running: boolean }
 
 export type ResumePlan =
   | { kind: 'resume'; proto: Protocol; guests: GuestState[] }
@@ -123,8 +123,8 @@ async function resumeRun(rec: RunRecord): Promise<void> {
   const plan = planResume(rec)
   if (plan.kind === 'end') return endRun(rec, plan.why)
   const { proto, guests } = plan
-  const waitingGuest = guests.find(g => !g.running && g.host && g.host !== hosts.localName && !hostReadable(hosts.of({ host: g.host })))
-  if (waitingGuest?.host) {
+  const waitingGuest = guests.find(g => !g.running && g.host !== hosts.localName && !hostReadable(hosts.of({ host: g.host })))
+  if (waitingGuest) {
     // Its sessions stay the run's while it waits, the gone ones too: nothing reaps, relaunches or disowns them.
     for (const p of rec.participants) sessionToRun.set(p.sessionId, rec.id)
     waitingRuns.set(rec.id, { rec, host: waitingGuest.host })

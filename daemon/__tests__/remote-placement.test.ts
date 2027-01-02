@@ -1,7 +1,7 @@
 // Step 4 regression tests: fast remote bridge race, confined placement, critic co-location,
 // host persistence (history / predecessor / protocol runs), remote fork tasks, remote worktree
 // path normalization, deferred remote guest kills, and host-scoped boot recovery.
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import { EventEmitter } from 'events'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -11,12 +11,13 @@ import { __test as bridgeServerTest } from '../../app/bridge-server.js'
 import { drainPendingRemoteGuestKills, observeHosts, setHostRecoveryHandler, stopHosts } from '../../app/host-fleet.js'
 import { predecessorOf } from '../../app/lifecycle/channel.js'
 import { recordAndAnnounceSpawn } from '../../app/lifecycle/spawn-stages.js'
-import { prepareSpawnWorkspace } from '../../app/lifecycle/spawn-workspace.js'
+import { prepareSpawnWorkspace, type WorkspaceParams } from '../../app/lifecycle/spawn-workspace.js'
 import { choosePlacement, hostForSpawn, PENDING_SPAWN_MB } from '../../app/placement.js'
 import { snapshotRun } from '../../app/protocol/persist.js'
 import { resumeRuns, resumeWaitingRunsForHost } from '../../app/protocol/resume.js'
 import { spawnRole } from '../../app/protocol/spawn-role.js'
 import { runnerLifecycle, runs, sessionToRun, threadToRun, waitingRuns, type ProtocolRun } from '../../app/protocol/state.js'
+import { onRunDisconnect, type resumeParticipant } from '../../app/protocol/transitions.js'
 import { _resetRecoveryDeps, _setRecoveryDeps, autoRecoverAfterBoot, autoRecoverHost, bootHandledHosts } from '../../app/recovery.js'
 import { sessionsUsing, worktreeSuccession } from '../../app/session-worktrees.js'
 import { forkDeps, forkFrom } from '../../app/web-fork.js'
@@ -39,6 +40,13 @@ import './arm-gate.js'
 
 const MINI = 'mini-s4' as HostName
 const OTHER = 'mini-s4b' as HostName
+
+// Checked by tsc: a caller that could leave `host` out would start a remote session on this machine without a word.
+const _HOST_REQUIRED: [
+  {} extends Pick<WorkspaceParams, 'host'> ? false : true,
+  Parameters<typeof resumeParticipant>['length'] extends 5 ? true : false,
+] = [true, true]
+void _HOST_REQUIRED
 
 function fakeConn(sourceHost: HostName): BridgeConn {
   const ee = new EventEmitter()
@@ -289,6 +297,18 @@ describe('Step 4: host persistence & critic co-location', () => {
         hosts.configure([{ name: MINI, bridgeEndpoint: '/s', view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 4096 }), cachedSnapshot: () => undefined } as unknown as DeclaredHost])
         await resumeWaitingRunsForHost(MINI)
         expect(spawned[0]?.host).toBe(MINI)
+
+        // It dies again mid-run, and its record is gone before the resume timer fires: still back on MINI, not here.
+        spawned.length = 0
+        registry.get(guestId)!.claudeSessionId = 'cl-critic-1'
+        jest.useFakeTimers()
+        try {
+          onRunDisconnect(guestId)
+          registry.delete(guestId)
+          jest.advanceTimersByTime(3_000)
+        } finally { jest.useRealTimers() }
+        expect(spawned).toMatchObject([{ host: MINI, resumeFrom: 'cl-critic-1' }])
+        await Bun.sleep(0)   // the resume settles before the run is taken apart below
 
         // The operator can cancel one that waits: the thread is free again, and the host's return starts nothing.
         const resumedRun = runs.get(runId)!

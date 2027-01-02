@@ -24,7 +24,7 @@ export type WorkspaceParams = {
   worktreeTarget?: string
   reuseWorktree?: SessionWorktree
   initialLaunchCwd?: string
-  host?: HostName
+  host: HostName
   restrictedPolicy?: RestrictedPolicy
   writeConfinedPolicy?: WriteConfinedPolicy
   opts: SpawnOpts | undefined
@@ -40,8 +40,7 @@ export type ValidatedWorkspace = {
 
 /** Read-only Stage-3 validation: runs before any attachment upload, dead-occupant kill, or worktree creation. */
 export async function validatePolicyWorkspace(params: WorkspaceParams): Promise<ValidatedWorkspace> {
-  const { threadId, sessionName, continuing, worktreeTarget, reuseWorktree, restrictedPolicy, writeConfinedPolicy } = params
-  const host = params.host ?? hosts.localName
+  const { threadId, sessionName, continuing, worktreeTarget, reuseWorktree, host, restrictedPolicy, writeConfinedPolicy } = params
   const isLocal = host === hosts.localName
   const spawnCwd = process.env.SPAWN_CWD ?? ''
   if (isLocal && !spawnCwd) throw new Error('SPAWN_CWD env var is required -- set it to the working directory for spawned sessions')

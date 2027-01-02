@@ -62,7 +62,7 @@ describe('parseToolCall', () => {
     expect(Object.keys(validByTool).sort()).toEqual(UNIVERSAL_TOOLS.map(t => t.name).sort())
 
     for (const [name, args] of Object.entries(validByTool)) {
-      expect(parseToolCall(name, { ...args, extraDropped: 'x' }), name).toEqual({
+      expect(parseToolCall(name, args), name).toEqual({
         ok: true,
         call: { name, args },
       } as any)
@@ -114,7 +114,7 @@ describe('parseToolCall', () => {
     })
   })
 
-  test('supports boolean|number read_thread on spawn_session and strips unknown keys', () => {
+  test('supports boolean|number read_thread on spawn_session', () => {
     expect(parseToolCall('spawn_session', { topic: 't', read_thread: true })).toEqual({
       ok: true,
       call: { name: 'spawn_session', args: { topic: 't', read_thread: true } },
@@ -130,6 +130,20 @@ describe('parseToolCall', () => {
     expect(parseToolCall('spawn_session', { topic: 't', read_thread: Number.NaN })).toEqual({
       ok: false,
       error: 'invalid argument "read_thread": expected boolean|number',
+    })
+  })
+
+  // Guards: a typo or an old field name dropped without a word, so the call did something other than what was asked.
+  test('every tool refuses an argument it does not take, null too, and names it; an undefined key is not one', () => {
+    for (const { name } of UNIVERSAL_TOOLS) {
+      const parsed = parseToolCall(name, { bogus: 'x' })
+      expect(parsed.ok ? '' : parsed.error, name).toStartWith(`unknown argument "bogus" for ${name}; expected: `)
+    }
+    expect(parseToolCall('unwatch_pr', { pr_url: 'u', bogus: null }).ok).toBe(false)
+    expect(parseToolCall('unwatch_pr', { pr_url: 'u', bogus: undefined })).toEqual({ ok: true, call: { name: 'unwatch_pr', args: { pr_url: 'u' } } })
+    expect(parseToolCall('react', { chat_id: 'c1', messageId: 'm1', toString: 'x' })).toEqual({
+      ok: false,
+      error: 'unknown arguments "messageId", "toString" for react; expected: chat_id, message_id, emoji, remove',
     })
   })
 
@@ -190,6 +204,10 @@ describe('currentArgNames', () => {
     expect(currentArgNames('fetch_messages', { channel: 'c1', limit: 5 })).toEqual({ chat_id: 'c1', limit: 5 })
     expect(currentArgNames('fetch_messages', { chat_id: 'new', channel: 'old' })).toEqual({ chat_id: 'new' })
     expect(currentArgNames('fetch_messages', { chat_id: null, channel: 'old' })).toEqual({ chat_id: 'old' })
+  })
+  test('an old name parses once it is read as the current one, and is refused if it is not', () => {
+    expect(parseToolCall('fetch_messages', currentArgNames('fetch_messages', { channel: 'c1' }))).toEqual({ ok: true, call: { name: 'fetch_messages', args: { chat_id: 'c1' } } })
+    expect(parseToolCall('fetch_messages', { chat_id: 'c1', channel: 'c1' }).ok).toBe(false)
   })
   test('tells onRenamed each old name that was sent, and nothing when none was', () => {
     const seen: string[] = []
