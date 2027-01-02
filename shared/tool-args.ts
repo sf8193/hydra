@@ -547,6 +547,12 @@ export function parseToolCall(name: string, rawArgs: Record<string, unknown>): P
   }
   const toolName = name as ToolName
   const spec = TOOL_ARG_SPECS[toolName] as Record<string, FieldRule>
+  // A null is refused too: the caller sent it. `undefined` is an optional key an object spread carried, never sent over JSON.
+  const unknown = Object.keys(rawArgs).filter(key => rawArgs[key] !== undefined && !Object.hasOwn(spec, key))
+  if (unknown.length) {
+    const allowed = Object.keys(spec).join(', ')
+    return { ok: false, error: `unknown argument${unknown.length > 1 ? 's' : ''} ${unknown.map(key => JSON.stringify(key)).join(', ')} for ${toolName}; expected: ${allowed}` }
+  }
   const out: Record<string, unknown> = {}
 
   for (const [key, rule] of Object.entries(spec)) {

@@ -10,6 +10,7 @@ import { killSession } from '../../app/session-lifecycle.js'
 import { adoptWorktree, keptFor, worktreeRows } from '../../app/session-worktrees.js'
 import { handoffSpawnOpts } from '../../app/session-lifecycle.js'
 import { prepareSpawnWorkspace } from '../../app/lifecycle/spawn-workspace.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 import { createWorktree } from '../../infra/worktree-manager.js'
 import { noteDeclaredRestrictions } from '../../sessions/tool-surface.js'
 import { registry, type SessionInfo, type SessionWorktree } from '../../sessions/registry.js'
@@ -175,7 +176,7 @@ describe('the session that took the worktree over', () => {
   const workspace = async (p: Partial<Parameters<typeof prepareSpawnWorkspace>[0]>) => {
     const was = process.env.SPAWN_CWD
     process.env.SPAWN_CWD = root
-    try { return await prepareSpawnWorkspace({ threadId: 't', tmuxName: 'heir', sessionName: 'heir', continuing: false, opts: undefined, ...p }) }
+    try { return await prepareSpawnWorkspace({ host: LOCAL_HOST, threadId: 't', tmuxName: 'heir', sessionName: 'heir', continuing: false, opts: undefined, ...p }) }
     finally { if (was === undefined) delete process.env.SPAWN_CWD; else process.env.SPAWN_CWD = was }
   }
 

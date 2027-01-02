@@ -9,6 +9,7 @@ import { CLAUDE_CONFIG } from '../../infra/config.js'
 import { claudeTrustKeys, preApproveClaudeTrust } from '../../app/lifecycle/channel.js'
 import { claudeTrusts } from '../../infra/claude-trust.js'
 import { prepareSpawnWorkspace } from '../../app/lifecycle/spawn-workspace.js'
+import { LOCAL_HOST } from '../../shared/host-protocol.js'
 
 process.stderr.write = (() => true) as any
 
@@ -36,7 +37,7 @@ const caseInsensitive = (() => { const d = mkdtempSync(join(tmpdir(), 'case-prob
 test('a resume trusts the folder it launches in', async () => {
   const was = process.env.SPAWN_CWD
   process.env.SPAWN_CWD = root
-  try { await prepareSpawnWorkspace({ threadId: 't', tmuxName: 'r', sessionName: 'r', continuing: true, initialLaunchCwd: root, opts: undefined }) }
+  try { await prepareSpawnWorkspace({ host: LOCAL_HOST, threadId: 't', tmuxName: 'r', sessionName: 'r', continuing: true, initialLaunchCwd: root, opts: undefined }) }
   finally { if (was === undefined) delete process.env.SPAWN_CWD; else process.env.SPAWN_CWD = was }
   expect(trusted()).toContain(root)
 })
@@ -48,7 +49,7 @@ test('a resume keeps the worktree it was handed, wherever it launches', async ()
   const was = process.env.SPAWN_CWD
   process.env.SPAWN_CWD = root
   try {
-    const made = await prepareSpawnWorkspace({ threadId: 't', tmuxName: 'r', sessionName: 'r', continuing: true, initialLaunchCwd: root, reuseWorktree, opts: { resumeFrom: 'uuid' } })
+    const made = await prepareSpawnWorkspace({ host: LOCAL_HOST, threadId: 't', tmuxName: 'r', sessionName: 'r', continuing: true, initialLaunchCwd: root, reuseWorktree, opts: { resumeFrom: 'uuid' } })
     expect(made).toMatchObject({ worktree: reuseWorktree, effectiveCwd: root })
   } finally { if (was === undefined) delete process.env.SPAWN_CWD; else process.env.SPAWN_CWD = was }
 })

@@ -268,10 +268,11 @@ describe('what the receiver reads', () => {
     expect(direct).toContain('delivered to deep')
     expect(landed[1].envelope.split('\n')[0]).toMatch(/^<<<SESSION-UNTRUSTED-[0-9a-f]{12} from="ops" type="question" conversation="slack:C0OPS:1.1" link="[^"]*"$/)
   })
-  test('the model\'s extra arguments name no place: it lands on the listed target only', async () => {
-    await send('ops-s', ask({ channel: 'C0ELSEWHERE', home: 'C0ELSEWHERE', thread: '1.1', session_id: 'main' }))
-    expect(landed).toHaveLength(1)
-    expect(landed[0].target).toBe('deep')
+  test('an extra argument that names a place is refused by name, and nothing lands anywhere', async () => {
+    const r = await send('ops-s', ask({ channel: 'C0ELSEWHERE', home: 'C0ELSEWHERE', thread: '1.1', session_id: 'main' }))
+    expect(r.isError).toBe(true)
+    expect(r.content[0].text).toContain('unknown arguments "channel", "home", "thread", "session_id" for send_to_thread')
+    expect(landed).toEqual([])
   })
 })
 

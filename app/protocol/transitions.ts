@@ -51,7 +51,7 @@ export function onRunDisconnect(sessionId: string): void {
   if (role !== run.protocol.ownerRole) {
     const info = registry.get(sessionId)
     // Read now: by the time the timer fires the record may be deleted, and the guest must come back on the machine its conversation is on.
-    const claudeSessionId = info?.claudeSessionId, host = info && hosts.nameOf(info)
+    const savedGuest = info?.claudeSessionId ? { claudeSessionId: info.claudeSessionId, host: hosts.nameOf(info) } : undefined
     run.disconnectTimers.set(sessionId, setTimeout(async () => {
       if (isTerminal(run)) return
       const currentInfo = registry.get(sessionId)
@@ -59,14 +59,14 @@ export function onRunDisconnect(sessionId: string): void {
       const decision = decideResume(
         connected(),
         currentInfo ? !occupied(occupancy(currentInfo)) : true,
-        !!claudeSessionId,
+        !!savedGuest,
         attempts,
       )
       if (decision === 'reconnected') { run.disconnectTimers.delete(sessionId); return }
       if (decision === 'resume') {
         run._resumeAttempts = attempts + 1
         persistRun(run)
-        void resumeParticipant(run, role, sessionId, claudeSessionId!, host).catch(err => {
+        void resumeParticipant(run, role, sessionId, savedGuest!.claudeSessionId, savedGuest!.host).catch(err => {
           process.stderr.write(`daemon: ${run.protocol.name} run: ${role} auto-resume failed: ${err}\n`)
           notifyDisconnect(run, role, 'auto-resume failed')
           if (canFallbackOnDeath(run, role)) void enterFallbackPhase(run, role)
@@ -205,10 +205,9 @@ export async function announceFallbackPhase(run: ProtocolRun, instructions: stri
   startHealthMonitor(run)
 }
 
-export async function resumeParticipant(run: ProtocolRun, role: string, deadSessionId: string, claudeSessionId: string, host?: HostName): Promise<void> {
+export async function resumeParticipant(run: ProtocolRun, role: string, deadSessionId: string, claudeSessionId: string, host: HostName): Promise<void> {
   const info = registry.get(deadSessionId)
   if (info) recordSessionDeath(info, `${role} exited (auto-resuming)`, getProtocolContext(deadSessionId))
-  const targetHost = hosts.nameOf({ host: host ?? info?.host })
 
   const result = await runnerLifecycle.doSpawnSession(
     info?.topic ?? `${run.protocol.display} ${run.protocol.roles[role]}`,
@@ -216,7 +215,7 @@ export async function resumeParticipant(run: ProtocolRun, role: string, deadSess
       joinThread: run.threadId,
       sessionType: 'thread_guest',
       resumeFrom: claudeSessionId,
-      host: targetHost,
+      host,
       model: run.params.model as string | undefined,
       // killSession deletes the dead record before this fires, and a guest has
       // no history entry to fall back on — but the owner handed it out at spawn.
