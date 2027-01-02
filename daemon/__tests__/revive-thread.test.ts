@@ -397,6 +397,8 @@ describe('reviveThread split regressions', () => {
       const r = await relaunch.relaunchInThread({ tmuxName: info.tmuxName, sessionId: info.sessionId, threadId: thread.threadId }, 'test', 'now')
       expect(r.ok).toBe(false)
       if (!r.ok) {
+        expect(r.kind).toBe('torn-down')
+        expect(r.kind === 'torn-down' && r.dropped).toBe(0)
         expect(r.reason).toContain(killSessionCommand('rl-unstopped'))
       }
       expect(sent.filter(m => m.to === thread.threadId && m.text.includes('rl-unstopped'))).toHaveLength(1)

@@ -315,7 +315,7 @@ async function handleRelaunch(req: CLIRequestFor<'relaunch'>): Promise<CLIRespon
   }
   const reason = `relaunched by ${asker?.tmuxName ?? 'the operator'} (hydra relaunch)`
   const r = await relaunchInThread({ tmuxName: info.tmuxName, sessionId: info.sessionId, threadId: info.threadId }, reason, 'quiet')
-  if (!r.ok && r.busy) { askRelaunch(info, reason); return respond(req, true, { waiting: info.tmuxName }) }
+  if (!r.ok && r.kind === 'busy') { askRelaunch(info, reason); return respond(req, true, { waiting: info.tmuxName }) }
   return r.ok ? respond(req, true, { relaunched: info.tmuxName, as: r.tmuxName, method: r.method }) : respond(req, false, `${info.tmuxName} not relaunched: ${r.reason}`)
 }
 
