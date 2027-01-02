@@ -12,11 +12,12 @@ import { executeTool } from '../../app/bridge-dispatch.js'
 import { bindDashboard } from '../../app/dashboard.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { registerProtocol } from '../../sessions/protocol-registry.js'
-import { getToolsForSession, isToolAllowed } from '../../sessions/tool-surface.js'
+import { applyProgress } from '../../app/progress.js'
+import { getToolsForSession, isToolAllowed, refusalText } from '../../sessions/tool-surface.js'
 import { HOLD_TOOL, type Hold, type HoldEvent } from '../../shared/holds.js'
 
 const NOW = Date.UTC(2026, 11, 25, 19, 0, 0)
-const SET = { dont: "don't deploy the certs", until: 'the bank grants the role', by: 'bank', item: 'CASE-3' }
+const SET = { dont: "don't deploy the certs", until: 'the bank grants the role', by: 'bank', key: 'CASE-3' }
 const restrictedPolicy = { specialist: 'ops', restricted: true, id: 'x' }
 const confinedPolicy = { specialist: 'ops', restricted: false, canOnlyWriteTo: { workdir: '/w', denyCommands: [], cannotRead: [], servers: [] }, id: 'x' }
 
@@ -74,12 +75,12 @@ describe('on the caller\'s own thread', () => {
     for (let i = 1; i < 12; i++) await hold('a', { ...SET, dont: `hold ${i}` })
     const before = structuredClone(holdsOf(s))
     events = []
-    expect(await hold('a', { ...SET, dont: "DON'T  deploy the certs", item: 'case-3' })).toEqual({ text: `Hold ${before[0]!.id} already active.`, isError: false })
+    expect(await hold('a', { ...SET, dont: "DON'T  deploy the certs", key: 'case-3' })).toEqual({ text: `Hold ${before[0]!.id} already active.`, isError: false })
     expect(holdsOf(s)).toEqual(before)
     expect(events).toEqual([])
   })
 
-  test.each([['until', { until: 'the audit ends' }], ['by', { by: 'you' }], ['item', { item: 'CASE-9' }], ['no item', { item: undefined }]])(
+  test.each([['until', { until: 'the audit ends' }], ['by', { by: 'you' }], ['key', { key: 'CASE-9' }], ['no key', { key: undefined }]])(
     'the same dont with a different %s replaces nothing: both stand, and the result names the older one', async (_what, change) => {
       const s = session('a')
       await hold('a', SET)
@@ -91,6 +92,7 @@ describe('on the caller\'s own thread', () => {
       expect(second.id).not.toBe(first.id)
       expect(r.text).toStartWith(`Hold ${second.id} set. Nothing was replaced`)
       expect(r.text).toContain(first.id)
+      expect(r.text).toContain(`Existing holds with the same dont:\n- ${first.id}`)
       expect(r.text).toContain(first.until)
       expect(events.map(e => e.id)).toEqual([first.id, second.id])
     })
@@ -118,6 +120,66 @@ describe('on the caller\'s own thread', () => {
     expect(unknown).toMatchObject({ isError: true }); expect(unknown.text).toContain('h-nope'); expect(unknown.text).toContain(before[0]!.id)
     expect(holdsOf(s)).toEqual(before)
     expect(events).toEqual([])
+  })
+
+  // Guards: a dropped field turned a mistyped lift into a list, and lost the case a hold was for, with no word to the caller.
+  test.each([['id', { id: 'h-1' }], ['id', { id: null }], ['item', { ...SET, item: 'C-9' }], ['item', { ...SET, item: null }]])('an unknown field (%s) is refused by name, and nothing is set', async (field, args) => {
+    const s = session('a')
+    const r = await hold('a', args)
+    expect(r.isError).toBe(true)
+    expect(r.text).toBe(`hold failed: unknown argument "${field}" for hold; expected: dont, until, by, key, lift, reason`)
+    expect(holdsOf(s)).toEqual([])
+  })
+
+  test('a field of the wrong type is refused', async () => {
+    session('a')
+    expect((await hold('a', { ...SET, by: { external: 'bank' } })).text).toBe('hold failed: invalid argument "by": expected string')
+  })
+
+  describe('add_holds where the tool set two holds with the same words', () => {
+    const until = (u: string) => ({ dont: SET.dont, until: u, by: { external: 'bank' }, key: SET.key })
+    async function two() {
+      const s = session('a')
+      await hold('a', { ...SET, until: 'A' }); await hold('a', { ...SET, until: 'B' })
+      const before = structuredClone(holdsOf(s))
+      expect(before).toHaveLength(2)
+      events = []
+      const add = (progress: Record<string, unknown>) => JSON.stringify(applyProgress(s, { in_flight: 'i', next: 'n', needs_you: [], holder: 'me', ...progress } as never))
+      return { s, before, add }
+    }
+
+    // Guards: the repeat of B matched A first and overwrote it, so A was gone without a lift.
+    test('an exact repeat of the second leaves both as they were', async () => {
+      const { s, before, add } = await two()
+      expect(add({ add_holds: [until('B')] })).toContain(`hold ${before[1]!.id} already active`)
+      expect(holdsOf(s)).toEqual(before)
+      expect(events).toEqual([])
+    })
+
+    test('a third version is refused naming both, and the rest of the batch does not run', async () => {
+      const { s, before, add } = await two()
+      const said = add({ add_holds: [{ ...until('x'), dont: 'something else' }, until('C')] })
+      expect(said).toContain('holds were NOT set: multiple active holds match')
+      for (const h of before) expect(said).toContain(h.id)
+      expect(holdsOf(s)).toEqual(before)
+      expect(events).toEqual([])
+    })
+
+    test('lifting one in the same batch leaves one match, which is updated', async () => {
+      const { s, before, add } = await two()
+      add({ lift_holds: [{ id: before[0]!.id, reason: 'done' }], add_holds: [until('C')] })
+      expect(holdsOf(s).map(h => [h.id, h.until])).toEqual([[before[1]!.id, 'C']])
+    })
+  })
+
+  // Guards: a thread past the limit (it took over another's holds) could not repeat or update the holds it has.
+  test('past the limit, add_holds still updates a hold and refuses a new one', () => {
+    const s = session('a')
+    threadRegistry.get(s.threadId)!.holds = Array.from({ length: 13 }, (_, i) => ({ id: `h-${i}`, dont: `hold ${i}`, until: 'A', by: 'me', setAt: NOW, setBy: 'a' }))
+    const add = (dont: string) => JSON.stringify(applyProgress(s, { in_flight: 'i', next: 'n', needs_you: [], holder: 'me', add_holds: [{ dont, until: 'B', by: 'me' }] } as never))
+    expect(add('hold 3')).toContain('hold h-3 updated')
+    expect(add('new')).toContain('max 12')
+    expect(holdsOf(s).map(h => h.until)).toEqual(Array.from({ length: 13 }, (_, i) => i === 3 ? 'B' : 'A'))
   })
 
   test('the progress log has the set and the lift, and no line for a list or an exact repeat', async () => {
@@ -185,12 +247,26 @@ describe('who has it', () => {
   })
 
   // Guards: a helper offered a tool that dispatch then refuses on every call.
-  test('a protocol\'s private helper, a thread owner by kind, is neither offered it nor allowed it', () => {
+  test('a protocol\'s private helper, a thread owner by kind, is neither offered it nor allowed it, and cannot set one through progress', () => {
     session('helper'); session('a')
     let helper: string | undefined = 'helper'
     registerProtocol('hold-test', { isParticipant: () => false, isThreadOccupied: () => false, childRequiresPrivate: (id: string) => id === helper } as never)
     const has = (id: string) => [getToolsForSession(id).some(t => t.name === HOLD_TOOL), isToolAllowed(id, HOLD_TOOL)]
-    try { expect([has('helper'), has('a')]).toEqual([[false, false], [true, true]]) } finally { helper = undefined }
+    const add = (id: string) => applyProgress(registry.get(id)!, { in_flight: 'i', next: 'n', needs_you: [], holder: 'me', add_holds: [{ dont: 'x', until: 'y', by: 'me' }] } as never)
+    try {
+      expect([has('helper'), has('a')]).toEqual([[false, false], [true, true]])
+      expect(JSON.stringify(add('helper'))).toContain('private helper'); add('a')
+      expect([holdsOf(registry.get('helper')!).length, holdsOf(registry.get('a')!).length]).toEqual([0, 1])
+    } finally { helper = undefined }
+  })
+
+  // Guards: the gate let write confinement widen a guest to a tool its list never offers.
+  test('a write-confined guest is refused it, and keeps what guests have', () => {
+    session('guest', { sessionType: 'thread_guest', policy: confinedPolicy } as any)
+    expect(getToolsForSession('guest').map(t => t.name as string)).not.toContain(HOLD_TOOL)
+    expect([isToolAllowed('guest', HOLD_TOOL), isToolAllowed('guest', 'reply')]).toEqual([false, true])
+    const has = refusalText('guest', HOLD_TOOL).split('It has ')[1]!
+    expect(has).toContain('reply'); expect(has).not.toContain(HOLD_TOOL)
   })
 
   test('main, an orchestrator and a guest do not: not offered, and refused', async () => {

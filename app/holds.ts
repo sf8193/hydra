@@ -4,6 +4,7 @@
 import { randomBytes } from 'crypto'
 import { emit } from '../infra/event-bus.js'
 import { isAboveThread } from '../sessions/lineage.js'
+import { protocolChildRequiresPrivate } from '../sessions/protocol-registry.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../sessions/registry.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -11,6 +12,7 @@ import { nowMs } from '../shared/clock.js'
 import {
   formatActiveHoldsList,
   holdIdentityKey,
+  HOLD_TOOL,
   holdsText,
   MAX_HOLDS_PER_THREAD,
   parseAddHolds,
@@ -21,7 +23,6 @@ import {
   type BoardHold,
   type Hold,
   type HoldEvent,
-  type HOLD_TOOL,
 } from '../shared/holds.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 import type { HomeScope } from './home-scope.js'
@@ -29,6 +30,7 @@ import type { HomeScope } from './home-scope.js'
 export { isAboveThread }
 
 const sameBy = (a: Hold['by'], b: Hold['by']): boolean => JSON.stringify(a) === JSON.stringify(b)
+const sameHold = (h: Hold, a: AddHoldInput): boolean => holdIdentityKey(h) === holdIdentityKey(a) && h.until === a.until && sameBy(h.by, a.by)
 
 function nextHoldId(existing: readonly Hold[]): string {
   const used = new Set(existing.map(h => h.id))
@@ -47,7 +49,7 @@ function findLiftable(info: SessionInfo, ownThread: ThreadMetadata, id: string):
   if (own >= 0) return { thread: ownThread, index: own }
   for (const thread of threadRegistry.values()) {
     const index = indexIn(thread)
-    if (index >= 0) return isAboveThread(info, thread.threadId) ? { thread, index } : undefined
+    if (index >= 0 && isAboveThread(info, thread.threadId)) return { thread, index }
   }
   return undefined
 }
@@ -95,7 +97,7 @@ export function holdTool(callerSessionId: string | undefined, args: ToolArgsMap[
     changed(event)
     return `Hold ${event.id} lifted.${event.of_thread ? ` It was on ${event.of_session ?? event.of_thread}'s thread.` : ''}`
   }
-  const same = held.find(h => holdIdentityKey(h) === holdIdentityKey(call) && h.until === call.until && sameBy(h.by, call.by))
+  const same = held.find(h => sameHold(h, call))
   if (same) return `Hold ${same.id} already active.`
   if (held.length >= MAX_HOLDS_PER_THREAD) throw new Error(`nothing was changed: this thread has ${held.length} active holds (max ${MAX_HOLDS_PER_THREAD}); lift one first — active: ${formatActiveHoldsList(held)}`)
   // A hold is never replaced by a new one with the same words: both stand, and the caller is told.
@@ -104,7 +106,7 @@ export function holdTool(callerSessionId: string | undefined, args: ToolArgsMap[
   const event = addHold(info, list, call, at)
   ownThread.holds = list
   changed(event)
-  return `Hold ${event.id} set.${siblings.length ? ` Nothing was replaced: the same "dont" is also held by ${siblings.map(h => h.id).join(', ')}, still active. Lift what this one replaces.\n${holdsText(siblings)}` : ''}`
+  return `Hold ${event.id} set.${siblings.length ? ` Nothing was replaced. Lift what this one replaces.\n${holdsText(siblings, 'Existing holds with the same dont:')}` : ''}`
 }
 
 export type HoldMutationResult = {
@@ -115,9 +117,9 @@ export type HoldMutationResult = {
 
 /**
  * Applies `add_holds` and `lift_holds` from a valid progress update.
- * - `thread_guest` is refused (guests share a host's thread and must not mutate its holds).
+ * - `thread_guest` is refused (guests share a host's thread and must not mutate its holds), and so is a protocol's private helper, which has no `hold` tool either.
  * - Bad entries or hitting the 12-hold limit refuse that batch cleanly (the rest of progress is still stored) and say NOT set / NOT lifted.
- * - Same `(key, dont)` with identical `until` and `by` is a no-op; with different `until` or `by`, updates in place keeping its id and logs a set.
+ * - Same `(key, dont)` with identical `until` and `by` is a no-op; with different `until` or `by`, updates in place keeping its id and logs a set, or refuses the batch when several holds match (the hold tool can set those).
  * - Lifting allows the thread's own session or any session above that thread by authority (live or ended).
  */
 export function applyHoldMutations(
@@ -129,15 +131,12 @@ export function applyHoldMutations(
   const hasAdd = rawAdd !== undefined && rawAdd !== null
   const hasLift = rawLift !== undefined && rawLift !== null
   if (!hasAdd && !hasLift) return { events: [], notes: [] }
-  if (info.sessionType === 'thread_guest') {
-    const what = hasAdd && hasLift ? 'set or lifted' : hasAdd ? 'set' : 'lifted'
-    return { events: [], notes: [], refused: `holds were NOT ${what}: a thread guest shares its host's thread and cannot change holds` }
-  }
+  const what = hasAdd && hasLift ? 'set or lifted' : hasAdd ? 'set' : 'lifted'
+  const refuse = (why: string): HoldMutationResult => ({ events: [], notes: [], refused: `holds were NOT ${what}: ${why}` })
+  if (info.sessionType === 'thread_guest') return refuse("a thread guest shares its host's thread and cannot change holds")
+  if (protocolChildRequiresPrivate(info.sessionId)) return refuse("a protocol's private helper ends with its phase and keeps no holds")
   const ownThread = threadRegistry.get(info.threadId)
-  if (!ownThread) {
-    const what = hasAdd && hasLift ? 'set or lifted' : hasAdd ? 'set' : 'lifted'
-    return { events: [], notes: [], refused: `holds were NOT ${what}: thread record not found for ${info.threadId}` }
-  }
+  if (!ownThread) return refuse(`thread record not found for ${info.threadId}`)
 
   const events: HoldEvent[] = []
   const notes: string[] = []
@@ -168,13 +167,18 @@ export function applyHoldMutations(
     } else {
       const liftedOwnIds = new Set((validatedLifts ?? []).map(l => l.id))
       const afterLifts = (ownThread.holds ?? []).filter(h => !liftedOwnIds.has(h.id))
-      const existingKeys = new Set(afterLifts.map(holdIdentityKey))
       const newKeys = new Set<string>()
+      let ambiguous: string | undefined
       for (const a of parsed.adds) {
         const k = holdIdentityKey(a)
-        if (!existingKeys.has(k)) newKeys.add(k)
+        const matches = afterLifts.filter(h => holdIdentityKey(h) === k)
+        if (!matches.length) newKeys.add(k)
+        else if (matches.length > 1 && !matches.some(h => sameHold(h, a))) ambiguous ??= `"${a.dont}" (${matches.map(h => h.id).join(', ')})`
       }
-      if (afterLifts.length + newKeys.size > MAX_HOLDS_PER_THREAD) {
+      // A thread that took over another's holds can be past the limit: only a new hold is refused there.
+      if (ambiguous) {
+        refusals.push(`holds were NOT set: multiple active holds match ${ambiguous}; lift one first or use the ${HOLD_TOOL} tool`)
+      } else if (newKeys.size && afterLifts.length + newKeys.size > MAX_HOLDS_PER_THREAD) {
         refusals.push(
           `holds were NOT set: thread would have ${afterLifts.length + newKeys.size} active holds (max ${MAX_HOLDS_PER_THREAD}); lift one first — active: ${formatActiveHoldsList(ownThread.holds ?? [])}`,
         )
@@ -209,12 +213,13 @@ export function applyHoldMutations(
     const list = ownThread.holds ? [...ownThread.holds] : []
     for (const a of validatedAdds) {
       const k = holdIdentityKey(a)
+      const exact = list.find(h => sameHold(h, a))
+      if (exact) {
+        notes.push(`hold ${exact.id} already active`)
+        continue
+      }
       const existing = list.find(h => holdIdentityKey(h) === k)
       if (existing) {
-        if (existing.until === a.until && sameBy(existing.by, a.by)) {
-          notes.push(`hold ${existing.id} already active`)
-          continue
-        }
         existing.until = a.until
         existing.by = a.by
         existing.setAt = at

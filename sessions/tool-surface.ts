@@ -165,6 +165,10 @@ function toolsOf(sessionId: string): SessionTool[] {
   )
 }
 
+/** What a write-confined session may call. Narrows its own kind, as toolsOf does: confinement never gives a guest a tool guests lack. */
+const confinedTools = (sessionId: string): string[] =>
+  [...CONFINED_TOOLS].filter(t => BASE_TOOLS[registry.get(sessionId)?.sessionType ?? 'thread_owner'].has(t))
+
 /** O(1) name-only check — avoids rebuilding the full tool list on every tool_call. */
 export function isToolAllowed(sessionId: string, toolName: string): boolean {
   const info = registry.get(sessionId)
@@ -179,7 +183,7 @@ export function isToolAllowed(sessionId: string, toolName: string): boolean {
   }
   // Before the registry lookup: a restricted caller whose record is missing must not be handed thread_owner's tools.
   if (isRestrictedSession(sessionId)) return BASE_TOOLS.restricted.has(toolName)
-  if (isWriteConfinedSession(sessionId)) return CONFINED_TOOLS.has(toolName)
+  if (isWriteConfinedSession(sessionId)) return confinedTools(sessionId).includes(toolName)
   if (!info) return BASE_TOOLS.thread_owner.has(toolName)
   if (BASE_TOOLS[info.sessionType].has(toolName)) return true
   for (const cap of sessionCapabilities(info)) {
@@ -191,7 +195,7 @@ export function isToolAllowed(sessionId: string, toolName: string): boolean {
 /** What a refused tool call says: a restricted session is told what it has, anyone else the plain refusal. */
 export function refusalText(sessionId: string, name: string): string {
   const hasSendsTo = sendsToOf(registry.get(sessionId)).length > 0
-  if (isWriteConfinedSession(sessionId)) return `${name} is not available to a write-confined session: it runs on the operator's account, so it has no tool that starts, lists, reads, messages or ends another session. It has ${[...CONFINED_TOOLS].join(', ')}, each only in its own conversation (set_description, set_progress, ${WAIT_TOOL} and ${HOLD_TOOL} on itself)`
+  if (isWriteConfinedSession(sessionId)) return `${name} is not available to a write-confined session: it runs on the operator's account, so it has no tool that starts, lists, reads, messages or ends another session. It has ${confinedTools(sessionId).join(', ')}, each only on itself or in its own conversation`
   return isRestrictedSession(sessionId)
     ? `${name} is not available to a restricted session: it has set_description, set_progress, ${WAIT_TOOL} and ${HOLD_TOOL} (on itself) and, each only in its own conversation, ${[...BASE_TOOLS.restricted].filter(t => t !== 'set_description' && t !== 'set_progress' && t !== WAIT_TOOL && t !== HOLD_TOOL && (hasSendsTo || t !== 'send_to_thread')).join(', ')}`
     : `${name} is not available to this session`

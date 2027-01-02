@@ -181,9 +181,9 @@ export type ToolArgsMap = {
   [HOLD_TOOL]: {
     dont?: string
     until?: string
-    /** "you", "me", a name, or { external: name }: readHoldCall checks it. */
-    by?: unknown
-    item?: string
+    /** "you", "me" or a name. */
+    by?: string
+    key?: string
     lift?: string
     reason?: string
   }
@@ -444,8 +444,8 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   [HOLD_TOOL]: {
     dont: 'string',
     until: 'string',
-    by: 'unknown',
-    item: 'string',
+    by: 'string',
+    key: 'string',
     lift: 'string',
     reason: 'string',
   },

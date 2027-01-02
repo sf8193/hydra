@@ -90,18 +90,27 @@ describe('readHoldCall', () => {
   test('reads each of the three calls', () => {
     for (const nothing of [{}, undefined, null, 'x', { dont: null, lift: undefined }]) expect(readHoldCall(nothing)).toEqual({ kind: 'list' })
     expect(readHoldCall({ lift: ' h-1 ', reason: 'merged\nand deployed' })).toEqual({ kind: 'lift', id: 'h-1', reason: 'merged and deployed' })
-    expect(readHoldCall({ ...set, item: 'CASE-1' })).toEqual({ kind: 'set', dont: "don't deploy", until: 'tests pass', by: 'you', key: 'CASE-1' })
-    expect(readHoldCall({ ...set, item: '  ' })).toEqual({ kind: 'set', dont: "don't deploy", until: 'tests pass', by: 'you' })
+    expect(readHoldCall({ ...set, key: 'CASE-1' })).toEqual({ kind: 'set', dont: "don't deploy", until: 'tests pass', by: 'you', key: 'CASE-1' })
+    expect(readHoldCall({ ...set, key: '  ' })).toEqual({ kind: 'set', dont: "don't deploy", until: 'tests pass', by: 'you' })
   })
 
-  test('by takes you, me, a bare name or { external }', () => {
+  test('by takes you, me or a bare name', () => {
     const by = (v: unknown) => { const r = readHoldCall({ ...set, by: v }); return 'kind' in r && r.kind === 'set' ? r.by : undefined }
-    expect([by('you'), by(' me '), by('the\nbank'), by({ external: 'bank' })]).toEqual(['you', 'me', { external: 'the bank' }, { external: 'bank' }])
-    for (const bad of [undefined, '', ' ', 7, {}, { external: '' }, 'n'.repeat(41)]) expect(by(bad)).toBeUndefined()
+    expect([by('you'), by(' me '), by('the\nbank')]).toEqual(['you', 'me', { external: 'the bank' }])
+    for (const bad of [undefined, '', ' ', 7, {}, { external: 'bank' }, 'n'.repeat(41)]) expect(by(bad)).toBeUndefined()
+  })
+
+  // Guards: copying `lifted by: the operator` back from a list stored a stranger called "the operator".
+  test('by reads you and me in any case, and as the list prints them', () => {
+    const by = (v: string) => { const r = readHoldCall({ ...set, by: v }); return 'kind' in r && r.kind === 'set' ? r.by : undefined }
+    expect(['You', 'YOU', 'the operator', 'The Operator'].map(by)).toEqual(['you', 'you', 'you', 'you'])
+    expect(['Me', "this thread's session", "This thread's session"].map(by)).toEqual(['me', 'me', 'me'])
+    expect(by('Bank')).toEqual({ external: 'Bank' })
+    expect(refusal({ dont: 'x', until: 'y' })).toBe('by must be "you", "me", or a name')
   })
 
   test('refuses a set mixed with a lift, whichever field is the odd one', () => {
-    for (const extra of [{ dont: 'x' }, { until: 'x' }, { by: 'me' }, { item: 'x' }]) expect(refusal({ lift: 'h-1', reason: 'done', ...extra })).toContain('lift goes alone')
+    for (const extra of [{ dont: 'x' }, { until: 'x' }, { by: 'me' }, { key: 'x' }]) expect(refusal({ lift: 'h-1', reason: 'done', ...extra })).toContain('lift goes alone')
     expect(refusal({ ...set, lift: 'h-1' })).toContain('lift goes alone')
     expect(refusal({ ...set, reason: 'why' })).toContain('lift goes alone')
   })
@@ -109,18 +118,18 @@ describe('readHoldCall', () => {
   test('refuses a missing, empty or overlong field by its name, and takes one at the limit', () => {
     expect(refusal({ until: 'x', by: 'me' })).toStartWith('dont')
     expect(refusal({ ...set, until: '' })).toStartWith('until')
-    expect(refusal({ item: 'CASE-1' })).toStartWith('dont')
+    expect(refusal({ key: 'CASE-1' })).toStartWith('dont')
     expect(refusal({ lift: 'h-1' })).toStartWith('reason')
     expect(refusal({ reason: 'done' })).toStartWith('lift')
-    expect(refusal({ ...set, item: 5 })).toStartWith('item')
+    expect(refusal({ ...set, key: 5 })).toStartWith('key')
     expect(refusal({ ...set, by: ' ' })).toStartWith('by must')
     expect(refusal({ ...set, by: 'n'.repeat(41) })).toStartWith('by is 41')
     expect(refusal({ ...set, dont: 'x'.repeat(201) })).toContain('201')
     expect(refusal({ ...set, until: 'x'.repeat(201) })).toContain('201')
-    expect(refusal({ ...set, item: 'x'.repeat(41) })).toContain('41')
+    expect(refusal({ ...set, key: 'x'.repeat(41) })).toContain('41')
     expect(refusal({ lift: 'x'.repeat(41), reason: 'r' })).toContain('41')
     expect(refusal({ lift: 'h-1', reason: 'x'.repeat(201) })).toContain('201')
-    expect(refusal({ dont: 'x'.repeat(200), until: 'x'.repeat(200), by: 'n'.repeat(40), item: 'x'.repeat(40) })).toBeUndefined()
+    expect(refusal({ dont: 'x'.repeat(200), until: 'x'.repeat(200), by: 'n'.repeat(40), key: 'x'.repeat(40) })).toBeUndefined()
   })
 })
 

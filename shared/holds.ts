@@ -60,29 +60,30 @@ function boundedString(v: unknown, max: number, label: string): { ok: true; valu
   return { ok: true, value: s }
 }
 
-/** `bare`: a name may come as a plain string, as the hold tool takes it, not only as `{ external }`. */
+/** `bare`: a name comes as a plain string, as the hold tool takes it, not as `{ external }`; "you" and "me" then also in any case, or as `promptByLabel` prints them. */
 function parseBy(h: unknown, at: string, bare = false): { ok: true; by: OverviewHolder } | { ok: false; why: string } {
   if (h === 'you' || h === 'me') return { ok: true, by: h }
-  const plain = bare && typeof h === 'string'
-  const raw = plain ? h : record(h)?.external
-  if (typeof raw !== 'string') return { ok: false, why: `${at}by must be "you", "me" or { external: name }` }
-  const name = boundedString(raw, HOLD_KEY_MAX, plain ? `${at}by` : `${at}by.external`)
+  const raw = bare ? h : record(h)?.external
+  if (typeof raw !== 'string') return { ok: false, why: `${at}by must be "you", "me"${bare ? ', or a name' : ' or { external: name }'}` }
+  const name = boundedString(raw, HOLD_KEY_MAX, bare ? `${at}by` : `${at}by.external`)
   if (!name.ok) return name
-  return { ok: true, by: plain && (name.value === 'you' || name.value === 'me') ? name.value : { external: name.value } }
+  const said = name.value.toLowerCase()
+  const own = bare ? (['you', 'me'] as const).find(w => said === w || said === promptByLabel(w)) : undefined
+  return { ok: true, by: own ?? { external: name.value } }
 }
 
-/** Reads the fields that make a hold. `at` leads each refusal; `keyField` is the field the caller sends the key in. */
-function readHoldFields(o: Record<string, unknown>, at: string, keyField: 'key' | 'item', bareBy = false): { add: AddHoldInput } | { why: string } {
+/** Reads the fields that make a hold. `at` leads each refusal. */
+function readHoldFields(o: Record<string, unknown>, at: string, bareBy = false): { add: AddHoldInput } | { why: string } {
   const dont = boundedString(o.dont, HOLD_TEXT_MAX, `${at}dont`)
   if (!dont.ok) return { why: dont.why }
   const until = boundedString(o.until, HOLD_TEXT_MAX, `${at}until`)
   if (!until.ok) return { why: until.why }
   const by = parseBy(o.by, at, bareBy)
   if (!by.ok) return { why: by.why }
-  const rawKey = o[keyField] ?? undefined
-  if (rawKey !== undefined && typeof rawKey !== 'string') return { why: `${at}${keyField} must be a string` }
+  const rawKey = o.key ?? undefined
+  if (rawKey !== undefined && typeof rawKey !== 'string') return { why: `${at}key must be a string` }
   const key = flatten(rawKey)
-  if (key && charLen(key) > HOLD_KEY_MAX) return { why: `${at}${keyField} is ${charLen(key)} characters (max ${HOLD_KEY_MAX})` }
+  if (key && charLen(key) > HOLD_KEY_MAX) return { why: `${at}key is ${charLen(key)} characters (max ${HOLD_KEY_MAX})` }
   return { add: { dont: dont.value, until: until.value, by: by.by, ...(key ? { key } : {}) } }
 }
 
@@ -94,7 +95,7 @@ export function parseAddHolds(raw: unknown): { adds: AddHoldInput[] } | { why: s
     const prefix = `add_holds[${i}]`
     const o = record(item)
     if (!o) return { why: `${prefix}: each hold must be an object with dont, until, and by` }
-    const read = readHoldFields(o, `${prefix}: `, 'key')
+    const read = readHoldFields(o, `${prefix}: `)
     if ('why' in read) return read
     adds.push(read.add)
   }
@@ -127,7 +128,7 @@ export type HoldCall =
 export function readHoldCall(raw: unknown): HoldCall | { refused: string } {
   const o = record(raw) ?? {}
   const sent = (...fields: string[]) => fields.some(f => o[f] !== undefined && o[f] !== null)
-  const sets = sent('dont', 'until', 'by', 'item')
+  const sets = sent('dont', 'until', 'by', 'key')
   if (sent('lift', 'reason')) {
     if (sets) return { refused: 'lift goes alone, with its reason: lift one hold, then set the new one in another call' }
     const id = boundedString(o.lift, HOLD_KEY_MAX, 'lift')
@@ -136,7 +137,7 @@ export function readHoldCall(raw: unknown): HoldCall | { refused: string } {
     return reason.ok ? { kind: 'lift', id: id.value, reason: reason.value } : { refused: reason.why }
   }
   if (!sets) return { kind: 'list' }
-  const read = readHoldFields(o, '', 'item', true)
+  const read = readHoldFields(o, '', true)
   return 'why' in read ? { refused: read.why } : { kind: 'set', ...read.add }
 }
 
@@ -197,9 +198,9 @@ export const formatActiveHoldsList = (holds: readonly Hold[]): string =>
 const holdLine = (h: Hold): string =>
   `${h.id}${h.key ? ` [${h.key}]` : ''}: ${h.dont} — until ${h.until} (lifted by: ${promptByLabel(h.by)})`
 
-/** The hold tool's answer to a list. */
-export const holdsText = (holds: readonly Hold[]): string =>
-  holds.length ? `Active holds on this thread:\n${holds.map(h => `- ${holdLine(h)}`).join('\n')}` : 'No active holds on this thread.'
+/** The hold tool's answer to a list; `heading` says which holds these are when they are not all of the thread's. */
+export const holdsText = (holds: readonly Hold[], heading = 'Active holds on this thread:'): string =>
+  holds.length ? `${heading}\n${holds.map(h => `- ${holdLine(h)}`).join('\n')}` : 'No active holds on this thread.'
 
 /** Start-context reminder injected after handoff, respawn, crash recovery, revive, or resume. */
 export function formatHoldsNotice(holds: readonly Hold[]): string {
