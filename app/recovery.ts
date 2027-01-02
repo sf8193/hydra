@@ -23,7 +23,7 @@ import { WITHDRAWN, type DeliverFailure } from '../shared/exit-codes.js'
 import type { HostName } from '../shared/host-protocol.js'
 
 export type { ReviveRequest, ReviveMethod, ReviveFailure, ReviveOutcome } from './revive-thread.js'
-export { _setRecoveryDeps, _resetRecoveryDeps, _activeResumeLocksForTesting, currentRecoveryDeps, reviveThread, reviveFailureMessage, reviveFailureExit, deliverFailureForRevive, wasTornDown, backoffRefusal } from './revive-thread.js'
+export { _setRecoveryDeps, _resetRecoveryDeps, _activeResumeLocksForTesting, currentRecoveryDeps, reviveThread, reviveFailureMessage, deliverFailureForRevive, wasTornDown, backoffRefusal } from './revive-thread.js'
 import { backoffRefusal, currentRecoveryDeps, deliverFailureForRevive, reviveThread, warnUnstoppedPane, type ReviveOutcome } from './revive-thread.js'
 
 /** Test seam: the platform's answer to "is this thread still there?" (`threadExists` reports gone only on a definitive code). */

@@ -1,7 +1,7 @@
 // A relaunch (app/relaunch.ts): a session ended and started again in its thread by resume, so it loads its engine's tools afresh.
 // Asked by `hydra relaunch <name>` (the gates of a kill), or, after a boot whose tool definitions changed, for a session whose engine keeps the
 // tools it loaded: then silently, once it has finished a turn since and been quiet a while; a message meanwhile waits for the new launch.
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
+import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { gateway, STATE_DIR } from '../../infra/config.js'
@@ -9,6 +9,7 @@ import { registry, threadRegistry, type SessionInfo } from '../../sessions/regis
 import { fakeAdapter } from './test-harness.js'
 import { _resetRecoveryDeps, _setRecoveryDeps } from '../../app/recovery.js'
 import { _setRelaunchLimitForTesting, markToolsDue, relaunchDue, relaunchInThread, relaunchWaiting, toolsHash, toolsRelaunchDue, toolsRelaunchWait, TOOLS_QUIET_MS, RELAUNCH_LIMIT_MS, WAKEUP_GRACE_MS, type ToolsFacts } from '../../app/relaunch.js'
+import * as atomicWrite from '../../infra/atomic-write.js'
 import { callerRefusal } from '../../app/destroy.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
@@ -110,6 +111,14 @@ describe('which sessions a boot marks due for its tools', () => {
     expect(registry.get(s.sessionId)).toBe(s)
     expect(seen).toEqual([])
     expect(sent).toEqual([])
+  })
+  // Guards: a full disk at boot stopping the daemon from starting.
+  test('a boot that cannot save the marks still marks', () => {
+    const s = mk('rl-boot-full')
+    writeFileSync(TOOLS_FILE, JSON.stringify({ hash: 'an-older-build', relaunch: [] }))
+    const spy = spyOn(atomicWrite, 'atomicWriteFileSync').mockImplementation(() => { throw new Error('ENOSPC') })
+    try { expect(markToolsDue([s], 'this-build', MARKED_AT)).toEqual(['rl-boot-full']) } finally { spy.mockRestore() }
+    expect(relaunchDue(s.sessionId)).toBe(true)
   })
   // Guards: a daemon restart that forgets which sessions still run on old tools.
   test('a restart with marks pending keeps them: stored beside the hash, and read back', () => {
@@ -219,6 +228,20 @@ describe('a relaunch for the tools', () => {
     await until(() => sent.length >= 2)
     expect(sent.find(m => m.to === s.threadId)!.text).toContain("**rl-fail** was stopped to load hydra's new tools and did not start again")
     expect(sent.find(m => m.to === parent.threadId)!.text).toContain("`rl-fail` killed by hydra — _stopped to load hydra's new tools and did not start again")
+    expect(relaunchDue(s.sessionId)).toBe(false)
+  })
+  // Guards: a full disk when a relaunch has ended the session, which threw before the thread and the parent were told.
+  test('that fails is said in the thread and to the parent even when the marks cannot be saved', async () => {
+    const parent = mk('rl-full-parent'), s = mk('rl-full', { parentId: parent.sessionId, originType: 'spawn' }); inThread(s)
+    failing()
+    markDue(s)
+    const spy = spyOn(atomicWrite, 'atomicWriteFileSync').mockImplementation(() => { throw new Error('ENOSPC') })
+    try {
+      await relaunchWaiting()
+      await until(() => sent.length >= 2)
+    } finally { spy.mockRestore() }
+    expect(sent.find(m => m.to === s.threadId)!.text).toContain('did not start again')
+    expect(sent.find(m => m.to === parent.threadId)!.text).toContain('`rl-full` killed by hydra')
     expect(relaunchDue(s.sessionId)).toBe(false)
   })
   // Guards: a message held for a relaunch that failed, sent to main or lost without a word.

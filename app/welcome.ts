@@ -4,9 +4,9 @@ import { transport } from '../sessions/bridge-transport.js'
 import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { on } from '../infra/event-bus.js'
 import { WELCOME_PENDING_FILE, welcomeInstruction } from '../shared/welcome.js'
-import { deliverToTarget } from './targets.js'
+import { deliverToTarget, type DeliverOutcome } from './targets.js'
 
-type Send = (text: string) => Promise<{ ok: boolean; reason?: string }>
+type Send = (text: string) => Promise<DeliverOutcome>
 
 /**
  * Sends the welcome once main is connected and the operator's DM channel is known; both can come first (the DM is looked up after
@@ -16,7 +16,7 @@ export function greetOperator(stateDir: string, operatorDm: string, mainConnecte
   const pending = join(stateDir, WELCOME_PENDING_FILE)
   if (!operatorDm || !mainConnected || !existsSync(pending)) return
   rmSync(pending)
-  void send(welcomeInstruction(operatorDm)).then(r => { if (!r.ok) process.stderr.write(`daemon: welcome not delivered to main: ${r.reason ?? 'unknown'}\n`) })
+  void send(welcomeInstruction(operatorDm)).then(r => { if (!r.ok) process.stderr.write(`daemon: welcome not delivered to main: ${r.failure.reason}\n`) })
 }
 
 export function bindWelcome(): void {

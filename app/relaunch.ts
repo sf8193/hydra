@@ -201,7 +201,14 @@ const TOOLS_FILE = () => join(STATE_DIR, 'tools-served.json')
 export type ToolsServed = { hash: string; relaunch: string[] }
 /** The hash of the tool definitions this build serves: what a session loads at launch. */
 export const toolsHash = (): string => createHash('sha256').update(JSON.stringify(UNIVERSAL_TOOLS)).digest('hex')
-const saveServed = (hash: string): void => atomicWriteFileSync(TOOLS_FILE(), `${JSON.stringify({ hash, relaunch: [...due.keys()].filter(id => registry.get(id)) } satisfies ToolsServed)}\n`)
+/** Best effort: a failed write (a full disk) is logged, never thrown, so it cannot stop a relaunch, the notices that one failed, or a boot. */
+function saveServed(hash: string): void {
+  try {
+    atomicWriteFileSync(TOOLS_FILE(), `${JSON.stringify({ hash, relaunch: [...due.keys()].filter(id => registry.get(id)) } satisfies ToolsServed)}\n`)
+  } catch (err) {
+    process.stderr.write(`daemon: relaunch: could not save ${TOOLS_FILE()}, the sessions due a relaunch: ${err}\n`)
+  }
+}
 /** Whether a tools change left the session due a relaunch. */
 export const relaunchDue = (sessionId: string): boolean => due.has(sessionId)
 
