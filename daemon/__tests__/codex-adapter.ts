@@ -1,5 +1,5 @@
 import { CodexEngineAdapter, type codexConfigInstaller } from '../../engines/codex-engine-adapter.js'
-import { registry } from '../../sessions/registry.js'
+import { registry, threadRegistry } from '../../sessions/registry.js'
 import { codexPiggyback, type CodexPiggyback } from '../../sessions/codex-piggyback.js'
 import { claudeEngine } from '../../sessions/engine-instances.js'
 
@@ -11,4 +11,4 @@ export const codexAdapter = (
   installer?: typeof codexConfigInstaller,
   piggyback?: CodexPiggyback,
 ): CodexEngineAdapter =>
-  new CodexEngineAdapter(claudeEngine, piggyback ?? codexPiggyback, registry, installer ?? noopInstaller)
+  new CodexEngineAdapter(claudeEngine, piggyback ?? codexPiggyback, registry, installer ?? noopInstaller, { historyOf: sid => threadRegistry.historyEntry(sid) })

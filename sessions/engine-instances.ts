@@ -1,6 +1,6 @@
 import { transport } from './bridge-transport.js'
 import { ClaudeEngine } from '../engines/claude-engine.js'
-import { CodexEngineAdapter } from '../engines/codex-engine-adapter.js'
+import { CodexEngineAdapter, codexConfigInstaller } from '../engines/codex-engine-adapter.js'
 import { registry, threadRegistry, type SessionInfo } from './registry.js'
 import { codexPiggyback } from './codex-piggyback.js'
 import { OmpEngine } from '../engines/omp-engine.js'
@@ -10,17 +10,9 @@ import type { EngineAdapter, ProviderId } from '../engines/engine-adapter.js'
 // Exported by itself: main is always Claude and talks to it through ClaudeSubject, not the provider-neutral interface.
 export const claudeEngine = new ClaudeEngine(transport)
 
-const codexHistoryOf = (sessionId: string) => {
-  for (const t of threadRegistry.values()) {
-    const hit = t.sessionHistory.findLast(h => h.sessionId === sessionId)
-    if (hit) return hit
-  }
-  return undefined
-}
-
 export const engines: Record<ProviderId, EngineAdapter> = {
   claude: claudeEngine,
-  codex: new CodexEngineAdapter(claudeEngine, codexPiggyback, registry, undefined, { historyOf: codexHistoryOf }),
+  codex: new CodexEngineAdapter(claudeEngine, codexPiggyback, registry, codexConfigInstaller, { historyOf: sid => threadRegistry.historyEntry(sid) }),
   omp: new OmpEngine(claudeEngine),
   agy: new AgyEngine(claudeEngine),
 }

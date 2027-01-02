@@ -51,7 +51,7 @@ function makeRealAdapter(dir: string) {
       writeCodexHooks(homeDir)
     },
   }
-  return new CodexEngineAdapter(new ClaudeEngine(new BridgeTransport()), pb, registry, installer)
+  return new CodexEngineAdapter(new ClaudeEngine(new BridgeTransport()), pb, registry, installer, { historyOf: () => undefined })
 }
 
 function startStubDaemon() {

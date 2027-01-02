@@ -69,13 +69,13 @@ describe('CodexEngineAdapter.launch', () => {
 
       // Another owner refuses.
       const ownerRec = { sessionId: 'other-owner', engine: 'codex', tmuxName: 'oldhome' } as SessionInfo
-      const busyAdapter = new CodexEngineAdapter({} as any, {} as any, { values: () => [ownerRec].values(), get: () => undefined }, installer)
+      const busyAdapter = new CodexEngineAdapter({} as any, {} as any, { values: () => [ownerRec].values(), get: () => undefined }, installer, { historyOf: () => undefined })
       await expect(busyAdapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } }))
         .rejects.toThrow('codex home oldhome is owned by oldhome')
 
       // Resuming a still-live self (no deadAt) into another thread also refuses (S13).
       const liveSelf = { sessionId: priorSid, engine: 'codex', tmuxName: 'oldhome' } as SessionInfo
-      const selfBusy = new CodexEngineAdapter({} as any, {} as any, { values: () => [liveSelf].values(), get: () => undefined }, installer)
+      const selfBusy = new CodexEngineAdapter({} as any, {} as any, { values: () => [liveSelf].values(), get: () => undefined }, installer, { historyOf: () => undefined })
       await expect(selfBusy.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } }))
         .rejects.toThrow('codex home oldhome is owned by oldhome')
     } finally {
@@ -144,14 +144,14 @@ describe('CodexEngineAdapter.launch', () => {
     mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
     writeFileSync(codexStateFile(sid), JSON.stringify({ threadId: 'T-hook', homeName: 'hookhome', transcriptPath: '/tmp/x.jsonl', live: 'idle' }))
     const prevRec = { sessionId: sid, engine: 'codex', tmuxName: 'rectmux', codexThreadId: 'T-rec', codexHomeName: 'rechome', deadAt: 1 } as SessionInfo
-    const adapter = new CodexEngineAdapter({} as any, {} as any, { values: () => [prevRec].values(), get: id => id === sid ? prevRec : undefined }, installer)
+    const adapter = new CodexEngineAdapter({} as any, {} as any, { values: () => [prevRec].values(), get: id => id === sid ? prevRec : undefined }, installer, { historyOf: () => undefined })
     try {
       const r = await adapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: sid } })
       expect(r.identity).toEqual({ codexThreadId: 'T-hook', codexHomeName: 'hookhome' })
 
       rmSync(codexStateFile(sid), { force: true })
       const noHomeRec = { sessionId: sid, engine: 'codex', tmuxName: 'rectmux', codexThreadId: 'T-rec', deadAt: 1 } as SessionInfo
-      const fallback = new CodexEngineAdapter({} as any, {} as any, { values: () => [noHomeRec].values(), get: id => id === sid ? noHomeRec : undefined }, installer)
+      const fallback = new CodexEngineAdapter({} as any, {} as any, { values: () => [noHomeRec].values(), get: id => id === sid ? noHomeRec : undefined }, installer, { historyOf: () => undefined })
       expect(fallback.resumeHome({ kind: 'resume-session', fromSessionId: sid })?.key).toBe('rectmux')
       const r2 = await fallback.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: sid } })
       expect(r2.identity).toEqual({ codexThreadId: 'T-rec', codexHomeName: 'rectmux' })
@@ -379,6 +379,25 @@ describe('handleResumeIntercept — Codex', () => {
     const next = registry.pickSessionName()
     seedDead('codex', { codexHomeName: next, deadAt: undefined })
     expect(registry.pickSessionName()).not.toBe(next)
+  })
+
+  test('threadRegistry.historyEntry returns the latest matching entry across threads', () => {
+    const tid = `th-hist-${++seq}`
+    const sid = `sid-hist-${seq}`
+    threadRegistry.threads.set(tid, {
+      threadId: tid,
+      topic: 'topic',
+      sessionHistory: [
+        { sessionId: sid, tmuxName: 'old', engine: 'codex', startedAt: 1, codexThreadId: 'T-old' } as any,
+        { sessionId: sid, tmuxName: 'new', engine: 'codex', startedAt: 2, codexThreadId: 'T-new' } as any,
+      ],
+    } as any)
+    try {
+      expect(threadRegistry.historyEntry(sid)?.codexThreadId).toBe('T-new')
+      expect(threadRegistry.historyEntry('missing-sid')).toBeUndefined()
+    } finally {
+      threadRegistry.threads.delete(tid)
+    }
   })
 
   test('resuming a Codex session whose worktree branch base matches its codexHomeName does not self-deadlock', async () => {

@@ -788,8 +788,8 @@ export class ThreadRegistry {
     entry.parentId = authorityId(info) ?? entry.parentId ?? null
   }
 
-  /** The pair of closeHistoryEntry: its session is alive, so its entry is open again. Not persisted: the caller persists. */
-  reopenHistoryEntry(threadId: string, sessionId: string): boolean {
+  historyEntry(sessionId: string): ThreadSessionEntry | undefined { for (const t of this.threads.values()) { const hit = t.sessionHistory.findLast(h => h.sessionId === sessionId); if (hit) return hit } return undefined } // latest entry for a session across threads (survives delete from SessionRegistry)
+  reopenHistoryEntry(threadId: string, sessionId: string): boolean { // pair of closeHistoryEntry: entry is open again; caller persists
     const entry = this.threads.get(threadId)?.sessionHistory.findLast(h => h.sessionId === sessionId)
     if (!entry || entry.endedAt === undefined) return false
     delete entry.endedAt; delete entry.endedAs; delete entry.endSeen; delete entry.hostDown; return true

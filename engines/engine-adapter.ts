@@ -6,6 +6,7 @@
 
 import type { Limit } from '../shared/web-fleet.js'
 import type { SessionInfo, SpawnOpts } from '../sessions/registry.js'
+import type { ResolvedEngineProgram } from './engine-program.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ClosingTurn } from '../shared/closing-turn.js'
 import type { Activity, ChatResponse, StopError } from '../shared/web-api.js'
@@ -365,8 +366,8 @@ export interface EngineAdapter {
   conversationNow?(info: Pick<SessionInfo, 'tmuxName' | 'host'>): string | undefined
   /** The conversation id persisted in this engine's own per-session state (running or ended), keyed by `sessionId`. */
   conversationOfSession?(sessionId: string): string | undefined
-  /** Local CLI compatibility check run at Stage 0 spawn preflight and handoff eligibility (never GET /api/settings). Returns a refusal line or undefined. */
-  preflight?(): string | undefined
+  /** Engine-specific CLI compatibility check on the already-located program. Returns a refusal line or undefined. */
+  preflight?(program: ResolvedEngineProgram): string | undefined
   /** Shared home-directory ownership for a resume continuation (e.g., Codex's CODEX_HOME). */
   resumeHome?(resume: ResumeContinuation): {
     readonly key: string

@@ -360,7 +360,7 @@ test('only infra/tmux-session.ts creates a tmux session', () => {
 
 // `spawn\w*\(` also matches a declaration whose params mention the 'codex' literal.
 const CALL_OPENER = /\b(?:Bun\.)?(?:execFileSync|execFile|execSync|exec|spawnSync|spawn)\(/g
-const MENTIONS_CODEX = /['"`]codex['"`]|\bcodex (?:mcp|resume|exec)\b/
+const MENTIONS_CODEX = /['"`]codex['"`]|\bcodex (?:mcp|resume|exec)\b|\bcodexSpawnEnv\(/
 
 function codexCalls(src: string): { call: string; opaque: boolean; codex: boolean }[] {
   const calls: { call: string; opaque: boolean; codex: boolean }[] = []

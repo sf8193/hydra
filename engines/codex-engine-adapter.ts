@@ -6,7 +6,7 @@
 // Hooks (codex-hook.ts) record session state; the rollout JSONL owns turn completion, answers, and token counts.
 
 import { execFileSync } from 'child_process'
-import { engineCommand, paneEnv } from './engine-program.js'
+import { engineCommand, type ResolvedEngineProgram } from './engine-program.js'
 import { mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
@@ -59,38 +59,26 @@ export function writeCodexHooks(homeDir: string): void {
   renameSync(tmp, path)
 }
 
-const noDaemonOk = new Map<string, string>()
+const noDaemonCache = new Map<string, { versionKey: string; refusal: string | undefined }>()
 /**
- * Return a refusal line when the codex binary resolves locally and lacks `--no-daemon`.
- * Called from Stage 0 spawn preflight and handoff eligibility (never `GET /api/settings`).
- * Caches by realpath + inode/mtime/size so upgrades, downgrades, and symlink swaps re-check automatically.
+ * Return a refusal line when the resolved codex binary lacks `--no-daemon`.
+ * Caches both passes and deterministic missing-flag refusals by realpath + inode/mtime/size; transient spawn errors stay uncached.
  */
-export function codexNoDaemonRefusal(): string | undefined {
-  const command = engineCommand('codex')
-  if (!command) return undefined
-  let resolved = Bun.which(command, { PATH: process.env.PATH ?? '' })
-  let panePath: string | undefined
-  if (!resolved) {
-    const pane = paneEnv.path()
-    if (pane) {
-      resolved = Bun.which(command, { PATH: pane })
-      if (resolved) panePath = pane
-    }
-  }
-  if (!resolved) return undefined
+export function codexNoDaemonRefusal(program: ResolvedEngineProgram): string | undefined {
   let versionKey: string
   let real: string
   try {
-    real = realpathSync(resolved)
+    real = realpathSync(program.resolved)
     const s = statSync(real)
     versionKey = `${s.ino}:${s.mtimeMs}:${s.size}`
   } catch { return undefined }
-  if (noDaemonOk.get(real) === versionKey) return undefined
+  const cached = noDaemonCache.get(real)
+  if (cached?.versionKey === versionKey) return cached.refusal
   let help: string
   try {
-    help = execFileSync(engineCommand('codex')!, ['--help'], {
+    help = execFileSync(program.resolved, ['--help'], {
       encoding: 'utf8',
-      env: panePath ? { ...codexSpawnEnv(), PATH: panePath } : codexSpawnEnv(),
+      env: program.panePath ? { ...codexSpawnEnv(), PATH: program.panePath } : codexSpawnEnv(),
       timeout: 5_000,
       killSignal: 'SIGKILL',
     })
@@ -98,11 +86,11 @@ export function codexNoDaemonRefusal(): string | undefined {
     if ((err as { code?: string }).code === 'ENOENT') return undefined
     return `codex CLI check (${real} --help) failed: ${err}`
   }
-  if (!/^\s+--no-daemon\b/m.test(help)) {
-    return `codex binary "${real}" does not support --no-daemon; upgrade codex CLI`
-  }
-  noDaemonOk.set(real, versionKey)
-  return undefined
+  const refusal = /^\s+--no-daemon\b/m.test(help)
+    ? undefined
+    : `codex binary "${real}" does not support --no-daemon; upgrade codex CLI`
+  noDaemonCache.set(real, { versionKey, refusal })
+  return refusal
 }
 
 function registerCodexConfig(homeDir: string, sessionId: string, tmuxName: string, plan: boolean): void {
@@ -160,11 +148,11 @@ export class CodexEngineAdapter implements EngineAdapter {
     private readonly claude: ClaudeEngine,
     private readonly piggyback: CodexPiggyback,
     private readonly registry: Pick<SessionRegistry, 'get' | 'values'>,
-    private readonly installer: typeof codexConfigInstaller = codexConfigInstaller,
-    opts: { pollMs?: number; historyOf?: CodexHistoryLookup } = {},
+    private readonly installer: typeof codexConfigInstaller,
+    opts: { pollMs?: number; historyOf: CodexHistoryLookup },
   ) {
     this.paster = new PanePaster('codex', opts)
-    this.historyOf = opts.historyOf ?? (() => undefined)
+    this.historyOf = opts.historyOf
   }
 
   async start(): Promise<void> {}
@@ -196,8 +184,8 @@ export class CodexEngineAdapter implements EngineAdapter {
     return codexHookState(sessionId)?.threadId
   }
 
-  preflight(): string | undefined {
-    return codexNoDaemonRefusal()
+  preflight(program: ResolvedEngineProgram): string | undefined {
+    return codexNoDaemonRefusal(program)
   }
 
   /** Single owner of prior threadId/homeName lookup across resumeHome() and launch(). */

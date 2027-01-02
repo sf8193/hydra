@@ -1,6 +1,6 @@
 // The models a person can start on, for the web app's Settings, and what Home's box asks for.
 
-import { engineProgramRefusal } from '../engines/engine-program.js'
+import { localEngineRefusal } from './placement.js'
 import { resolveAnyEngineAlias, spawnDefault, spawnModel } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import type { ModelChoices } from '../shared/web-settings.js'
@@ -8,7 +8,7 @@ import { parseModelSpawn, SPAWN_RE, spawnWithoutTask } from './command-patterns.
 
 /** By engine; one whose program isn't installed here is left out. */
 export const modelChoices = (): ModelChoices => (Object.keys(ENGINE_PROFILES) as EngineName[])
-  .filter(e => !engineProgramRefusal(e))
+  .filter(e => !localEngineRefusal(e))
   // agy's own label is its command; a person knows it as Antigravity.
   .map(e => ({ engine: e === 'agy' ? 'Antigravity' : ENGINE_PROFILES[e].label, models: Object.keys(ENGINE_PROFILES[e].aliases) }))
 
