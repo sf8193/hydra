@@ -113,6 +113,9 @@ export function tmuxSessionState(name: string, opts: { ignoreHold?: boolean } = 
   }
 }
 
+/** The command a person types to end the tmux session `name`, and only that one (an exact target: a bare name takes any session that starts with it). */
+export const killSessionCommand = (name: string): string => `tmux kill-session -t ${exactTarget(name)}`
+
 /** A session's liveness as tmux reports it: a tmux that does not answer is 'unreachable', not 'dead'. */
 export function tmuxLiveness(name: string, opts: { ignoreHold?: boolean } = {}): SessionLiveness {
   const state = tmuxSessionState(name, opts)

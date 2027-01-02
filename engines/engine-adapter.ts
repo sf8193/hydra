@@ -14,9 +14,12 @@ import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
 import type { HostName, LaunchSignInVia, SessionLiveness } from '../shared/host-protocol.js'
 import type { EngineName } from '../shared/engines/index.js'
 import { metered } from '../shared/loop-watch.js'
-/** Thrown when a failed launch/resume could not confirm its pane stopped; halts recovery cascades so tier 3 cannot spawn a duplicate. */
+/**
+ * Thrown when a failed launch/resume could not confirm its pane stopped; halts recovery cascades so tier 3 cannot spawn a duplicate.
+ * `pane` is the one left running: the revive keeps it on the record it restores (`unstoppedPane`), and the next revive stops it first.
+ */
 export class UnconfirmedStopError extends Error {
-  constructor(message: string) { super(message); this.name = 'UnconfirmedStopError' }
+  constructor(message: string, readonly pane: Pick<SessionInfo, 'tmuxName' | 'host'>) { super(message); this.name = 'UnconfirmedStopError' }
 }
 
 /**
