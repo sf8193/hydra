@@ -384,6 +384,23 @@ describe('a relaunch for the tools', () => {
     await until(() => !heldFor({ threadId: s.threadId }))
     expect(registry.get('rl-rl-slow-2')).toBeDefined()
   })
+  // Guards: a saveServed write failure (e.g. ENOSPC) after a silent resume skipping holdsUntold on the new session.
+  test('a saveServed error after resume still marks holdsUntold on a session with active holds', async () => {
+    const { spyOn } = await import('bun:test')
+    const atomicWrite = await import('../../infra/atomic-write.js')
+    const s = mk('rl-hold-err'); inThread(s)
+    threadRegistry.get(s.threadId)!.holds = [{ id: 'h-1', dont: 'wait', until: 'done', by: 'you', setAt: 1, setBy: 'rl-hold-err' }]
+    _setRecoveryDeps({ tryResume: resumeAs('rl-hold-err-2', []) })
+    markDue(s)
+    const spy = spyOn(atomicWrite, 'atomicWriteFileSync').mockImplementationOnce(() => { throw new Error('ENOSPC') })
+    try {
+      const r = await relaunchInThread({ tmuxName: s.tmuxName, sessionId: s.sessionId, threadId: s.threadId }, 't', 'tools')
+      expect(r.ok).toBe(true)
+      expect(registry.get('rl-rl-hold-err-2')?.holdsUntold).toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })
 
 describe('a pending ScheduleWakeup, read from a Claude transcript', () => {

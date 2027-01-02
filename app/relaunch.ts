@@ -32,7 +32,7 @@ import { notifyParentOfEnd } from './parent-notice.js'
 import type { SessionRef } from './login-outage.js'
 
 /**
- * Tagged failure union for a relaunch attempt (replacing overlapping optional flags).
+ * Tagged failure union for a relaunch attempt.
  * - `busy`: still running and cannot relaunch right now; retry later.
  * - `not-started`: refused or failed before tearing down the session; do not retry as busy.
  * - `torn-down`: old session was torn down and no new session started; `dropped` notifications were discarded.
@@ -111,18 +111,15 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
       if (!out.ok && lastWord) return { ok: false, kind: 'busy', reason: lastWord }
       if (!out.ok) {
         const tornDown = wasTornDown(out.failure)
-        if (when !== 'tools' && out.failure.kind === 'unstopped-pane') {
-          await warnUnstoppedPane(p.threadId, out.failure)
-            .catch(err => process.stderr.write(`daemon: relaunch: failed to warn unstopped pane for ${p.tmuxName}: ${err}\n`))
+        if (when !== 'tools' && out.failure.kind === 'unstopped-pane') await warnUnstoppedPane(p.threadId, out.failure)
+        if (!tornDown) {
+          // Refused before the kill: it runs on, with its queue and what it owed.
+          if (retired) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId) }
+          return { ok: false, kind: 'not-started', reason: out.failure.reason }
         }
-        if (!retired) {
-          return tornDown
-            ? { ok: false, kind: 'torn-down', reason: out.failure.reason, dropped: 0 }
-            : { ok: false, kind: 'not-started', reason: out.failure.reason }
-        }
-        // Refused before the kill: it runs on, with its queue and what it owed. Torn down and not started: what waited for it goes nowhere.
-        if (!tornDown) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId); return { ok: false, kind: 'not-started', reason: out.failure.reason } }
-        return dropAll(out.failure.reason)
+        return retired
+          ? dropAll(out.failure.reason)
+          : { ok: false, kind: 'torn-down', reason: out.failure.reason, dropped: 0 }
       }
       if (retired) {
         transport.moveQueue(p.sessionId, out.result.sessionId)
@@ -130,8 +127,7 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
         movePendingReplies(p.sessionId, out.result.sessionId)
         retired = false
       }
-      // Best-effort post-launch bookkeeping: a persist error must not misreport a live relaunch as failed/not-started,
-      // and a saveServed error must not skip marking holdsUntold on a resumed session with active holds.
+      // Best-effort save: a disk error must not misreport a live relaunch or skip marking holdsUntold below.
       if (due.delete(p.sessionId)) {
         try { saveServed(toolsHash()) } catch (err) {
           process.stderr.write(`daemon: relaunch: saveServed failed for ${out.result.name}: ${err}\n`)
@@ -140,12 +136,7 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
       // Only a silent resume skips buildInitialPrompt; a fork or respawn fallback already included active holds in its start prompt.
       if (when === 'tools' && out.method === 'resumed') {
         const next = registry.get(out.result.sessionId)
-        if (next && ownerHoldsOf(next)?.length) {
-          next.holdsUntold = true
-          try { registry.persist() } catch (err) {
-            process.stderr.write(`daemon: relaunch: registry.persist failed for ${out.result.name}: ${err}\n`)
-          }
-        }
+        if (next && ownerHoldsOf(next)?.length) { next.holdsUntold = true; registry.persist() }
       }
       // Silent, nobody would hear of a launch that never connected: for the tools, that is a failure (what was queued waits for it to connect).
       if (when === 'tools' && out.result.bridge) {
