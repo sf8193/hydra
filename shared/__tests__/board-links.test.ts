@@ -14,5 +14,5 @@ test('only a PR\'s own page or its /files is keyed as the PR', () => {
 // Guards: two pages of GitHub that differ in case taken for one link because their address starts as a PR's does.
 test('linkKey folds the case of a PR\'s repo, and of nothing else', () => {
   expect(linkKey('http://github.com/Owner/Repo/pull/42/commits/ABC')).toBe('https://github.com/owner/repo/pull/42/commits/ABC')
-  for (const url of ['https://github.com/Owner/Repo/pull/notanumber', 'https://github.com/Owner/Repo/pull/42x', 'https://github.com/Owner/Re%20po/pull/42']) expect(linkKey(url)).toBe(url)
+  for (const url of ['http://example.com/A', 'https://github.com/Owner/Repo/pull/notanumber', 'https://github.com/Owner/Repo/pull/42x', 'https://github.com/Owner/Re%20po/pull/42']) expect(linkKey(url)).toBe(url)
 })

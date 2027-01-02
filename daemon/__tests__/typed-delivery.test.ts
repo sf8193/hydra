@@ -64,7 +64,7 @@ afterEach(() => {
 })
 
 describe('deliveryDecision', () => {
-  const f = (o: Partial<DeliveryFacts> = {}): DeliveryFacts => ({ trusted: true, needsTyping: true, working: true, holdFull: false, ...o })
+  const f = (o: Partial<DeliveryFacts> = {}): DeliveryFacts => ({ trusted: true, needsTyping: true, working: true, holdFull: false, noHold: false, ...o })
   test('off is always channel', () => expect(deliveryDecision('off', f()).kind).toBe('channel'))
   test('paste: working -> paste, idle -> channel', () => {
     expect(deliveryDecision('paste', f()).kind).toBe('paste')
@@ -74,6 +74,12 @@ describe('deliveryDecision', () => {
     expect(deliveryDecision('hold', f()).kind).toBe('hold')
     expect(deliveryDecision('hold', f({ holdFull: true })).kind).toBe('paste')
     expect(deliveryDecision('hold', f({ working: false })).kind).toBe('channel')
+  })
+  // Guards: a merge tapped on Home typed when the hold is full, where a failed paste sends every held message untyped into the turn.
+  test('hold: one that may not be held overtakes the queue, full or not; paste still types it', () => {
+    for (const holdFull of [false, true]) expect(deliveryDecision('hold', f({ noHold: true, holdFull })).kind).toBe('overtake')
+    expect(deliveryDecision('hold', f({ noHold: true, working: false })).kind).toBe('channel')
+    expect(deliveryDecision('paste', f({ noHold: true })).kind).toBe('paste')
   })
   test('untrusted, or a session that needs no typing, is channel in every mode', () => {
     for (const m of ['off', 'paste', 'hold'] as const) {

@@ -9,7 +9,7 @@ export type PrEnd = { prUrl: string; how: 'merged' | 'closed'; to: string }
 
 const TOLD_TTL_MS = 7 * 24 * 60 * 60_000
 const keyOf = ({ prUrl, how, to }: PrEnd): string => `pr-ended:${prKey(prUrl)}:${how}:${to}`
-/** What came of telling: `retry`, it is still owed; `drop`, it failed in a way no later try mends, or may have landed. */
+/** What came of telling: `retry`, it is still owed; `drop`, it failed in a way no later try mends, or may have landed: whoever waits on it leaves it. Not recorded, so a later poll's watch tries once more and ends. */
 export type Telling = 'told' | 'retry' | 'drop'
 const telling = new Map<string, { since: number; done: Promise<Telling> }>()
 /** When GitHub was last asked about a PR it gave as open, or as merged. */
@@ -24,11 +24,11 @@ export const prEndedTold = (end: PrEnd): boolean => checkIdempotency(keyOf(end))
 export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean | 'drop'>, at = nowMs(), ifOtherFails: 'tell' | 'leave' = 'tell'): Promise<Telling> {
   const key = keyOf(end)
   let left: Telling | undefined
-  for (let other = telling.get(key); other; other = telling.get(key)) { const came = await other.done; if (came === 'told') return prEndedTold(end) ? 'told' : 'retry'; if (ifOtherFails === 'leave') left = came }
+  for (let other = telling.get(key); other; other = telling.get(key)) { const came = await other.done; if (came === 'told') return prEndedTold(end) ? 'told' : 'retry'; if (came === 'drop' || ifOtherFails === 'leave') left = came }
   if (prEndedTold(end)) return 'told'
   if (left || (end.how === 'closed' && reopenedSince(end.prUrl, at))) return left ?? 'retry'
   const ours = (): boolean => telling.get(key)?.done === done   // not once forgotten: a close since then is another
-  const run = tell().then((landed): Telling => { if (landed === true && ours()) registerIdempotency(key, '', TOLD_TTL_MS, 'completed', at); return landed === true ? 'told' : landed || 'retry' }).finally(() => { if (ours()) telling.delete(key) })
+  const run = tell().then((landed): Telling => { if (landed === true && ours()) registerIdempotency(key, '', TOLD_TTL_MS, 'completed', at); return landed === true ? 'told' : landed && ours() ? 'drop' : 'retry' }).finally(() => { if (ours()) telling.delete(key) })
   const done = run.catch((): Telling => 'retry')
   telling.set(key, { since: at, done })
   return run

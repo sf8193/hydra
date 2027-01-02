@@ -34,13 +34,14 @@ import { nowMs } from '../shared/clock.js'
 // The rule: one place that knows when each path applies
 // ---------------------------------------------------------------------------
 
-export type DeliveryDecision = { kind: 'channel' } | { kind: 'paste' } | { kind: 'hold' }
+export type DeliveryDecision = { kind: 'channel' } | { kind: 'paste' } | { kind: 'hold' } | { kind: 'overtake' }
 
 export type DeliveryFacts = {
   trusted: boolean      // sender is in HYDRA_TYPED_DELIVERY_USER_IDS
   needsTyping: boolean  // a live session of an engine that distrusts a mid-turn channel message: a trusted sender's message is typed into its pane
   working: boolean      // mid-turn right now
   holdFull: boolean     // this session's hold queue is at its bound
+  noHold: boolean       // its sender waits to hear that it was taken: it goes by the channel now, past any held message
 }
 
 export function deliveryDecision(mode: TypedDeliveryMode, f: DeliveryFacts): DeliveryDecision {
@@ -50,6 +51,7 @@ export function deliveryDecision(mode: TypedDeliveryMode, f: DeliveryFacts): Del
     case 'paste': return f.working ? { kind: 'paste' } : { kind: 'channel' }
     case 'hold':
       if (!f.working) return { kind: 'channel' }
+      if (f.noHold) return { kind: 'overtake' }
       return f.holdFull ? { kind: 'paste' } : { kind: 'hold' }
     default: {
       const unreachable: never = mode
@@ -151,7 +153,6 @@ async function release(info: SessionInfo | undefined, h: Held, how: 'channel' | 
 /**
  * Deliver a user message. `channel` sends the normal notification; it is the fallback for every other path.
  * `released`: a message that was held has now gone, by either path. The caller arms the reply guard for every outcome.
- * `noHold`: its sender waits to hear that it was taken, so it goes now by the channel, past any message still held.
  */
 export async function deliverUserMessage(
   sessionId: string,
@@ -168,18 +169,18 @@ export async function deliverUserMessage(
   const live = needsTyping(info)
   const queue = held.get(sessionId)
   const working = mode !== 'off' && trusted && live ? await deps.isWorking(info) : false
-  const decision = deliveryDecision(mode, { trusted, needsTyping: live, working, holdFull: (queue?.length ?? 0) >= HOLD_QUEUE_MAX })
+  const decision = deliveryDecision(mode, { trusted, needsTyping: live, working, holdFull: (queue?.length ?? 0) >= HOLD_QUEUE_MAX, noHold })
 
   let outcome: DeliveryOutcome
   switch (decision.kind) {
     case 'hold': {
-      if (noHold) { channel(); outcome = { by: 'channel' }; break }
       const q = queue ?? []
       q.push({ content, meta, channel, released, heldAt: deps.now() })
       held.set(sessionId, q)
       outcome = { by: 'held', queued: q.length }
       break
     }
+    case 'overtake': channel(); outcome = { by: 'channel' }; break
     case 'paste':
       if (live && await deps.paste(info, content, meta)) { outcome = { by: 'paste' }; break }
       await releaseIdleQueue(sessionId)

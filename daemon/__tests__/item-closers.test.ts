@@ -6,7 +6,7 @@ import { actRequest } from '../../app/web-act.js'
 import { mergeAct, prState, type MergeDeps } from '../../app/web-merge.js'
 import { isMergedPr, listRecentMergedPrs, recordMergedPr, _resetMergedPrsForTesting } from '../../connectors/github/merged-prs.js'
 import { forgetPrClosed, tellPrEndedOnce } from '../../connectors/github/pr-end.js'
-import { autoWatch, ensureMergeCloseWatch, listWatches, prWatchDeps, unwatchPr, watchPr, _loadForTesting, _pollAllForTesting, _setPortsForTesting, _setWatchForTesting, type WatchEntry } from '../../connectors/github/pr-watch.js'
+import { autoWatch, ensureMergeCloseWatch, listWatches, prWatchDeps, retargetWatches, unwatchPr, watchPr, _loadForTesting, _pollAllForTesting, _setPortsForTesting, _setWatchForTesting, type WatchEntry } from '../../connectors/github/pr-watch.js'
 import { emit, on, type EventMap } from '../../infra/event-bus.js'
 import * as idempotency from '../../infra/idempotency.js'
 import { clearIdempotency, listIdempotencyEntries } from '../../infra/idempotency.js'
@@ -923,4 +923,45 @@ test('widening the watch of a PR with no comments reads it once', async () => {
   prWatchDeps.api = async e => { if (e.includes('/comments?') && ++reads > 2) throw new Error('read again'); return api(e) }
   await Promise.race([watchPr(PR, s.sessionId, s.threadId), (async () => { for (let n = 0; n < 50; n++) await settle() })()])
   expect([reads, listWatches()[0]!.wakeOn]).toEqual([2, undefined])
+})
+
+// Guards: a notice that may have landed sent again by a caller that waited on it, or a close dropped for good though asked about again since.
+test('a dropped notice is left by every caller that waited on it, unless the close was forgotten meanwhile', async () => {
+  session('kid')
+  for (const forgotten of [false, true]) {
+    told = []
+    const end = { prUrl: PR, how: 'closed', to: 't-kid' } as const
+    const first = tellPrEndedOnce(end, async () => { await settle(); return 'drop' }), waited = tellPrEndedOnce(end, async () => true, NOW, 'leave'), notice = notifyPrEndedOnce(end)
+    if (forgotten) forgetPrClosed(PR, NOW, 't-kid')
+    expect([forgotten, await first, await waited, await notice, told]).toEqual(forgotten ? [true, 'retry', 'retry', true, ['t-kid']] : [false, 'drop', 'drop', false, []])
+  }
+})
+
+// Guards: a watch moved to another thread while its notice may have landed letting a second watch send it to the first thread again.
+test('a watch moved while its notice failed for good is still owed, and the one that waited on it is not', async () => {
+  const s = session('kid')
+  const kin = session('new')
+  let tries = 0
+  try {
+    await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['close'] })
+    const moved = listWatches()[0]!
+    setSpecialist('ops', { threadId: 't-kid' } as never)
+    await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['close'] })
+    _setPortsForTesting({ onWatchRemoved: () => {}, deliver: async () => { tries++; await settle(); removeSpecialist('ops'); retargetWatches(s, kin); setSpecialist('ops', { threadId: 't-kid' } as never); return { ok: false, failure: { kind: 'uncertain-gone', reason: 'x', cause: 'x' } } } })
+    pr = { ...pr, state: 'closed', merged: true }
+    await _pollAllForTesting()
+    expect([tries, moved.to, listWatches().map(w => w.to)]).toEqual([1, 't-new', ['t-new']])
+  } finally { removeSpecialist('ops') }
+})
+
+// Guards: a watch somebody asked for ended by another's, or comments not yet sent skipped by taking an auto-watch's place in the PR.
+test('a watch that takes over an auto-watch leaves the ones asked for, and keeps its own place if it has one', async () => {
+  const s = session('kid')
+  const saved = (to: string, over: Partial<WatchEntry>) => _setWatchForTesting({ prUrl: PR, owner: 'o', repo: 'r', prNumber: 42, to, threadId: to, lastCheckedAt: '', lastReviewCommentId: 0, lastIssueCommentId: 0, lastReviewId: 0, lastHeadSha: '', lastCheckStatus: 'unknown', createdAt: 1, ...over })
+  for (const [own, place] of [[{}, 0], [{ wakeOn: ['close'], lastReviewCommentId: 5 }, 5]] as [Partial<WatchEntry>, number][]) {
+    unwatchPr(PR)
+    saved(s.threadId, own); saved('t-board', { auto: true, lastReviewCommentId: 7 }); saved('t-pm', { lastReviewCommentId: 8 })
+    await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['feedback', 'green'] })
+    expect(listWatches().map(w => [w.to, w.lastReviewCommentId])).toEqual([['t-kid', place], ['t-pm', 8]])
+  }
 })
