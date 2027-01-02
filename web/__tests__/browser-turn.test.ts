@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { saidAskId } from '../../shared/home-board.js'
 import { describeBrowser, type BrowserHarness } from './browser-harness.js'
 
 const who = `document.querySelector('.qa .who span:nth-child(2)')?.textContent`
@@ -105,7 +106,7 @@ describeBrowser('the question screen in a browser', (h) => {
     await ask('lead', 'Which room?', '&since=-90&card')
     await until(`!document.querySelector('.ans').textContent.includes('no longer waits')`)
     // Answered from another tab, whose sends this one is told of: the same.
-    await js(`(() => { const o = [{ key: 'far', thread: 'web-lead', text: 'yes', asks: ['Which room?'], state: 'sending', at: Date.now() }]; dispatchEvent(new StorageEvent('storage', { key: 'hydra.outbox', oldValue: '[]', newValue: JSON.stringify(o) })) })()`)
+    await js(`(() => { const o = [{ key: 'far', thread: 'web-lead', text: 'yes', asks: ${JSON.stringify(Object.values(h.fake.cards()['web-lead'] ?? []).map(c => c.id))}, state: 'sending', at: Date.now() }]; dispatchEvent(new StorageEvent('storage', { key: 'hydra.outbox', oldValue: '[]', newValue: JSON.stringify(o) })) })()`)
     await until(`document.querySelector('.ans').textContent.includes('no longer waits')`)
     await hit('a')
     expect(await js(`[document.activeElement.value, ${who}]`)).toEqual(['we havealsa', 'lead'])
@@ -280,12 +281,35 @@ describeBrowser('the question screen in a browser', (h) => {
     }
   }, 20_000)
 
+  // Guards: Undo leading back to another session because the question was reworded while its answer could be taken back.
+  test('Undo brings back a question its session reworded', async () => {
+    for (const id of ['lead', 'pixel', 'otter']) await make(`answered?id=${id}`)
+    await ask('pixel', 'Ship it when?', '&since=-999&key=Ship&card')
+    await ask('lead', 'Which room?', '&since=-998')
+    await fresh('#/turn')
+    await until(`${who} === 'pixel' && ${ready}`)
+    await hit('b')
+    await until(`${who} === 'lead' && !!document.querySelector('.undo .btn')`)
+    await make('reword?key=Ship&text=Ship+the+fix+when%3F')
+    // A guest in the same chat asks too, and has waited longer: the chat alone does not say whose question it was.
+    await make('share?id=maple&to=web-pixel')
+    const count = await js(`parseInt(document.querySelector('.turn h1').textContent)`)
+    await ask('maple', 'Which font?', '&since=-1000')
+    await until(`parseInt(document.querySelector('.turn h1').textContent) === ${count + 1}`)
+    await click('.undo .btn', 'Undo')
+    await until(`${who} === 'pixel' && ${asks} === 'Ship the fix when?'`)
+    // Taken back in storage too, or the next page waits for it to be sent.
+    await until(`!JSON.parse(localStorage.getItem('hydra.outbox') ?? '[]').length`)
+    await make('share?id=maple&to=web-maple')
+    for (const id of ['lead', 'pixel', 'maple']) await make(`answered?id=${id}`)
+  }, 20_000)
+
   // Guards: a plain reminder with no way off the question screen or Home but words that wake its session, Done offered where it clears
   // nothing, a double press clearing the next one too, a second Done in the chat, and the buttons past a phone's edge.
   test('clears a plain reminder by Done, without a word to its session, and offers it on nothing else', async () => {
     const done = `document.querySelectorAll('.turn .rest [aria-keyshortcuts=d]').length`
     const record = () => js(`(() => { window.posts = []; const real = fetch; window.fetch = (u, o) => { if (o?.method === 'POST') posts.push([String(u).replace(location.origin, ''), o.body]); return real(u, o) } })()`)
-    const quieted = (...names: string[]) => names.map(n => ['/api/quiet', JSON.stringify({ kind: 'done', thread: `web-${n}` })])
+    const quieted = (...asked: [string, string][]) => asked.map(([id, text]) => ['/api/quiet', JSON.stringify({ kind: 'done', targets: [{ askId: saidAskId(id, text), rev: Bun.hash.crc32(text) }] })])
     for (const id of ['lead', 'pixel', 'otter']) await make(`answered?id=${id}`)
     await ask('pixel', 'Check the logs', '&since=-999')
     await ask('lead', 'Check the traces', '&since=-998')
@@ -301,10 +325,10 @@ describeBrowser('the question screen in a browser', (h) => {
       await hit('d')
       await hit('d')
       await until(`${who} === 'lead' && ${ready}`)
-      expect(await js(`posts`)).toEqual(quieted('pixel'))
+      expect(await js(`posts`)).toEqual(quieted(['pixel', 'Check the logs']))
       await click('.turn .rest button', 'Done')
       await until(`${who} === 'otter' && ${ready}`)
-      expect(await js(`[${done}, posts]`)).toEqual([0, quieted('pixel', 'lead')])
+      expect(await js(`[${done}, posts]`)).toEqual([0, quieted(['pixel', 'Check the logs'], ['lead', 'Check the traces'])])
     } finally {
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     }
@@ -321,13 +345,12 @@ describeBrowser('the question screen in a browser', (h) => {
     await until(`${asks} === 'Which day?'`)
     expect(await js(done)).toBe(0)
     await make('answered?id=lead')
-    // Its ask may be the item that names it as builder, listed under another's line.
+    // An item of another session that names it as builder is an ask of its own.
     await ask('pixel', 'Check the logs', '&since=-999')
     await ask('lead', 'Review the case', '&since=-995&key=c2&builder=pixel')
     await skipTo('pixel')
-    expect(await js(done)).toBe(0)
+    expect(await js(done)).toBe(1)
     await make('answered?id=lead')
-    await until(`${done} === 1`)
     await fresh('#/home')
     const row = `[aria-label$="details for pixel"]`
     await until(`!!document.querySelector('${row}')`)
@@ -344,7 +367,7 @@ describeBrowser('the question screen in a browser', (h) => {
     await record()
     await click('.peek .done')
     await until(`!document.querySelector('.peek .done')`)
-    expect(await js(`posts`)).toEqual(quieted('pixel'))
+    expect(await js(`posts`)).toEqual(quieted(['pixel', 'Check the logs']))
     for (const id of ['lead', 'pixel', 'otter']) await make(`answered?id=${id}`)
   }, 20_000)
 })

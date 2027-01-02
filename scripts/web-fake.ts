@@ -4,10 +4,11 @@
 
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardGroup } from '../shared/session-group.js'
-import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
+import { saidAskId, saidItemId, troubleAskId, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
 import type { Act } from '../shared/acts.js'
-import { clearsItem } from '../shared/quiet.js'
-import { answerTo, type FixRequest, type PageEvent, type PostRequest, type PushRequest, type ShownItem, type SpawnRequest, type KeysRequest, type Activity } from '../shared/web-api.js'
+import { quietAfter } from '../shared/quiet.js'
+import type { ProjectedAsk } from '../shared/project-board.js'
+import { answerTo, type FixRequest, type PageEvent, type PostRequest, type PushRequest, type Quiet, type QuietRequest, type SpawnRequest, type KeysRequest, type Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import type { SettingsResponse } from '../shared/web-settings.js'
 import { DEFAULT_ICON, type BuiltInIcon } from '../shared/web-look.js'
@@ -76,6 +77,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
     session('pixel', '🟪', 'Polish the phone layout', 'needs_you', need('Keep the headers in small capitals?')),
     session('notes', '📝', 'Draft the release notes', 'idle'),
   ]
+  const MERGE_ASK = saidAskId('otter', 'Merge PR 212?')
   const flat = (list: BoardSession[]): BoardSession[] => list.flatMap(s => [s, ...flat(s.children ?? [])])
   const board = (): HomeBoard => ({
     title: 'Sessions', scoped: false, sessions, more: demo ? 0 : 3, longIdle: demo ? [] : [{ name: 'fern', url: '' }], recent: [], ...(groups && { groups }),
@@ -124,7 +126,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
   /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `key`: an overview's item, `builder`: who it names. `said`: what its session says as it asks, with `files`. `card`: with a card to answer it, and its `context` and first `label`. */
-  const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number; state?: true; key?: string; chip?: { name: string }; decision?: string; act?: Act; moveUrl?: string; direct?: { url: string; label: string } }[] = []
+  const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number; state?: true; key?: string; chip?: { name: string }; decision?: string; askId?: string; act?: Act; moveUrl?: string; direct?: { url: string; label: string } }[] = []
   /** Every screen and summary asked for, by path. */
   const reads: string[] = []
   /** What the running session shows and uses, by thread; `hold` leaves the next screen ask unanswered until /_fake/let. */
@@ -152,10 +154,10 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** POST /_fake/card?thread= opens a decision card; `acts` is every tap that arrived. */
   const cards: Record<string, { id: string; question: string; context?: string; options: { choice: string; label: string; pick?: true }[] }[]> = {}
   const acts: string[] = []
-  /** What POST /api/quiet put off; mute is not faked. */
-  const later: Record<string, Record<string, number>> = {}
-  /** The reply that asked each question, as the board names it. */
-  const askedIn: Record<string, Record<string, string>> = {}
+  /** What POST /api/quiet put off or muted. */
+  let quiet: Quiet = { snoozedUntil: {}, mutedThreads: {} }
+  /** The reply that asked each question, by ask. */
+  const askedIn: Record<string, string> = {}
   let mergeAsked = false, githubDown = false, pushed = false
   let asks = 0
   let voiceOn = !!voice, transcribeText = 'hello from voice', transcribeErr: { status: number; error: string } | undefined
@@ -244,10 +246,10 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         const id = url.searchParams.get('id')!, text = url.searchParams.get('text')!, words = url.searchParams.get('said'), decision = url.searchParams.has('card') ? `c${++asks}` : undefined
         const m = words ? message({ who: 'session' }, words) : undefined
         // `files`: names its message carries, comma between; the request's body is what the ones that are no picture hold.
-        if (m) { m.files = url.searchParams.get('files')?.split(',') ?? []; made.set(m.id, await req.text()); say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
+        if (m) { m.files = url.searchParams.get('files')?.split(',') ?? []; made.set(m.id, await req.text()); say(`web-${id}`, m); askedIn[decision ?? saidAskId(id, text)] = m.id }
         if (decision) (cards[`web-${id}`] ??= []).push({ id: decision, question: text, context: url.searchParams.get('context') ?? undefined, options: [{ choice: 'a', label: url.searchParams.get('label') ?? 'Today', pick: true }, { choice: 'b', label: 'Monday' }] })
         const [verb, via] = url.searchParams.get('act')?.split('/') ?? [], moveUrl = url.searchParams.get('move'), direct = url.searchParams.get('direct'), page = url.searchParams.get('page'), key = url.searchParams.get('key'), builder = url.searchParams.get('builder')
-        asked.push({ session: { sessionId: id, name: id, url: '' }, text, ...(verb && { act: { verb, via } as Act }), ...(moveUrl && { moveUrl }), ...(direct && { direct: { url: direct, label: 'PR' } }), ...(page && { url: page }), ...(key && { key }), ...(builder && { chip: { name: builder } }), since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
+        asked.push({ session: { sessionId: id, name: id, url: '' }, text, askId: decision ?? (key ? saidItemId(id, key) : saidAskId(id, text)), ...(verb && { act: { verb, via } as Act }), ...(moveUrl && { moveUrl }), ...(direct && { direct: { url: direct, label: 'PR' } }), ...(page && { url: page }), ...(key && { key }), ...(builder && { chip: { name: builder } }), since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
         emit({ type: 'board' })
         return Response.json({})
       }
@@ -346,24 +348,20 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /api/quiet') {
-        const { kind, thread: at, asks: put, until, session: who, key, ask, items } = await req.json() as { kind: string; thread: string; asks: string[]; until: number; session?: string; key?: string; ask?: string; items?: ShownItem[] }
-        const clears = (n: (typeof asked)[number]) => !n.key || clearsItem(n, items ?? [])
-        if (kind === 'later') { const kept = { ...later[at] }; for (const a of put) if (until) kept[a] = until; else delete kept[a]; later[at] = kept }
-        if (kind === 'clear') {
-          for (let i = asked.length; i--;) if (threads.get(asked[i]!.session.sessionId) === at && put.includes(asked[i]!.text) && clears(asked[i]!) && !asked[i]!.decision && (!who || asked[i]!.session.sessionId === who)) asked.splice(i, 1)
-          later[at] = Object.fromEntries(Object.entries(later[at] ?? {}).filter(([a]) => !put.includes(a)))
-        } else if (kind === 'clear-item') {
-          for (let i = asked.length; i--;) if (clearsItem(asked[i]!, [{ session: who!, key: key!, ask: ask! }])) asked.splice(i, 1)
-          delete later[at]?.[ask!]
-        } else if (kind === 'done') {
-          const mine = flat(sessions).filter(s => threads.get(s.sessionId) === at)
-          for (const s of mine) Object.assign(s, { holds: false, progress: undefined })
-          for (let i = asked.length; i--;) if (threads.get(asked[i]!.session.sessionId) === at && clears(asked[i]!)) asked.splice(i, 1)
-          delete later[at]
+        const change = await req.json() as QuietRequest
+        if (change.kind !== 'done') quiet = quietAfter(quiet, change, Date.now())
+        else {
+          const asks = new Map(asksNow().map(a => [a.askId, a])), ids = new Set(change.targets.map(t => t.askId))
+          if (change.targets.some(t => asks.get(t.askId)?.rev !== t.rev)) return Response.json({ error: 'It changed since you looked' }, { status: 409 })
+          for (const s of flat(sessions)) if ([saidAskId(s.sessionId, s.progress?.self?.move ?? ''), troubleAskId(s.sessionId, 'attention')].some(id => ids.has(id))) Object.assign(s, { holds: false, progress: undefined, ...(s.status.state === 'needs_you' && { status: { ...s.status, state: 'idle' } }) })
+          for (let i = asked.length; i--;) if (ids.has(asked[i]!.askId!)) asked.splice(i, 1)
+          quiet = quietAfter(quiet, { kind: 'snooze', askIds: [...ids], until: 0 }, Date.now())
         }
         emit({ type: 'board' })
         return Response.json({})
       }
+      // `POST /_fake/reword?key=&text=` says an item in other words.
+      if (route === 'POST /_fake/reword') { const it = asked.find(a => a.key === url.searchParams.get('key'))!, card = Object.values(cards).flat().find(c => c.id === it.decision); it.text = url.searchParams.get('text')!; if (card) card.question = it.text; if (!url.searchParams.has('untold')) emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/card') {
         cards[thread] = [{ id: `c${++asks}`, question: 'Merge today or wait until Monday?', options: [{ choice: 'a', label: 'Merge today', pick: true }, { choice: 'b', label: 'Wait until Monday' }] }]
         emit({ type: 'board' })
@@ -375,7 +373,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/push') { pushed = true; return Response.json({}) }
       // `POST /_fake/merge` puts a PR to merge on otter.
       if (route === 'POST /_fake/merge') { mergeAsked = true; emit({ type: 'board' }); return Response.json({}) }
-      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [githubDown ? { need: 'otter', url: relaunch, error: 'GitHub answered 502' } : { ...(pushed && { asked: 'b'.repeat(40) }), at: Date.now() - 4 * 60_000, need: 'otter', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: '## Why\nThe test waited on a **real** clock. It now waits on `fakeClock`.\n\n- No change to what the app does\n- [The CI run](https://example.com/run) that failed\n\n![shot](https://example.com/x.png) <img src=x>', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
+      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [githubDown ? { askId: MERGE_ASK, url: relaunch, error: 'GitHub answered 502' } : { ...(pushed && { asked: 'b'.repeat(40) }), at: Date.now() - 4 * 60_000, askId: MERGE_ASK, url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: '## Why\nThe test waited on a **real** clock. It now waits on `fakeClock`.\n\n- No change to what the app does\n- [The CI run](https://example.com/run) that failed\n\n![shot](https://example.com/x.png) <img src=x>', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
       const tapped = /^\/api\/chats\/([^/]+)\/act$/.exec(url.pathname)
       if (tapped) {
         const { key, act } = await req.json() as { key: string; act: { choice: string; id?: string } }
@@ -571,8 +569,20 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       return new Response('no such path', { status: 404 })
   }
+  /** What the board's lines ask, as the server's own list has it: an item on the operator, or hydra's call for a session that says nothing. */
+  const asksNow = (): ProjectedAsk[] => {
+    const at = (sessionId: string, askId: string, text: string, askedAt: number) => ({ askId, rev: Bun.hash.crc32(text), text, askedAt, threadId: threads.get(sessionId)!, sessionId, canDone: true, canSnooze: true, ...(askedIn[askId] && { contextMsgId: askedIn[askId] }) })
+    return [
+      ...flat(sessions).flatMap((s): ProjectedAsk[] => {
+        const self = s.progress?.self
+        if (self?.holder !== 'you') return s.holds || s.status.state === 'needs_you' ? [{ ...at(s.sessionId, troubleAskId(s.sessionId, 'attention'), 'Needs you', 0), kind: 'trouble', troubleKind: 'attention', canSnooze: false }] : []
+        return [{ ...at(s.sessionId, saidAskId(s.sessionId, self.move), self.move, 0), kind: 'said' }]
+      }),
+      ...asked.filter(a => !a.state).map((a): ProjectedAsk => ({ ...at(a.session.sessionId, a.askId!, a.text, a.since), ...(a.decision ? { kind: 'choice' } : { kind: 'said' }), canDone: !a.decision && !a.chip })),
+    ].filter(a => !mergeAsked || a.askId !== MERGE_ASK).concat(mergeAsked ? [{ ...at('otter', MERGE_ASK, 'Merge PR 212?', 0), kind: 'item', key: 'PR 212', normKey: 'pr 212', ask: 'merge', prUrl: relaunch, pushedSince: pushed, canDone: false }] : [])
+  }
   /** What GET /api/board answers. */
-  const boardNow = () => ({ ...(voiceOn && { voice: true as const }), ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch, words: 'Merge PR 212?', ask: 'Merge PR 212?' }] }), askedIn, board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: [...(demo ? [] : ['birch']), ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+  const boardNow = () => ({ ...(voiceOn && { voice: true as const }), asks: asksNow(), board: board(), cards, quiet, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: [...(demo ? [] : ['birch']), ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,
@@ -587,7 +597,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return res
     },
   })
-  return { later, transcriptions, strays, looks, unlooked: (on = true) => { unlooked = on }, wears: (now: typeof icon) => { icon = now }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, screenHeld: () => held !== undefined, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => { transcribeGate?.resolve(); transcribeGate = undefined; server.stop(true) } }
+  return { later: () => quiet.snoozedUntil, cards: () => cards, transcriptions, strays, looks, unlooked: (on = true) => { unlooked = on }, wears: (now: typeof icon) => { icon = now }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, screenHeld: () => held !== undefined, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => { transcribeGate?.resolve(); transcribeGate = undefined; server.stop(true) } }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

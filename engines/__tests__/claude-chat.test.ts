@@ -94,6 +94,12 @@ describe('claude chat', () => {
     expect(read(idle(operator, 'q'), quiet, nudge, say).messages.map(m => m.id)).toEqual(['1'])
   })
 
+  // Guards: the chat's live step going blank for a session that says what it is doing with `now` and no progress.
+  it('takes what a session is doing from `now`', () => {
+    const lines = [idle('message_id="1" user="ann" user_id="77" operator="true"', 'go'), call('a', 'reply', { text: 'x', now: 'running the specs', items: [] }), result('a', 'sent (id: 5)'), call('b', 'set_progress', { chat_id: undefined, now: null, items: [] }), result('b', 'ok')]
+    expect(chatFrom(lines, '9').said).toEqual([{ at: Date.parse(AT), doing: 'running the specs' }])
+  })
+
   // Guards: what main does for one chat listed as its work in another, progress hydra refused counted, or words that differ from the ones hydra keeps, which lists the step twice.
   it('takes progress only from the chat it was said in, and only what hydra took', () => {
     const progress = (in_flight: string) => ({ progress: { in_flight, next: '', needs_you: [], holder: 'me' } })

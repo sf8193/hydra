@@ -1,11 +1,10 @@
 // A reply's `progress.overview` (a lead and items, each held by you, me or someone else): parsed, bounded, kept, cleared, derived.
 import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
-import { mergeAsks } from '../../app/web-merge.js'
-import { doneClears } from '../../shared/quiet.js'
+import { asksNow } from '../../app/thread-board.js'
 import { moreText, boardOverview, cutGroups, fitOverview, itemsFollowing, itemsOf, linesAreNeeds, heldOf, linkLabel, needMark, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
 import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
-import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
+import { registry, type SessionInfo, SessionProgress } from '../../sessions/registry.js'
 
 const base = { in_flight: 'a', next: 'b', needs_you: [] as string[], holder: 'me' as const }
 const T0 = Date.parse('2026-12-17T10:00:00Z')
@@ -63,9 +62,16 @@ test('an item the operator cleared comes back with another act or link', () => {
 
 // What a progress puts before the operator: the merge cards, and whether Done is offered on each line.
 const asked = (progress: SessionProgress) => {
-  const { onYou } = onYouOf([{ sessionId: 's1', name: 's1', url: '', openLines: false, progress }], () => true)
-  return { merges: mergeAsks({ onYou } as never, { s1: 'web-1' }, () => undefined).map(m => m.url), done: onYou.needs.map(doneClears) }
+  registry.set('s1', { sessionId: 's1', tmuxName: 's1', threadId: 'web-1', engine: 'claude', sessionType: 'thread_owner', createdAt: 1, progress } as never)
+  try { const asks = asksNow(); return { merges: asks.flatMap(a => 'prUrl' in a && a.prUrl ? [a.prUrl] : []), done: asks.map(a => a.canDone) } } finally { registry.delete('s1') }
 }
+
+// Guards: a merge asked by the turn behind a `needs_you` line having no card, or one offered for another act, a link that is no PR or someone else's turn.
+test('a turn that merges is one merge card, and neither it nor the line said in its place has a Done', () => {
+  const url = 'https://github.com/o/r/pull/7', turn = { ...prog({ at: 5, items: [] }), overview: undefined, at: 5, next: 'PR 7', needsYou: ['Merge #7?'], holder: 'you' as const, act: { verb: 'merge', via: 'pr' } as const, nextUrl: url }
+  expect(asked(turn)).toEqual({ merges: [url], done: [false, false] })
+  for (const other of [{ act: { verb: 'review', via: 'pr' } as const }, { nextUrl: 'https://evil.test/o/r/pull/7' }, { act: undefined }, { holder: 'me' as const }]) expect(asked({ ...turn, ...other }).merges).toEqual([])
+})
 
 // Guards: a merge whose `url` is the PR too, which drops its `move_url`, losing its card and taking a Done.
 test('a merge item whose url is its PR has a merge card and no Done', () => {

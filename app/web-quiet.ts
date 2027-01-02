@@ -1,78 +1,80 @@
-// POST /api/quiet: Later, Mute and Done.
+// POST /api/quiet: Later, Mute and Done. Later and Done name an ask by its id, so its session may reword it meanwhile.
 
-import { cardsOf, markItemsDismissed, markOperatorDismissed } from '../infra/home-status.js'
-import { answeredLater, changeQuiet } from '../infra/web-quiet.js'
+import { answeredAt, dismissSaid, markOperatorDismissed } from '../infra/home-status.js'
+import { on } from '../infra/event-bus.js'
+import { changeQuiet, unsnooze } from '../infra/web-quiet.js'
 import { nowMs } from '../shared/clock.js'
-import { clearsItem, isQuietTime, LATER_MAX_MS } from '../shared/quiet.js'
+import { isSaidAsk, isTroubleAsk, saidAskId, troubleAskId } from '../shared/home-board.js'
+import { isQuietTime, LATER_MAX_MS } from '../shared/quiet.js'
 import { isWebThread } from '../shared/specialist-name.js'
+import { dismissItems, isItemAsk } from '../sessions/items.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
-import { routeThreadId } from '../sessions/thread-route.js'
-import type { QuietRequest, ShownItem } from '../shared/web-api.js'
-import { needsHeld } from './dashboard.js'
-import { readCards } from './open-cards.js'
-import { waitsOnOperator } from './thread-board.js'
-import { chatState } from './web-sessions.js'
+import type { DoneTarget, QuietRequest } from '../shared/web-api.js'
+import { asksNow } from './thread-board.js'
 
-/** Outside input: one item, or undefined. */
-function shownItem(v: unknown): ShownItem | undefined {
-  const { session, key, ask } = (v ?? {}) as { session?: unknown; key?: unknown; ask?: unknown }
-  return typeof session === 'string' && session && typeof key === 'string' && key && typeof ask === 'string' && ask ? { session, key, ask } : undefined
-}
+const isId = (v: unknown): v is string => typeof v === 'string' && v !== ''
+const some = <T>(list: unknown, is: (v: unknown) => v is T): list is [T, ...T[]] => Array.isArray(list) && list.length > 0 && list.every(is)
+const isTarget = (v: unknown): v is DoneTarget => { const t = (v ?? {}) as Partial<DoneTarget>; return isId(t.askId) && Number.isFinite(t.rev) }
 
-/** Outside input: a request body as a change, or undefined. */
+/** Outside input: a request body as a change, or undefined. A session's trouble is never put off. */
 export function quietRequest(body: unknown, now = nowMs()): QuietRequest | undefined {
-  const { kind, thread, asks, until, session, last, items } = (body ?? {}) as { kind?: unknown; thread?: unknown; asks?: unknown; until?: unknown; session?: unknown; last?: unknown; items?: unknown }
+  const { kind, thread, askIds, until, targets } = (body ?? {}) as Partial<Record<string, unknown>>
+  if (kind === 'snooze') return some(askIds, isId) && !askIds.some(isTroubleAsk) && typeof until === 'number' && Number.isFinite(until) && until <= now + LATER_MAX_MS ? { kind, askIds, until } : undefined
+  if (kind === 'done') return some(targets, isTarget) ? { kind, targets } : undefined
   if (typeof thread !== 'string' || !isWebThread(thread)) return undefined
-  const time = typeof until === 'number' && Number.isFinite(until) && until <= now + LATER_MAX_MS ? until : undefined
-  if (items !== undefined && !Array.isArray(items)) return undefined
-  const shown = items?.flatMap(i => shownItem(i) ?? [])
-  if (shown?.length !== items?.length) return undefined
-  if (kind === 'clear') {
-    if (!Array.isArray(asks) || asks.length === 0 || !asks.every(a => typeof a === 'string')) return undefined
-    if (typeof session !== 'string' || !session || (last !== undefined && last !== true)) return undefined
-    return { kind, thread, session, asks: asks as [string, ...string[]], ...(last && { last }), ...(shown && { items: shown }) }
-  }
-  if (kind === 'clear-item') { const item = shownItem(body); return item && { kind, thread, ...item } }
   if (kind === 'unmute') return { kind, thread }
-  if (kind === 'done') return { kind, thread, ...(shown && { items: shown }) }
-  if (kind === 'mute' && (until === null || (typeof until === 'number' && isQuietTime(until, now)))) return { kind, thread, until }
-  if (kind === 'later' && time !== undefined && Array.isArray(asks) && asks.every(a => typeof a === 'string')) return { kind, thread, asks, until: time }
-  return undefined
+  return kind === 'mute' && (until === null || (typeof until === 'number' && isQuietTime(until, now))) ? { kind, thread, until } : undefined
 }
 
-const sessionsIn = (thread: string, session?: string): SessionInfo[] =>
-  [...registry.values()].filter(s => (routeThreadId(s) ?? s.threadId) === thread && (!session || s.sessionId === session))
+const CHANGED = 'It changed since you looked', NOT_DONE = 'This item cannot be cleared with Done'
 
-const asksStill = (thread: string, ask: string): boolean => {
-  const ids = new Set(sessionsIn(thread).map(s => s.sessionId))
-  return needsHeld().some(n => n.text === ask && ids.has(n.session?.sessionId ?? ''))
-}
-
-/** Nothing is sent to any session. */
-function dismiss(change: QuietRequest): void {
-  const one = change.kind === 'clear-item'
-  if (!one && change.kind !== 'done' && !(change.kind === 'clear' && change.last)) return
-  const sessions = sessionsIn(change.thread, 'session' in change ? change.session : undefined)
-  if (!sessions.length) return
-  // The page may be behind: an item it never showed stays, and so does one a card or a child's item has come to.
-  const shown = one ? [change] : change.items ?? []
-  const lines = shown.length ? needsHeld().filter(n => clearsItem(n, shown)) : []
-  if (one && !lines.length) return
-  for (const s of sessions) {
-    markItemsDismissed(s, lines.filter(n => n.session?.sessionId === s.sessionId))
-    // With nothing else waiting, a card included, its turn closes too.
-    if (!one || !waitsOnOperator(s, cardsOf(readCards(nowMs()), s))) markOperatorDismissed(s)
+/** Done on every target, or on none: then why not. Nothing is sent to any session. */
+export function dismissAsks(targets: readonly DoneTarget[], now = nowMs()): string | undefined {
+  const items: DoneTarget[] = [], others: DoneTarget[] = []
+  for (const t of targets) (isItemAsk(t.askId) ? items : others).push(t)
+  const asks = new Map(asksNow().map(a => [a.askId, a])), called = new Set<SessionInfo>(), said = new Map<SessionInfo, Set<string>>()
+  // A merge, a question, or an item whose card is open: each ends where it is answered.
+  if (items.some(t => asks.get(t.askId)?.canDone === false)) return NOT_DONE
+  for (const { askId, rev } of others) {
+    const info = [...registry.values()].find(s => troubleAskId(s.sessionId, 'attention') === askId)
+    if (info) {
+      if ((info.attentionAt ?? 0) > rev) return CHANGED
+      if ((info.attentionAt ?? 0) > answeredAt(info)) called.add(info)
+      continue
+    }
+    const ask = asks.get(askId)
+    // Gone from a session's `progress`, it is done already.
+    if (!ask && isSaidAsk(askId)) continue
+    if (!ask?.canDone) return NOT_DONE
+    if (ask.rev !== rev) return CHANGED
+    const asker = registry.get(ask.sessionId!)!
+    said.set(asker, (said.get(asker) ?? new Set()).add(askId))
   }
-  registry.persist()
+  // Last of the checks and first of the changes: it clears all of its own or none.
+  const done = dismissItems(items.map(t => ({ askId: t.askId, expectedRev: t.rev })), now)
+  if (done !== 'ok') return done.failed.some(f => f.why === 'not_dismissible') ? NOT_DONE : CHANGED
+  for (const [info, ids] of said) dismissSaid(info, ids, now)
+  const cleared = new Set([...said.values()].flatMap(ids => [...ids]))
+  if (cleared.size) unsnooze(id => cleared.has(id))
+  for (const info of called) markOperatorDismissed(info, now)
+  if (said.size || called.size) registry.persist()
+  return undefined
 }
 
 export async function quietRoute(req: Request, changed: () => void): Promise<Response> {
   const change = quietRequest(await req.json().catch(() => undefined))
-  if (!change) return Response.json({ error: 'send {"kind": "later" | "mute" | "unmute" | "done" | "clear" | "clear-item", "thread": "..."}' }, { status: 400 })
-  dismiss(change)
-  if (change.kind === 'done') answeredLater(change.thread, undefined, true)
-  // Later is kept by words: while another line of the chat says these, they stay put off.
-  else if (change.kind !== 'clear-item' || !asksStill(change.thread, change.ask)) changeQuiet(change, thread => chatState(thread) === 'ended')
+  if (!change) return Response.json({ error: 'send {"kind": "snooze", "askIds": [...], "until": ms}, {"kind": "done", "targets": [{"askId", "rev"}]} or {"kind": "mute" | "unmute", "thread": "..."}' }, { status: 400 })
+  const why = change.kind === 'done' ? dismissAsks(change.targets) : changeQuiet(change)
+  if (why) return Response.json({ error: why }, { status: 409 })
   changed()
   return Response.json({})
+}
+
+/** An ask that ended is put off no more. What a session said with `progress` alone ends as the operator writes to it, and may be asked again in the same words. */
+export function bindWebQuiet(): () => void {
+  const offs = [
+    on('items:closed', ({ items }) => { const ids = new Set(items.flatMap(i => i.on.kind === 'operator' ? i.on.askId : [])); unsnooze(id => ids.has(id)) }, 'web-quiet: an item that ended is put off no more'),
+    on('session:need-answered', ({ sessionId }) => unsnooze(id => id.startsWith(saidAskId(sessionId, ''))), 'web-quiet: what a session asked in its progress was answered'),
+  ]
+  return () => { for (const off of offs) off() }
 }

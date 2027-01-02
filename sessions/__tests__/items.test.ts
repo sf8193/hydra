@@ -114,15 +114,16 @@ test('a reply answers the questions asked by then, and nothing else', () => {
   expect(lives(s)).toEqual(['answered', 'open', 'open', 'open'])
 })
 
-test('Done needs the words the operator saw, is never for a merge, and is safe to repeat; it reaches a guest\'s ask', () => {
+test('Done needs the words the operator saw, is never for a merge or a question, and is safe to repeat; it reaches a guest\'s ask', () => {
   const s = session('a'), guest = session('g', { sessionType: 'thread_guest', threadId: 't-a' })
-  const [q, m] = say(s, question, merge)
+  const todo = { ...question, key: 'Key', ask: 'do' }
+  const [q, m, asked] = say(s, todo, merge, question)
   const id = ask(q)!.askId
-  say(s, { ...question, text: 'Resend it today?' })
-  expect([dismissItem('a-none', 1, NOW), dismissItem(ask(m)!.askId, 1, NOW), dismissItem(id, 1, NOW)]).toEqual(['not_found', 'not_dismissible', 'stale_rev'])
+  say(s, { ...todo, text: 'Resend it today?' })
+  expect([dismissItem('a-none', 1, NOW), dismissItem(ask(m)!.askId, 1, NOW), dismissItem(ask(asked)!.askId, 1, NOW), dismissItem(id, 1, NOW)]).toEqual(['not_found', 'not_dismissible', 'not_dismissible', 'stale_rev'])
   expect([dismissItem(id, 2, NOW), dismissItem(id, 2, NOW)]).toEqual(['ok', 'already_closed'])
   expect(closed.map(e => e.items[0]!.life)).toEqual([{ state: 'dismissed', at: NOW }])
-  expect(dismissItem(ask(say(guest, question)[0])!.askId, 1, NOW)).toBe('ok')
+  expect(dismissItem(ask(say(guest, todo)[0])!.askId, 1, NOW)).toBe('ok')
 })
 
 test('moved items keep their ask; one key stays one item, an open ask before any other, and none follows its own thread', () => {

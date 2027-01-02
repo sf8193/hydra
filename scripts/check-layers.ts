@@ -9,6 +9,7 @@
 //   T2 sessions  the registry, access, reachability, transport, specialist data
 //   T3 domain    connectors/, protocols/ (specs)
 //   T4 app       use cases and inbound handling: lifecycle, recovery, router, commands, protocol-runner, bridge-server...  (everything that coordinates the layers below)
+//                (app/ imports web/ only for the page's bundle, WEB_FOR_APP: what the page and the server both work out is in shared/)
 //   T5 boot      daemon.ts, bridge.ts, cli/, and the boot probe (it loads every module on purpose)
 
 import { execFileSync } from 'child_process'
@@ -33,6 +34,9 @@ export function tierOf(path: string): number | undefined {
 /** `from -> to`, one per allowed upward import. */
 export const ALLOWED: readonly string[] = [
 ]
+
+/** The one module of the page that app/ may import: it builds the bundle the server hands out. Downward, so no tier refuses the rest. */
+const WEB_FOR_APP = 'web/build.ts'
 
 const skip = (p: string) => !/\.tsx?$/.test(p) || p.endsWith('.d.ts') || p.endsWith('.test.ts') || /(^|\/)(__tests__|node_modules|docs|scripts|mods\.local|mod)\//.test(p) || p === 'test-setup.ts'
 
@@ -68,6 +72,7 @@ export function violations(files: Array<{ path: string; text: string }>, allowed
     const [from, to] = e.split(' -> ')
     const a = tierOf(from), b = tierOf(to)
     if (a !== undefined && b !== undefined && a < b) upward.push(e)
+    if (from.startsWith('app/') && to.startsWith('web/') && to !== WEB_FOR_APP) out.push(`${e}: the server may not read the page's own code. Move what both need to shared/`)
   }
   const want = new Set(allowed), have = new Set(upward)
   for (const e of have) if (!want.has(e)) {

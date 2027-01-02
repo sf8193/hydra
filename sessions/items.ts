@@ -153,6 +153,9 @@ export function moveGuestItems(from: SessionInfo, to: SessionInfo): void {
 const findAsk = (askId: string): { store: Store; item: ThreadItem; ask: OperatorAskMeta } | undefined =>
   allStores().flatMap(store => store.items.flatMap(item => { const ask = askOf(item); return ask?.askId === askId ? [{ store, item, ask }] : [] }))[0]
 
+/** Whether an item, open or ended, has this ask. */
+export const isItemAsk = (askId: string): boolean => !!findAsk(askId)
+
 export type OpenMergeAsk = MergeAskRef & { threadId: string; sessionId?: string }
 /** The open asks to merge a PR, in any thread or guest. `threadId`: the thread of the session that asked; `sessionId`: the guest that did. */
 export const openMergeAsks = (): OpenMergeAsk[] => allStores().flatMap(s => s.items.flatMap(i => {
@@ -186,9 +189,9 @@ export const closeAnswerItems = (info: SessionInfo, at: number, messageId?: stri
   closeIn(storeOf(info), i => { const ask = askOf(i); return ask?.ask === 'answer' && ask.askedAt <= at }, 'answered', at, messageId)
 
 export type DoneRefusal = 'stale_rev' | 'not_dismissible' | 'not_found'
-/** Why Done cannot end this ask as the operator saw it (`expectedRev`). A merge ends on GitHub, never by Done. */
+/** Why Done cannot end this ask as the operator saw it (`expectedRev`). A merge ends on GitHub and a question by its answer, never by Done. */
 function doneRefusal(found: ReturnType<typeof findAsk>, expectedRev: number): DoneRefusal | 'already_closed' | undefined {
-  return !found ? 'not_found' : !isOpen(found.item) ? 'already_closed' : found.ask.ask === 'merge' ? 'not_dismissible' : found.item.rev !== expectedRev ? 'stale_rev' : undefined
+  return !found ? 'not_found' : !isOpen(found.item) ? 'already_closed' : found.ask.ask !== 'do' ? 'not_dismissible' : found.item.rev !== expectedRev ? 'stale_rev' : undefined
 }
 
 const dismissedAt = (at: number) => (i: ThreadItem): ThreadItem => ({ ...i, updatedAt: at, life: { state: 'dismissed', at } })

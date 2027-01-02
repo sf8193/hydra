@@ -4,11 +4,11 @@ import { render, type ComponentChildren } from 'preact'
 import { flushSync } from 'preact/compat'
 import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
-import type { Act, Card, EndedResponse, QuietRequest } from '../shared/web-api.js'
+import type { Act, Card, EndedResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent } from './act.js'
 import { useAlerts, useAlertsFrom, useClearResolvedAlerts } from './alerts.js'
 import { useAway } from './away.js'
-import { itemsShown } from './board.js'
+import { answerIds } from './board.js'
 import { Asked, CardAnswers, Others, useDecks, type Deck } from './cards.js'
 import { Later, morning } from './quiet.js'
 import { Merges } from './merge.js'
@@ -38,7 +38,7 @@ import { Settings } from './settings.js'
 import { answeredCards, nextLapse, stands, tappedCards, unanswered, type Outgoing } from './store.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
-import type { BoardNeed } from '../shared/home-board.js'
+import type { AskLine } from '../shared/waiting.js'
 import { moveChoices, type Row, type Waiting } from './tree.js'
 
 /** Every hydra at once, one of them drawn: the rest go on listening and sending, so their counts are true and what waited goes. */
@@ -201,10 +201,10 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     const asks = deck && board?.askedByCard(to, deck.card.id)
     return board && <Later board={board} thread={to} asks={asks?.length || (data?.cards?.[to]?.length ?? 0) > 1 ? asks : undefined} set={live.hush} letter={inTurn ? 'l' : undefined} />
   }
-  const laterOf = (to: string, ask: string, about: string) => board && <Later board={board} thread={to} asks={[ask]} about={about} set={live.hush} />
+  const laterOf = (to: string, askId: string, about: string) => board && <Later board={board} thread={to} asks={[askId]} about={about} set={live.hush} />
   const tapIn = (to: string) => (label: string, act: Act) => outbox.tap(to, label, act, board?.answeredBy(to, act) ?? [])
   /** Its question was answered in words, which closes no card. */
-  const answered = (to: string, c: Card) => { const asks = board?.askedByCard(to, c.id) ?? []; return asks.length > 0 && !unanswered(outbox.all, to, asks).length }
+  const answered = (to: string, c: Card) => { const asks = board?.askedByCard(to, c.id) ?? []; return asks.length > 0 && !unanswered(outbox.all, to, asks.map(id => ({ id }))).length }
   /** A chat's open decision cards. */
   const deckIn = (to: string) => {
     // One tap a card: it is gone while its answer stands.
@@ -223,7 +223,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   /** What words typed under a card are for: that card alone, named where the chat has anything else open, put off or not. */
   const typedUnder = (to: string, deck: Deck): Pick<Outgoing, 'asks' | 'about' | 'card'> => {
     const { id, question } = deck.card, asks = board?.askedByCard(to, id) ?? []
-    const more = (data?.cards?.[to]?.length ?? 0) > 1 || board?.mergesIn(to) || board?.needsIn(to).some(w => w.answers.some(a => !asks.includes(a)))
+    const more = (data?.cards?.[to]?.length ?? 0) > 1 || board?.mergesIn(to).length || board?.needsIn(to).some(w => answerIds(w).some(a => !asks.includes(a)))
     return { asks, card: id, ...(more && { about: question }) }
   }
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
@@ -232,27 +232,16 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     <Merges thread={to} board={data} outbox={outbox.all} tap={tapIn(to)} />
     {!inTurn && later(to, deck)}
   </>
-  /** Done for a chat's plain reminders: absent where it would clear nothing, and while the page may be behind. */
-  const doneIn = (thread: string) => !lost && live.fresh && board?.canDoneIn(thread) ? () => live.hush({ kind: 'done', thread, ...itemsShown(board.needsIn(thread)) }) : undefined
-  /** The same under what waits, but not under a guest's. */
-  const doneFor = (w: Waiting) => { const to = threadOf(w.id); return to && board!.owns(w.id) ? doneIn(to) : undefined }
-  /** Done for one reminder: the chat's own where it is the last, or just that one. Absent where it would clear nothing, and while the page may be behind. */
-  const doneAsk = (w: Waiting, ask: string, line: BoardNeed | undefined) => {
-    const to = threadOf(w.id)
-    const how = to && board?.doneOf(to, w, ask, line)
-    if (!to || !how || lost || !live.fresh) return undefined
-    const change: QuietRequest = how === 'chat' ? { kind: 'done', thread: to, ...itemsShown([w]) }
-      : how === 'last' ? { kind: 'clear', thread: to, session: w.id, last: true, asks: [ask, ...w.asks.filter(a => a !== ask)], ...itemsShown([w]) }
-      : how === 'ask' ? { kind: 'clear', thread: to, session: w.id, asks: [ask] }
-      : { kind: 'clear-item', thread: to, session: w.id, key: how.key, ask }
-    return () => live.hush(change)
-  }
+  /** Done on these: absent where it would leave one of them, and while the page may be behind. */
+  const doneOn = (lines: readonly AskLine[]) => { const targets = !lost && live.fresh ? board?.doneOf(lines) : undefined; return targets && (() => live.hush({ kind: 'done', targets })) }
+  /** The same for all that waits in the chat of `w`, but not under a guest's, nor beside a card or a merge to choose. */
+  const doneFor = (w: Waiting) => { const to = threadOf(w.id); return to && board!.owns(w.id) && !board!.callIn(to) ? doneOn(board!.needsIn(to).flatMap(n => n.asks)) : undefined }
   /** `early`: too soon after they came for a press to be meant for them. The box takes words at any time. `closed`: its chat, once nothing waits there. */
   const controls = (w: Waiting, deck: Deck | undefined, early = false, closed?: string) => {
     const to = closed ?? threadOf(w.id), fix = closed ? undefined : restart(w), ours = !!closed || board!.owns(w.id)
     // The question screen has its own, and the chat's is in its reminder.
     const done = inTurn ? undefined : doneFor(w)
-    const under = to && deck ? typedUnder(to, deck) : undefined, asks = under?.asks ?? w.answers
+    const under = to && deck ? typedUnder(to, deck) : undefined, asks = under?.asks ?? answerIds(w)
     return <>
       <div class="picks" inert={early}>
         {fix && <Restart fix={fix} />}
@@ -270,9 +259,9 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   /** Home's open row: what waits, then `links`, then its controls. */
   const details = (w: Waiting, links?: ComponentChildren) => {
     // No card is drawn under a guest's, so its questions stay.
-    const deck = deckFor(w), beside = board!.owns(w.id) ? board!.besideCards(w).map(b => b.ask) : w.asks
+    const deck = deckFor(w), beside = board!.owns(w.id) ? board!.besideCards(w) : w.asks
     return <>
-      {deck ? <><Asked deck={deck} /><Others asks={beside} open={w.mark === 'stuck'} /></> : beside.map(a => <p>{a}</p>)}
+      {deck ? <><Asked deck={deck} /><Others asks={beside.map(a => a.text)} open={w.mark === 'stuck'} /></> : beside.map(a => <p>{a.text}</p>)}
       {links}
       {controls(w, deck)}
     </>
@@ -317,13 +306,14 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><span>{place}{TABS.find(t => t[0] === tab)?.[1] ?? 'Settings'}</span></header>}
       <p class="lost" role="status">{asOf ? `${lost ? 'Offline, as' : 'As'} of ${new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
+      <p class="lost" role="status">{live.refusal}</p>
       {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} open={chatFor}
         live={live} outbox={outbox} nameOf={nameOf} reader={reader} controls={controls} deckOf={deckFor} later={(w, deck) => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to, deck) : null }} done={doneFor} />
       : thread ? <Session place={place} thread={thread} reader={reader} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
-        restart={restart} hush={live.hush} laterOf={(ask, about) => laterOf(thread, ask, about)} done={doneAsk} star={star(thread)} deck={chatDeck} under={chatDeck && typedUnder(thread, chatDeck)} cards={cardsOf(thread, chatDeck)} open={openRow} questions={toTurn} move={move} />
+        restart={restart} hush={live.hush} laterOf={(askId, about) => laterOf(thread, askId, about)} done={doneOn} star={star(thread)} deck={chatDeck} under={chatDeck && typedUnder(thread, chatDeck)} cards={cardsOf(thread, chatDeck)} open={openRow} questions={toTurn} move={move} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />
       : tab === 'fleet' ? <Fleet />
-      : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
+      : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks.map(a => a.id)).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
       : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} groups={groups} shut={foldedGroups} toggleGroup={toggleGroup} rowless={board?.rowless ?? []} waiting={owed} unread={data?.board} folded={folded} open={openRow} ahead={ahead} fold={fold} start={start}
         openThread={chatFor} details={details} search={searchEnded} openEnded={openEnded} />}
     </main>

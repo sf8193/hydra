@@ -1,7 +1,6 @@
 // What makes a message or a tap from the page count once, and a message go only to what it was written for. The page may hold a message for
 // hours, and send it again.
 
-import { answeredLater } from '../infra/web-quiet.js'
 import { existsSync, readFileSync } from 'fs'
 import type { PageLink } from '../gateways/gateway.js'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
@@ -14,7 +13,7 @@ import { CHAT_KEPT_DAYS } from '../shared/constants.js'
 import { answerTo, type Act, type BoardResponse, type PostRequest, type SentFrom } from '../shared/web-api.js'
 import { hydraAnswers, isTypedCommand } from './typed-commands.js'
 import type { MergeDeps } from './web-merge.js'
-import { boardOf } from '../web/board.js'
+import { runningIn, stillOpen } from '../shared/waiting.js'
 
 /** How many sends are remembered: far more than a page can hold unsent. */
 const REMEMBERED = 500
@@ -49,7 +48,7 @@ type Lineage = {
 
 /** Why a message must no longer go, `later` when it can't be told yet, or nothing. `afterWent`: see PostRequest.after. */
 export function overtaken(res: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>, { conversationOf, settled, lastIn }: Lineage, afterWent = false): { why: string } | 'later' | undefined {
-  const board = boardOf(res), running = board.runningIn(thread)
+  const running = runningIn(res, thread)
   const to = typeof session === 'object' ? session.crashed : session
   if (to) {
     const was = conversationOf(thread, to)
@@ -63,7 +62,7 @@ export function overtaken(res: BoardResponse, thread: string, { session, asks }:
     }
   }
   if (!asks?.length || afterWent) return undefined
-  return board.stillOpen(thread, asks) ? undefined : { why: 'the question it answers is no longer open' }
+  return stillOpen(res, thread, asks) ? undefined : { why: 'the question it answers is no longer open' }
 }
 
 export const UNHEARD = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
@@ -127,7 +126,6 @@ export function webSends(page: PageLink, deps: SendDeps) {
       const text = about && !isTypedCommand(typed, { liveThread: !!revived }) ? answerTo(about, typed) : typed
       const command = hydraAnswers(text, { liveThread: !!revived }) || undefined
       const id = page.post(thread, text, key, sentFrom, files, { command, tapped })
-      answeredLater(thread)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)
       keys.set(id, key)
@@ -155,7 +153,7 @@ export function webSends(page: PageLink, deps: SendDeps) {
       return before ? { id: before } : sending(key, () => inOrder(thread, () => deliver(thread, message, sentFrom)))
     },
     /** Does what was tapped: undefined when done, else why not. */
-    act: (thread: string, key: string, act: Act, sentFrom: SentFrom) => acting(`${thread} ${key}`, () => deps.act(thread, act, page.operator(), { board: deps.board, say: (to, sayKey, text) => say(to, sayKey, text, sentFrom) })),
+    act: (thread: string, key: string, act: Act, sentFrom: SentFrom) => acting(`${thread} ${key}`, () => deps.act(thread, act, page.operator(), { say: (to, sayKey, text) => say(to, sayKey, text, sentFrom) })),
     /** What the page sent to a chat that no log holds yet, by id. The chat reader takes out each one it finds in a log. */
     pending,
     /** Whether a message of this key went to the chat already. */

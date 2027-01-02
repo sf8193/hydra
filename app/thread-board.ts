@@ -1,15 +1,18 @@
 // The board of what the stores hold now (shared/project-board.ts), and what one session says of its work, whether it says it with items or with `progress`.
 
 import type { Asked } from '../infra/decision-log.js'
-import { needsOperator, openNeed, standingProgress } from '../infra/home-status.js'
+import { answeredAt, homeTroubleLabel, needsOperator, openLines, openNeed, standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { occupied } from '../sessions/occupancy.js'
 import { authorityId, registry, sessionItemsOf, threadRegistry, type SessionInfo, type SessionProgress, type ThreadMetadata } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
+import { confirmedStuckState } from './pane-probe.js'
+import { readCards } from './open-cards.js'
 import { nowMs } from '../shared/clock.js'
 import type { FeedState } from '../shared/feed.js'
+import { itemAskKey, lineAskKey, mergePrUrl, needsOf, saidAskId } from '../shared/home-board.js'
 import { isOpen, openItems, type ThreadItem } from '../shared/items.js'
-import { ownLines, projectBoard, withLines, type BoardMember, type ProjectedAsk, type ProjectedBoard, type ProjectedItem } from '../shared/project-board.js'
+import { ownLines, projectBoard, replacedBy, withLines, type BoardMember, type BoardSaid, type BoardSnapshot, type ProjectedAsk, type ProjectedBoard, type ProjectedItem } from '../shared/project-board.js'
 
 /** Whether it runs, asking tmux where it is not connected. */
 export const runs = (s: SessionInfo): boolean => occupied(occupancy(s))
@@ -19,20 +22,49 @@ export function heldLive(): (s: SessionInfo) => boolean {
   return s => transport.has(s.sessionId) || !ended.has(s.sessionId)
 }
 
+/** What a session asks in its `progress` and not in an item: the overview items on the operator, its open `needs_you` lines, and its turn of "you". */
+function saidAsks(info: SessionInfo): BoardSaid[] {
+  const p = standingProgress(info)
+  if (!p) return []
+  const own = sessionItemsOf(info), sent = { ...p, askUrls: undefined, ...(p.overview && { overview: { ...p.overview, items: p.overview.items.filter(i => !replacedBy(own, i)) } }) }
+  const needs = needsOf({ sessionId: info.sessionId, name: info.tmuxName, url: '', openLines: openLines(info), progress: sent })
+  const turn = p.holder === 'you' && p.next ? { text: p.next, askId: saidAskId(info.sessionId, p.next), act: p.act, moveUrl: p.nextUrl, since: turnSeenOf(p) } : undefined
+  // A turn stands behind its one line, which a parent that follows it does not show: both are asks, and a merge is the turn's.
+  const lines = needs.filter(n => !n.key), standIn = turn && mergePrUrl(turn) && lines.length === 1 ? lines[0] : undefined
+  return [...new Map([...needs, ...(turn ? [turn] : [])].map((n): [string, BoardSaid] => {
+    const prUrl = mergePrUrl(n), contextMsgId = p.askIds?.['key' in n && n.key ? itemAskKey(n.key, n.text) : lineAskKey(n.text)]
+    return [n.askId!, { threadId: info.threadId, sessionId: info.sessionId, askId: n.askId!, rev: Bun.hash.crc32(n.text), text: n.text, askedAt: n.since, canDone: !prUrl && n !== standIn, ...('key' in n && n.key && { key: n.key }), ...(prUrl && { prUrl }), ...(contextMsgId && { contextMsgId }) }]
+  })).values()]
+}
+
+/** What keeps a session from going on, as far as hydra holds without reading its screen, or hydra's own call for the operator. */
+function troubleOf(s: SessionInfo): BoardMember['trouble'] {
+  const stuck = confirmedStuckState(s.tmuxName), called = s.attentionAt ?? 0
+  return stuck ? { kind: stuck.kind, text: homeTroubleLabel(stuck.kind), since: s.lastActive } : called > answeredAt(s) ? { kind: 'attention', text: 'Needs you', since: called } : undefined
+}
+
+const choiceOf = (a: Asked): NonNullable<BoardSnapshot['decisions']>[number] => ({ id: a.id, threadId: a.thread, sessionId: [...registry.values()].find(s => s.threadId === a.thread && s.tmuxName === a.session)?.sessionId, question: a.question, askedAt: Date.parse(a.at), ...(a.case && { case: a.case }) })
+
+/** Every ask of the operator: items, decision cards, what sessions say with `progress` alone, and trouble. What Done, Later, alerts and the merge card go by. */
+export const asksNow = (): ProjectedAsk[] => boardNow(undefined, undefined, {
+  decisions: [...readCards(nowMs()).values()].flat().map(choiceOf), said: [...registry.values()].flatMap(saidAsks), troubleOf,
+}).allAsks
+
 /** `live`: what counts as running, by default what hydra holds in memory. `include`: the sessions a board of one session's tree is of. Only their items are on it, so what one asks is never under an item that board does not draw. */
-export function boardNow(include: (sessionId: string) => boolean = () => true, live = heldLive()): ProjectedBoard {
+export function boardNow(include: (sessionId: string) => boolean = () => true, live = heldLive(), { troubleOf, ...more }: Pick<BoardSnapshot, 'decisions' | 'said'> & { troubleOf?: (s: SessionInfo) => BoardMember['trouble'] } = {}): ProjectedBoard {
   const ownerOf = (t: ThreadMetadata): string => registry.getByThread(t.threadId) ?? t.sessionHistory.at(-1)?.sessionId ?? ''
   const threads = [...threadRegistry.values()].filter(t => t.items?.some(isOpen) && include(ownerOf(t)))
   // Nothing to place: no session is asked whether it runs.
-  if (!threads.length && ![...registry.values()].some(s => include(s.sessionId) && s.guestItems?.some(isOpen))) return projectBoard({ threads, sessions: [], now: nowMs() })
+  if (!troubleOf && !threads.length && ![...registry.values()].some(s => include(s.sessionId) && s.guestItems?.some(isOpen))) return projectBoard({ threads, sessions: [], now: nowMs() })
   // All of them: the chain of parents goes through sessions that left nothing.
   const ended = [...threadRegistry.values()].flatMap(({ threadId, sessionHistory }) => sessionHistory.filter(h => !registry.get(h.sessionId))
     .map((h): BoardMember => ({ sessionId: h.sessionId, threadId, name: h.tmuxName, ...(h.parentId && { parentId: h.parentId }), live: false })))
   const members = [...registry.values()].map((s): BoardMember => ({
     sessionId: s.sessionId, threadId: s.threadId, name: s.tmuxName, parentId: authorityId(s) ?? undefined, live: live(s),
+    trouble: troubleOf?.(s),
     ...(s.sessionType === 'thread_guest' && { guest: true, guestItems: include(s.sessionId) ? s.guestItems : undefined }),
   }))
-  return projectBoard({ threads, sessions: [...ended, ...members], now: nowMs() })
+  return projectBoard({ ...more, threads, sessions: [...ended, ...members], now: nowMs() })
 }
 
 const linesOf = (b: ProjectedBoard): ProjectedItem[] => [...b.onYou, ...b.onMe, ...b.onOthers, ...b.notStarted]

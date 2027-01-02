@@ -39,7 +39,7 @@ export const clock = (ms: number, from = nowDate()): string => {
 }
 
 /** Under a chat's questions. A crash, a login or a dialog cannot be put off, so only questions show it. */
-export function Later({ board, thread, asks: only, about, set, letter }: { board: Board; thread: string; /** What the buttons are for, said aloud where several share a screen. */ about?: string; /** Just these questions; absent, all the chat's. */ asks?: readonly string[]; set: (change: QuietRequest) => void; /** The key that presses it. */ letter?: string }) {
+export function Later({ board, thread, asks: only, about, set, letter }: { board: Board; thread: string; /** What the buttons are for, said aloud where several share a screen. */ about?: string; /** Just these questions, by id; absent, all the chat's. */ asks?: readonly string[]; set: (change: QuietRequest) => void; /** The key that presses it. */ letter?: string }) {
   const [mode, setMode] = useState<Mode>('closed')
   const [picked, setPicked] = useState('')
   // Forces a re-render if picked expires while the picker sits open, disabling Set visibly.
@@ -62,7 +62,7 @@ export function Later({ board, thread, asks: only, about, set, letter }: { board
   }, [mode])
   if (!asks.length) return null
   const label = (what: string) => about && `${what}: ${about}`
-  const put = (at: number) => { go('closed'); set({ kind: 'later', thread, asks, until: at }) }
+  const put = (at: number) => { go('closed'); set({ kind: 'snooze', askIds: [asks[0]!, ...asks.slice(1)], until: at }) }
   const submit = () => { const ms = validPick(picked); if (ms !== undefined) put(ms); else bump(n => n + 1) }
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'Escape' || mode === 'closed' || document.querySelector('dialog[open], .more > div, [popover]:popover-open')) return

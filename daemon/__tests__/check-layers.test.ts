@@ -7,6 +7,12 @@ import { edges, tierOf, violations } from '../../scripts/check-layers.js'
 const file = (path: string, ...lines: string[]) => ({ path, text: lines.join('\n') })
 
 describe('check-layers', () => {
+  // Guards: the server working out the board with the page's own code again, so that the two drift.
+  test('app/ imports nothing of the page but its bundle', () => {
+    const files = [{ path: 'app/a.ts', text: "import { boardOf } from '../web/board.js'\nimport { page } from '../web/build.js'\nboardOf(page)" }, { path: 'web/board.ts', text: 'export const boardOf = (x: unknown) => x' }, { path: 'web/build.ts', text: 'export const page = 1' }]
+    expect(violations(files, [])).toEqual([expect.stringContaining('app/a.ts -> web/board.ts')])
+  })
+
   test('files get the tier of their folder', () => {
     expect(tierOf('shared/constants.ts')).toBe(0)
     expect(tierOf('engines/agy-engine.ts')).toBe(1)

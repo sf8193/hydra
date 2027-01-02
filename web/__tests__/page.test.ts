@@ -20,9 +20,10 @@ import { markdown } from '../markdown.js'
 import { newestOf, previewsIn } from '../preview.js'
 import { firstNew } from '../seen.js'
 import { answeredCards, apply, askedBy, atWork, latestFromSession, whyStopped, finishLoad, kept, prependChat, settle, startLoad, timeline, unanswered, unshown, wholeChat, finishUnchanged } from '../store.js'
+import { needVerb } from '../question.js'
 import { boardOf } from '../board.js'
 import type { Act, BoardResponse } from '../../shared/web-api.js'
-import { grouped, linesFor, rows, waiting } from '../tree.js'
+import { grouped, rows, waiting } from '../tree.js'
 import { cardAt } from '../cards.js'
 import { zoomed } from '../zoom.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
@@ -151,7 +152,7 @@ describe('page', () => {
     const settled = settle([oldAsk, oldCmd, freshSent], [msg('3', t(3))], new Set(['ask', 'cmd']), true)
     expect(settled.map(o => [o.key, o.offWindow])).toEqual([['ask', true], ['new', undefined]])
     expect(unshown(settled, 't', [msg('3', t(3))]).map(o => o.key)).toEqual(['new'])
-    expect(unanswered(settled, 't', ['q'])).toEqual([])
+    expect(unanswered(settled, 't', [{ id: 'q' }])).toEqual([])
     expect(settle([{ ...oldAsk, offWindow: true }], [msg('1', t(1))], new Set(['ask']), true)[0]!.offWindow).toBeUndefined()
     // A surviving older live notice stays in oldest-first order when an older page is prepended.
     const afterReset = { entries: [{ notice: true as const, id: 'early-n', at: t(0), text: 'live' }, msg('3', t(3))], activity: [], pending: null, loaded: true, more: 1 }
@@ -215,7 +216,7 @@ describe('page', () => {
     const [bare, busy] = rows(board([s('bare', 'working'), { ...s('busy', 'working'), progress: { inFlight: 'Running the specs', prs: [], ci: [] }, plan: { count: '3 of 6', at: nowMs() } }]), new Set())
     expect(peekOf(bare!)).toEqual([])
     // What it waits for is not said a second time as its step.
-    expect(peekOf({ ...busy!, asks: ['Running the specs', 'And this'], need: 'Running the specs (+1 more)' })).toEqual(['Running the specs (+1 more)'])
+    expect(peekOf({ ...busy!, asks: ['Running the specs', 'And this'].map(text => ({ id: text, text })), need: 'Running the specs (+1 more)' })).toEqual(['Running the specs (+1 more)'])
     expect(peekOf(busy!)).toEqual(['Running the specs', '3 of 6'])
     // An old count says its age, as on Home.
     expect(peekOf({ ...busy!, s: { ...busy!.s, plan: { count: '3 of 6', at: nowMs() - 3 * 3_600_000 } } })[1]).toBe('3 of 6 (3h ago)')
@@ -232,45 +233,45 @@ describe('page', () => {
     const need = (sessionId: string, text: string, since: number) => ({ session: { name: sessionId, url: '', sessionId }, text, since })
     const got = waiting(board([s('lead', 'working', [s('kid', 'working')]), s('quiet', 'working'), s('stuck', 'blocked'), { ...s('said', 'working'), holds: true }],
       { needs: [need('kid', 'new', 9), need('ended', 'old', 1), need('kid', 'older', 5), need('lead', 'mid', 7)], more: 0, pastDay: 0 }))
-    expect(got.map(w => [w.id, w.asks])).toEqual([['ended', ['old']], ['kid', ['new', 'older']], ['lead', ['mid']], ['stuck', ['Blocked']], ['said', ['Needs you']]])
+    expect(got.map(w => [w.id, w.asks.map(a => a.text)])).toEqual([['ended', ['old']], ['kid', ['new', 'older']], ['lead', ['mid']], ['stuck', ['Blocked']], ['said', ['Needs you']]])
   })
 
   // Guards: an ask drawn with another's verb or link: a stuck session's status word, or two asks with the same words.
   it('pairs each ask with its own line', () => {
     const need = (text: string, key: string) => ({ session: { name: 'kid', url: '', sessionId: 'kid' }, text, key, since: 5 })
     const [w] = waiting(board([s('kid', 'blocked')], { needs: [need('Blocked', 'a'), need('Go', 'b'), need('Go', 'c')], more: 0, pastDay: 0 }))
-    expect([w!.asks, linesFor(w!).map(n => n.line?.key)]).toEqual([['Blocked', 'Blocked', 'Go', 'Go'], [undefined, 'a', 'b', 'c']])
+    expect([w!.asks.map(a => a.text), w!.asks.map(a => a.need?.key)]).toEqual([['Blocked', 'Blocked', 'Go', 'Go'], [undefined, 'a', 'b', 'c']])
     // Nor does the word, or hydra's own line in the same words, which no reply asked, hide the one that did.
-    const b = boardOf({ board: board([s('kid', 'blocked')], { needs: [need('Blocked', 'a'), { ...need('Blocked', 's'), state: true as const }], more: 0, pastDay: 0 }), threads: { kid: 't' }, own: ['kid'], starting: [], crashed: [], mainThread: 'm', askedIn: { kid: { 'item\na\nblocked': 'm1' } } } as unknown as BoardResponse)
+    const b = boardOf({ board: board([s('kid', 'blocked')], { needs: [{ ...need('Blocked', 'a'), askId: 'a-1' }, { ...need('Blocked', 's'), state: true as const }], more: 0, pastDay: 0 }), threads: { kid: 't' }, own: ['kid'], starting: [], crashed: [], mainThread: 'm', asks: [{ askId: 'a-1', contextMsgId: 'm1' }] } as unknown as BoardResponse)
     expect(b.askedWith(b.waiting[0]!)).toStrictEqual([{ id: 'm1' }])
   })
 
   // Guards: a line hydra has no reply for shown with whatever was said near it, a card filed under an item left standing once it is tapped, and
   // a merge's tap answering the session's other questions.
   it('knows which reply asked a question, and which questions a tap answers', () => {
-    const need = (text: string, more: object = {}) => ({ session: { name: 'kid', url: '', sessionId: 'kid' }, text, since: 5, ...more })
-    const b = (askedIn: object, ...needs: ReturnType<typeof need>[]) => boardOf({ board: board([s('kid', 'working')], { needs, more: 0, pastDay: 0 }), threads: { kid: 't' }, own: ['kid'], starting: [], crashed: [], mainThread: 'm', askedIn, merges: [{ thread: 't', need: 'n', url: 'u', words: 'Merge?\nAnd?', ask: 'Merge?' }] } as unknown as BoardResponse)
+    const need = (text: string, more: object = {}) => ({ session: { name: 'kid', url: '', sessionId: 'kid' }, text, since: 5, askId: text, ...more })
+    const b = (askedIn: object, ...needs: ReturnType<typeof need>[]) => boardOf({ board: board([s('kid', 'working')], { needs, more: 0, pastDay: 0 }), threads: { kid: 't' }, own: ['kid'], starting: [], crashed: [], mainThread: 'm', asks: Object.entries(askedIn).map(([askId, contextMsgId]) => ({ askId, contextMsgId })) } as unknown as BoardResponse)
     const withOf = (x: ReturnType<typeof b>) => x.askedWith(x.waiting[0]!)
-    expect(withOf(b({ kid: { 'which?': 'm1' } }, need('Which?')))).toEqual([{ id: 'm1' }])
-    expect(withOf(b({ kid: { 'item\nK\nwhich?': 'm2' } }, need('Which?', { key: 'K' })))).toEqual([{ id: 'm2' }])
-    expect(withOf(b({ kid: { 'another?': 'm1' } }, need('Which?')))).toEqual([undefined])
+    expect(withOf(b({ 'Which?': 'm1' }, need('Which?')))).toEqual([{ id: 'm1' }])
+    expect(withOf(b({ 'a-1': 'm2' }, need('Which one?', { askId: 'a-1' })))).toEqual([{ id: 'm2' }])
+    expect(withOf(b({ 'Another?': 'm1' }, need('Which?')))).toEqual([undefined])
     expect(withOf(b({}, need('Which?', { decision: 'c1' })))).toEqual([{ near: 5 }])
     // With one card of several on screen, only what came with it.
-    const two = b({ kid: { 'item\nK\none': 'm1' } }, need('One', { key: 'K', cards: ['c1'] }), need('Two', { decision: 'c2', since: 9 }))
+    const two = b({ One: 'm1' }, need('One', { key: 'K', cards: ['c1'] }), need('Two', { decision: 'c2', since: 9 }))
     expect(['c1', 'c2'].map(c => two.askedWith(two.waiting[0]!, c))).toEqual([[{ id: 'm1' }], [{ near: 9 }]])
     // A reminder in a card's words is still its own.
     const alike = boardOf({ board: board([s('kid', 'working')], { needs: [need('Go?', { decision: 'c1' }), need('Go?')], more: 0, pastDay: 0 }), threads: { kid: 't' }, own: ['kid'], starting: [], crashed: [], mainThread: 'm', cards: { t: [{ id: 'c1', question: 'Go?', options: [] }] } } as unknown as BoardResponse)
-    expect(alike.besideCards(alike.waiting[0]!).map(b => [b.ask, b.line?.decision])).toEqual([['Go?', undefined]])
+    expect(alike.besideCards(alike.waiting[0]!).map(b => [b.text, b.need?.decision])).toEqual([['Go?', undefined]])
     const tap = (id: string) => ({ kind: 'answer' as const, id, choice: 'a' })
     const both = b({}, need('One', { key: 'K', cards: ['c1'] }), need('Two', { key: 'L', cards: ['c2', 'c3'] }))
     expect([both.answeredBy('t', tap('c1')), both.answeredBy('t', tap('c2'))]).toEqual([['One'], []])
     // An item goes with the last of its cards, and is back once any of them is.
-    expect([['c2'], ['c2', 'c3'], ['c3']].map(ids => both.withoutTapped(both.waiting[0]!, new Set(ids)))).toEqual([['One', 'Two'], ['One'], ['One', 'Two']])
+    expect([['c2'], ['c2', 'c3'], ['c3']].map(ids => both.withoutTapped(both.waiting[0]!, new Set(ids)).map(a => a.id))).toEqual([['One', 'Two'], ['One'], ['One', 'Two']])
     expect(both.askedByCard('t', 'c3')).toEqual(['Two'])
     // Words under one card of a shared item answer that card; the item waits on for the other.
     const typed = [{ key: 'k', thread: 't', text: 'x', state: 'sending' as const, asks: ['Two'], card: 'c2' }]
-    expect([[...answeredCards(typed)], unanswered(typed, 't', both.withoutTapped(both.waiting[0]!, answeredCards(typed)))]).toEqual([['c2'], ['One', 'Two']])
-    expect(both.answeredBy('t', { kind: 'merge', need: 'n' } as Act)).toEqual(['Merge?'])
+    expect([[...answeredCards(typed)], unanswered(typed, 't', both.withoutTapped(both.waiting[0]!, answeredCards(typed))).map(a => a.id)]).toEqual([['c2'], ['One', 'Two']])
+    expect(both.answeredBy('t', { kind: 'merge', askId: 'a-1' } as Act)).toEqual(['a-1'])
   })
 
   // Guards: a new session reading as broken, or starting hiding something that does need the operator.
@@ -312,7 +313,7 @@ describe('page', () => {
   it('lists the needs no row holds, and puts the others on their rows', () => {
     const need = (name: string, sessionId: string, text: string) => ({ session: { name, url: '', sessionId }, text, since: 0 })
     const got = waiting(board([s('otter', 'working')], { needs: [need('quiet', 'idle-a-day', 'still there?'), need('otter', 'otter', 'Merge?'), need('otter', 'an-ended-one', 'it crashed'), need('otter', 'otter', 'Also?'), need('birch', 'gone', 'it crashed too')], more: 0, pastDay: 0 }), new Set(), new Set(['an-ended-one', 'gone']))
-    expect(got.map(w => [w.name, w.mark, w.asks, w.row ? w.row.need : w.work])).toEqual([
+    expect(got.map(w => [w.name, w.mark, w.asks.map(a => a.text), w.row ? w.row.need : w.work])).toEqual([
       ['otter', 'you', ['Merge?', 'Also?'], 'Merge? (+1 more)'], ['quiet', 'you', ['still there?'], 'not on the board'], ['otter', 'stuck', ['it crashed'], 'session ended'], ['birch', 'stuck', ['it crashed too'], 'Fix the relaunch test']])
   })
 
@@ -403,7 +404,7 @@ test('finds the message a question came with, or none', () => {
 // Guards: a question answered in words that never comes back though its session still asks it, and one shown again while its answer is on its way.
 test('leaves out an answered question for a while only', () => {
   const sent = (state: 'held' | 'sent' | 'waiting' | 'failed', ago: number) => [{ key: 'k', thread: 't', text: 'yes', asks: ['Which?'], state, at: Date.now() - ago }]
-  const left = (...[state, ago]: Parameters<typeof sent>) => unanswered(sent(state, ago), 't', ['Which?', 'And?'])
+  const left = (...[state, ago]: Parameters<typeof sent>) => unanswered(sent(state, ago), 't', [{ id: 'Which?' }, { id: 'And?' }]).map(a => a.id)
   expect([left('held', 0), left('sent', 1000), left('waiting', 3_600_000)]).toEqual([['And?'], ['And?'], ['And?']])
   expect([left('failed', 0), left('sent', 180_000)]).toEqual([['Which?', 'And?'], ['Which?', 'And?']])
 })
@@ -536,7 +537,7 @@ test('⌘K puts the chat before this one first, then what needs the operator, th
 test('groups a tree by its root, and counts what a folded group holds', () => {
   const s = (name: string, extra: Partial<BoardSession> = {}): BoardSession => ({ sessionId: name, name, emoji: '', description: '', url: '', age: '', status: { state: 'idle', actionable: false, url: '' }, links: [], holds: false, activeAt: 0, ...extra })
   const sessions = [s('lead', { group: 'a', children: [s('kid', { group: 'b', holds: true })] }), s('free')]
-  const b = boardOf({ board: { sessions, recent: [], onYou: null }, threads: { lead: 'tl', kid: 'tk', free: 'tf' }, own: ['lead', 'kid', 'free'], starting: [], crashed: [], mainThread: 'm', quiet: { later: {}, muted: {} } } as unknown as BoardResponse)
+  const b = boardOf({ board: { sessions, recent: [], onYou: null }, threads: { lead: 'tl', kid: 'tk', free: 'tf' }, own: ['lead', 'kid', 'free'], starting: [], crashed: [], mainThread: 'm', quiet: { snoozedUntil: {}, mutedThreads: {} } } as unknown as BoardResponse)
   const of = (shown: ReturnType<typeof b.rows>, every = b.every) => grouped([{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], shown, every).map(g => [g.id, g.rows.map(r => r.s.name), g.count, g.needs])
   expect(of(b.rows(new Set(['lead'])))).toEqual([['a', ['lead'], 2, 1], ['other', ['free'], 1, 0]])
   expect(of(b.every, b.every.map(r => ({ ...r, later: 1 })))).toEqual([['a', ['lead', 'kid'], 2, 0], ['other', ['free'], 1, 0]])
@@ -577,4 +578,10 @@ test('formats the quiet wait countdown and clears stale waits on delta merge', (
   expect(loaded.wait).toEqual(wait)
   const cleared = finishLoad(loaded, wholeChat(held, { messages: [], notices: [], activity: [], cursor: { after: '1', afterAct: '', prefix: 'p', rev: 'r2' }, incremental: true }))
   expect(cleared.wait).toBeUndefined()
+})
+
+// Guards: an ask of an item losing the word that says what kind it is, or a to-do getting one over its own.
+test('an ask says its kind, and a to-do is in its own words', () => {
+  const of = (ask: string) => needVerb(undefined, { kind: 'item', ask } as never)
+  expect([of('answer'), of('merge'), of('do'), needVerb({ text: '', since: 0, act: { verb: 'send', via: 'slack' } }, undefined)]).toEqual(['Answer', 'Merge PR', undefined, 'Send Slack'])
 })

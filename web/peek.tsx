@@ -11,7 +11,7 @@ const GAP_PX = 4
 export const peekOf = (r: Row): string[] => {
   // With no step declared, what it is doing is its next step, which may be the very thing it waits for.
   const step = doing(r.s)
-  return [r.asks.includes(step) ? '' : step, r.need ?? (r.s.plan ? planLabel(r.s.plan) : '')].filter(Boolean)
+  return [r.asks.some(a => a.text === step) ? '' : step, r.need ?? (r.s.plan ? planLabel(r.s.plan) : '')].filter(Boolean)
 }
 
 /** A mouse resting this long on a session means to open it. */

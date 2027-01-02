@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { saidAskId, saidItemId } from '../../shared/home-board.js'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: chat and home basics', (h) => {
@@ -443,8 +444,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await until(`posts.some(p => p[0] === '/api/quiet')`)
       const bodies = await js(`posts.filter(p => p[0] === '/api/quiet').map(p => JSON.parse(p[1]))`)
       expect(bodies).toHaveLength(1)
-      expect(bodies[0]).toMatchObject({ kind: 'clear', thread: 'web-pixel', last: true, asks: expect.any(Array) })
-      expect(['pixel', 'otter']).toContain(bodies[0].session)
+      expect(bodies[0]).toEqual({ kind: 'done', targets: [{ askId: expect.stringMatching(/^said:(pixel|otter)\n/), rev: expect.any(Number) }] })
       await h.frames(6)
       expect(await js(`document.querySelectorAll('.remind li').length`)).toBe(1)
     } finally {
@@ -452,6 +452,34 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await make('answered?id=pixel')
       await make('answered?id=otter')
     }
+  }, 20_000)
+
+  // Guards: an item its session reworded coming back from Later, a Done that clears words nobody read, or one refused behind a dialog that stops the page.
+  test('an item reworded stays put off, and a Done on its old words shows the new ones instead', async () => {
+    const line = (what: string) => `document.querySelector('.remind li')${what}`
+    try {
+      await make('answered?id=pixel')
+      await make('ask?id=pixel&text=Pay+the+bank&key=Wire')
+      await h.fresh('#/s/web-pixel')
+      await until(`!!${line('')}`)
+      await js(`window.alert = () => { window.alerted = true }`)
+      // Reads of the board still out: one that lands after the words change would show them, whatever the page does of a refusal.
+      await js(`(() => { window.boards = 0; const real = fetch; window.fetch = (u, o) => { const p = real(u, o); if (String(u).includes('/api/board')) { boards++; p.finally(() => { boards-- }) } return p } })()`)
+      await click('.remind li .btn', 'Later')
+      await click('.remind li .btn', 'In 2 hours')
+      await until(`${line('.dataset.s')} === 'later'`)
+      await make('reword?key=Wire&text=Pay+Ann+40')
+      await until(`${line('.textContent')}.includes('Pay Ann 40') && ${line('.dataset.s')} === 'later'`)
+      await click('.remind li .btn', 'Bring back')
+      await until(`${line('.dataset.s')} === 'you'`)
+      await until(`boards === 0`); await h.frames(6); await until(`boards === 0`)
+      await make('reword?untold&key=Wire&text=Pay+Ann+4000')
+      await click('.remind li .btn', 'Done')
+      await until(`${line('?.textContent')}?.includes('Pay Ann 4000')`)
+      expect(await js(`[[...document.querySelectorAll('.lost')].some(p => p.textContent === 'Not saved: It changed since you looked'), !!window.alerted]`)).toEqual([true, false])
+      await click('.remind li .btn', 'Done')
+      await until(`!document.querySelector('.remind')`)
+    } finally { await make('answered?id=pixel') }
   }, 20_000)
 
   // Guards: an overview item with no Done, one Done taking its neighbour, even one of the same words, or the last leaving the chat waiting.
@@ -471,7 +499,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await click('.remind .btn', 'Done')
       await until(`!document.querySelector('.remind')`)
       await until(`posts.length === 2`)
-      expect(await js(`posts`)).toEqual([{ kind: 'clear-item', thread: 'web-pixel', session: 'pixel', key: 'PR-1', ask: 'the fix' }, { kind: 'done', thread: 'web-pixel', items: [{ session: 'pixel', key: 'PR-2', ask: 'the fix' }] }])
+      expect(await js(`posts`)).toEqual(['PR-1', 'PR-2'].map(key => ({ kind: 'done', targets: [{ askId: saidItemId('pixel', key), rev: expect.any(Number) }] })))
       // Asked anew, it is back.
       await item(2, 'the fix, rebased')
       await until(`${items}.length === 1`)
@@ -537,9 +565,9 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       // The last words left clear the chat's own.
       await click('.remind li:first-child .btn', 'Done')
       await until(`!${line}`)
-      await until(`posts.filter(p => p[0] === '/api/quiet' && ['done', 'clear'].includes(JSON.parse(p[1]).kind)).length === 2`)
-      expect(await js(`posts.filter(p => p[0] === '/api/quiet').map(p => JSON.parse(p[1])).filter(b => ['done', 'clear'].includes(b.kind))`))
-        .toEqual([{ kind: 'clear', thread: 'web-pixel', session: 'pixel', asks: ['Reply to the bank'] }, { kind: 'done', thread: 'web-pixel' }])
+      await until(`posts.filter(p => p[0] === '/api/quiet' && JSON.parse(p[1]).kind === 'done').length === 2`)
+      expect(await js(`posts.filter(p => p[0] === '/api/quiet').map(p => JSON.parse(p[1])).filter(b => b.kind === 'done')`))
+        .toEqual(['Reply to the bank', 'Look at the logs'].map(text => ({ kind: 'done', targets: [{ askId: saidAskId('pixel', text), rev: expect.any(Number) }] })))
       await ask('Merge or hold?', '&card')
       await until(`!!document.querySelector('.pin .card') && !${line}`)
       expect(await js(`[...document.querySelectorAll('.pin .btn')].some(b => b.textContent === 'Done')`)).toBe(false)

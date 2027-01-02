@@ -5,60 +5,34 @@ import { recordMergedPr } from '../connectors/github/merged-prs.js'
 import { prEndedTold, tellPrEndedOnce } from '../connectors/github/pr-end.js'
 import { endWatchesAbove } from '../connectors/github/pr-watch.js'
 import { emit } from '../infra/event-bus.js'
-import { standingProgress } from '../infra/home-status.js'
-import { registry, type SessionProgress } from '../sessions/registry.js'
-import { openMergeAsks } from '../sessions/items.js'
 import { nowMs } from '../shared/clock.js'
 import { PR, prKey } from '../shared/pr-url.js'
-import { linesAreNeeds, mergePrUrl, type BoardNeed, type HomeBoard } from '../shared/home-board.js'
-import type { Act, BoardResponse, MergeAsk, MergeCard } from '../shared/web-api.js'
+import { isMerge, mergesIn, type MergeAsk } from '../shared/waiting.js'
+import type { Act, BoardResponse, MergeCard } from '../shared/web-api.js'
+import type { ProjectedAsk } from '../shared/project-board.js'
 import { attr } from '../shared/untrusted-text.js'
 import { notifyPrEndedOnce } from './item-closers.js'
+import { asksNow } from './thread-board.js'
 
 export type MergeDeps = {
-  board: () => Promise<BoardResponse>
+  /** The asks as they are now: a tap waits on no reading of the sessions' screens. */
+  asks?: () => readonly ProjectedAsk[]
   /** Says `text` in the chat as the operator; the same `key` says it once. Whether its session took it: posted is not delivered. */
   say: (thread: string, key: string, text: string) => Promise<boolean>
   gql?: Gql
 }
-
-const standing = (sessionId: string): SessionProgress | undefined => { const s = registry.get(sessionId); return s && standingProgress(s) }
-
-/**
- * The merges asked of the operator: an act "merge PR" with its link, never a link in prose.
- * - The board's needs carry them, a followed builder's step too. A board cut to a gateway's room, as Slack's is, has no button for what it cut.
- * - A turn the board drew a `needs_you` line in place of has neither, so it is read from the progress. A status that replaces the turn,
- *   such as an open dialog, is not applied to it: the session still asked.
- */
-export function mergeAsks(board: HomeBoard, threads: Record<string, string>, progressOf = standing): MergeAsk[] {
-  const all = (needs: BoardNeed[]): BoardNeed[] => needs.flatMap(n => [n, ...all(n.folded ?? [])])
-  const drawn = all(board.onYou?.needs ?? []).map(n => ({ sessionId: n.session?.sessionId, url: mergePrUrl(n), words: n.text, ask: n.text }))
-  const hidden = Object.keys(threads).flatMap(sessionId => {
-    const p = progressOf(sessionId)
-    return p?.holder === 'you' && p.needsYou.length && linesAreNeeds(p) ? [{ sessionId, url: mergePrUrl({ act: p.act, moveUrl: p.nextUrl }), words: [...p.needsYou, p.next].join('\n'), ...(p.needsYou.length === 1 && { ask: p.needsYou[0] }) }] : []
-  })
-  // The board's own need wins where the board and the progress name the same merge: its words stay when the progress is answered.
-  const asks = [...hidden, ...drawn].flatMap(({ sessionId, url, words, ask }: { sessionId?: string; url?: string; words: string; ask?: string }) => {
-    const thread = sessionId === undefined ? undefined : threads[sessionId]
-    // With the PR, so a tap for one never stands for another.
-    return thread && url ? [{ thread, need: `${sessionId}\n${url}`, url, words, ...(ask && { ask }) }] : []
-  })
-  return [...new Map(asks.map(a => [a.need, a])).values()]
-}
-
-const asksIn = (board: BoardResponse, thread: string): MergeAsk[] => board.merges?.filter(m => m.thread === thread) ?? []
 
 const why = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 /** The merges under way, by PR: a read or a second tap waits, so neither calls a merge still running "not merged". */
 const running = new Map<string, Promise<unknown>>()
 
-const card = (need: string, url: string, gql: Gql): Promise<MergeCard> => readPr(url, gql).then(
-  ({ facts }) => ({ need, ...facts }),
-  (err: unknown) => ({ need, url, error: why(err) }))
+const card = (askId: string, url: string, gql: Gql): Promise<MergeCard> => readPr(url, gql).then(
+  ({ facts }) => ({ askId, ...facts }),
+  (err: unknown) => ({ askId, url, error: why(err) }))
 
-export async function mergeCards(thread: string, deps: Pick<MergeDeps, 'board' | 'gql'> & { askedAt?: (ask: MergeAsk) => string | undefined }): Promise<MergeCard[]> {
-  return Promise.all(asksIn(await deps.board(), thread).map(async ask => ({ ...await card(ask.need, ask.url, deps.gql ?? githubGql), asked: deps.askedAt?.(ask) })))
+export async function mergeCards(thread: string, deps: Pick<MergeDeps, 'gql'> & { board: () => Promise<BoardResponse> }): Promise<MergeCard[]> {
+  return Promise.all(mergesIn(await deps.board(), thread).map(async ask => ({ ...await card(ask.askId, ask.prUrl, deps.gql ?? githubGql), ...('askedSha' in ask && { asked: ask.askedSha }) })))
 }
 
 /** One PR, asked of or not, to say what became of a merge whose answer was lost. Reading only; it waits for a merge under way. */
@@ -69,10 +43,8 @@ export async function prState(url: string, gql: Gql = githubGql): Promise<MergeC
 }
 
 /** Told in the thread that asked, wherever the operator tapped, or to the guest that did. */
-const askOf = (askId: string): { thread: string; guest?: string; url: string } | undefined => {
-  const ask = openMergeAsks().find(a => a.askId === askId)
-  return ask && { thread: ask.threadId, guest: ask.sessionId, url: ask.prUrl }
-}
+const toldOf = ({ threadId, sessionId, guest }: MergeAsk): { thread: string; guest?: string } =>
+  ({ thread: threadId, ...(guest && { guest: sessionId }) })
 
 /** How long a tap waits to hear that the session was told: its message may be behind another's download or transcription. */
 const TOLD_WAIT_MS = 5_000
@@ -93,10 +65,11 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
   // Nothing here throws: a thrown act would answer every retry of its key with the same failure.
   try {
     // Looked up again now: the question may have closed since it was shown.
-    const asked: ReturnType<typeof askOf> = act.askId ? askOf(act.askId) : asksIn(await deps.board(), thread).find(m => m.need === act.need)
-    if (!asked) return 'Nobody is asking for this merge any more'
+    const ask = (deps.asks ?? asksNow)().find(a => a.askId === act.askId)
+    if (!ask || !isMerge(ask)) return 'Nobody is asking for this merge any more'
     // The tap holds its place by the address it came with (`running`).
-    if (prKey(asked.url) !== prKey(act.url)) return 'It changed since you looked'
+    if (prKey(ask.prUrl) !== prKey(act.url)) return 'It changed since you looked'
+    const asked = { ...toldOf(ask), url: ask.prUrl }
     let pr = await readPr(asked.url, gql)
     if (pr.facts.state === 'CLOSED') return 'It was closed without merging'
     if (pr.facts.state === 'OPEN') {

@@ -3,7 +3,7 @@ import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 import type { Act } from '../shared/acts.js'
 import type { Phase } from '../shared/phases.js'
-import { type BoardNeed, holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
+import { holderNeed, linesAreNeeds, saidAskId, saidItemId, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
 import { openDecisions, type Asked, type Entry } from './decision-log.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { nowMs } from '../shared/clock.js'
@@ -140,9 +140,15 @@ export function markOperatorDismissed(info: OperatorMarkTarget, now = nowMs()): 
   markAnswered(info, now, { dismissed: true })
 }
 
-/** The operator cleared these overview items (Done), by the board's lines for them: one asked in other words since stays. */
-export function markItemsDismissed(info: OperatorMarkTarget, lines: readonly Pick<BoardNeed, 'key' | 'text'>[], now = nowMs()): void {
-  for (const i of info.progress?.overview?.items ?? []) if (i.holder === 'you' && lines.some(l => l.key?.toLowerCase() === i.key.toLowerCase() && l.text === i.move)) i.dismissed = now
+/** The operator's Done on asks of the session's `progress` (app/thread-board.ts saidAsks), by their ids. With none of them left, its turn of "you" and hydra's own call close too. */
+export function dismissSaid(info: OperatorMarkTarget & { sessionId: string }, ids: ReadonlySet<string>, now = nowMs()): void {
+  const p = info.progress, lines = p?.needsYou.length
+  for (const i of p?.overview?.items ?? []) if (i.holder === 'you' && ids.has(saidItemId(info.sessionId, i.key))) i.dismissed = now
+  if (p) p.needsYou = p.needsYou.filter(line => !ids.has(saidAskId(info.sessionId, line)))
+  // Its turn is what was cleared, or stood behind the lines that were (holderNeed) and must not come up as a new ask.
+  const ended = !!p && ((!!lines && !p.needsYou.length) || ids.has(saidAskId(info.sessionId, p.next ?? '')))
+  if (!youKeys(p?.overview).length && !(p && linesAreNeeds(p) && openLines(info)) && (ended || !holderNeed(standingProgress(info)))) markOperatorDismissed(info, now)
+  else if (ended && p.holder === 'you') delete p.holder
 }
 
 function markAnswered(info: OperatorMarkTarget, now: number, how: { message?: string; dismissed?: never } | { dismissed: true }): void {

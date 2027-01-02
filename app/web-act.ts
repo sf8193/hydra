@@ -5,7 +5,6 @@ import { STATE_DIR } from '../infra/config.js'
 import { closedLine, decisionOf, isAnswer, LETTERS, NONE, openCards, readLog, type Answer, type Asked, type Closed } from '../infra/decision-log.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import type { Act, Card, ChatResponse } from '../shared/web-api.js'
-import { answeredLater } from '../infra/web-quiet.js'
 import { decisionClick, optionOf } from './decisions.js'
 import { mergeAct, type MergeDeps } from './web-merge.js'
 
@@ -58,7 +57,7 @@ function answer(thread: string, { id, choice }: Extract<Act, { kind: 'answer' }>
 /** Does what was tapped: undefined when done, else why not. */
 export function actOn(thread: string, act: Act, operator: string, merging: MergeDeps, stateDir = STATE_DIR): Promise<string | undefined> {
   switch (act.kind) {
-    case 'answer': return answer(thread, act, operator, stateDir).then(why => { if (why === undefined) answeredLater(thread); return why })
+    case 'answer': return answer(thread, act, operator, stateDir)
     case 'merge': return mergeAct(thread, act, merging)
   }
 }
@@ -68,9 +67,8 @@ export function actRequest(body: unknown): { key: string; act: Act } | undefined
   const { key, act } = (body ?? {}) as { key?: unknown; act?: Partial<Record<string, unknown>> }
   if (typeof key !== 'string' || !key) return undefined
   if (act?.kind === 'merge') {
-    const { need, askId, sha, base, url, failed, open } = act
-    if (askId !== undefined && !(typeof askId === 'string' && /^a-[0-9a-f]+$/.test(askId))) return undefined
-    return typeof need === 'string' && typeof sha === 'string' && /^[0-9a-f]{40,64}$/.test(sha) && typeof base === 'string' && typeof url === 'string' && typeof failed === 'boolean' && typeof open === 'number' ? { key, act: { kind: 'merge', need, ...(askId && { askId }), sha, base, url, failed, open } } : undefined
+    const { askId, sha, base, url, failed, open } = act
+    return typeof askId === 'string' && askId && typeof sha === 'string' && /^[0-9a-f]{40,64}$/.test(sha) && typeof base === 'string' && typeof url === 'string' && typeof failed === 'boolean' && typeof open === 'number' ? { key, act: { kind: 'merge', askId, sha, base, url, failed, open } } : undefined
   }
   if (act?.kind !== 'answer' || typeof act.id !== 'string' || typeof act.choice !== 'string') return undefined
   const choice = LETTERS.find(l => l === act.choice)
