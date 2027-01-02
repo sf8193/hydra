@@ -172,7 +172,7 @@ A session bound to a Slack conversation shows its Slack traffic in its own chat 
 
 ### Editing and deleting Slack messages
 
-`edit_message` and `delete_message` take a conversation id as `chat_id` and the message's ts as `message_id`. A bot's message is rewritten with that app's bot token; the operator's own message with the operator token (it needs the user scope `chat:write`). A restricted specialist may touch only its own app's bot messages, in a conversation bound to it. An edit is one message (at most 3,900 characters) with no files. `fetch_messages` reads a conversation through the app its id names, oldest first, `limit` 1 to 100, with `(posted by an app)` after the name on a message another app posted, under anyone's account; a restricted session reads only a conversation bound to it.
+`edit_message` and `delete_message` take a conversation id as `chat_id` and the message's ts as `message_id`. A bot's message is rewritten with that app's bot token; the operator's own message with the operator token (it needs the user scope `chat:write`). A restricted specialist may touch only its own app's bot messages, in a conversation bound to it. An edit is one message (at most 3,900 characters) with no files. `fetch_messages` reads a conversation through the app its id names, oldest first, `limit` 1 to 100, with `(posted by an app)` after the name on a message Slack marks as another app's, under anyone's account; a restricted session reads only a conversation bound to it.
 
 ## Health and alerts, per app
 
