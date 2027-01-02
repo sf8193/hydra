@@ -531,7 +531,7 @@ describe('reviveThread split regressions', () => {
       expect(sent.map(m => m.text).join('\n')).not.toContain('failed to spawn session')
     } finally {
       isThreadSpy.mockRestore()
-      _setHydraConfigForTesting(null)
+      _setHydraConfigForTesting(undefined)
       fake.restore()
     }
   })
