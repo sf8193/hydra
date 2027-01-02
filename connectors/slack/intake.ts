@@ -180,16 +180,19 @@ export class Intake {
     const threadTs = dm && !isReply ? TOP_LEVEL : ev.threadTs ?? ev.ts
     // Another app's bot is heard when hydra.toml declares it as a person, and then as that person; an undeclared one is not, in a thread bound to a session
     // too. Said when it tags us, so its sender is not left to silence.
-    const unheardApp = !own && !!ev.botId && !hearsApp(cfg.hydra.people, cfg.hydra.operator, addressOf(ev.user))
-    if (unheardApp) {
-      // Accepted before (declared then, or under the rule this replaced) and replayed: let go, settled and said, as a refused one is.
+    // Under the operator's account any mark of an app is enough, `botId` or not: what an app posts there must never pass for the operator's own words.
+    // Under anyone else's it takes a `botId`: that account has no standing to protect, and dropping the post could lose a person's message.
+    const asOperator = !own && !!ev.byApp && identify(cfg.hydra, addressOf(ev.user)).operator
+    const undeclared = !own && !!ev.botId && !hearsApp(cfg.hydra.people, cfg.hydra.operator, addressOf(ev.user))
+    if (asOperator || undeclared) {
+      // Accepted before (declared then, or under an earlier rule) and replayed: let go, settled and said, as a refused one is.
       const held = this.host.get(ev.channel, threadTs, app)
       if (held?.owed?.includes(ev.ts)) {
-        this.host.notices.drop('refused', held, [ev.ts], `it is from another app, accepted before, that hydra.toml no longer declares`)
+        this.host.notices.drop('refused', held, [ev.ts], asOperator ? `it was accepted before, but an app posted it under the operator's account, so it is not the operator's own message` : `it is from another app, accepted before, that hydra.toml no longer declares`)
         this.host.delivery.settle(keyOf(held), held, [ev.ts])
         return 'refused'
       }
-      return skip(() => `it is from another app that hydra.toml does not declare`, (!!held || (!!ev.text && tagRe(cfg.botUserId).test(ev.text))) && this.host.notices.droppedOnce(`app:${scoped(app, ev.channel)}:${ev.ts}`))
+      return skip(() => asOperator ? `an app posted it under the operator's account, so it is not the operator's own message` : `it is from another app that hydra.toml does not declare`, (!!held || (!!ev.text && tagRe(cfg.botUserId).test(ev.text))) && this.host.notices.droppedOnce(`app:${scoped(app, ev.channel)}:${ev.ts}`))
     }
     const tagged = !own && !!ev.text && tagRe(cfg.botUserId).test(ev.text)
     // The apps the text tags, first tag first: what decides which of several apps in a channel answers.
@@ -360,10 +363,10 @@ export class Intake {
     return holder ?? liveBound[0]
   }
 
-  /** Validate operator identity and non-bot shape for an edit event. Returns the operator Sender, or undefined. */
+  /** Validate operator identity, and that no app posted the message, for an edit event. Returns the operator Sender, or undefined. */
   private operatorEditSender(ev: SlackMessageEvent, cfg: ConversationConfig, liveChange: boolean): ReturnType<typeof identify> | undefined {
     if (cfg.hydra.slackDeliverEdits === false) return undefined
-    if (!ev.edited || !TS_RE.test(ev.edited.ts) || !ev.user || !ev.edited.user || ev.botId) return undefined
+    if (!ev.edited || !TS_RE.test(ev.edited.ts) || !ev.user || !ev.edited.user || ev.byApp) return undefined
     if (liveChange ? !HUMAN_SUBTYPES.has(ev.innerSubtype) : !HUMAN_SUBTYPES.has(ev.subtype)) return undefined
     const app = appOfEntry(cfg)
     const botId = cfg.botId ?? this.host.botIds.get(app)

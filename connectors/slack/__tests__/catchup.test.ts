@@ -50,7 +50,7 @@ const opts = (over = {}) => ({ deep: false, now: () => 1_793_000_000_000, log: (
 describe('toEvent', () => {
   test('maps the API shape; no ts means nothing to replay', () => {
     expect(toEvent(CH, { ts: '1.000001', thread_ts: '1.000001', user: 'U1', bot_id: 'B1', subtype: 'bot_message', text: 'x' }))
-      .toEqual({ channel: CH, ts: '1.000001', threadTs: '1.000001', user: 'U1', botId: 'B1', subtype: 'bot_message', text: 'x' })
+      .toEqual({ channel: CH, ts: '1.000001', threadTs: '1.000001', user: 'U1', botId: 'B1', byApp: true, subtype: 'bot_message', text: 'x' })
     expect(toEvent(CH, { text: 'no ts' })).toBeNull()
   })
 })

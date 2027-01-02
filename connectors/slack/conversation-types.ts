@@ -179,6 +179,8 @@ export type SlackMessageEvent = {
   threadTs?: string
   user?: string
   botId?: string
+  /** An app posted it, as itself or under a person's account (`postedByApp`). Under a person's account there may be no `botId`. */
+  byApp?: true
   subtype?: string
   /** On a live `message_changed` event, the inner `message.subtype`. */
   innerSubtype?: string
