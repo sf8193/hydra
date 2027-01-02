@@ -300,8 +300,8 @@ describe('a delivery that arrives while the session is ending goes to the next s
     killTiming.untilKilledMs = 200
     try {
       const r = await deliverToTarget({ to: name }, 'arrived during a stuck end', { initiator: 'tester' })
-      expect(r).toMatchObject({ ok: false, exit: 5 })
-      expect(!r.ok && r.reason).toContain('still ending; nothing was delivered')
+      expect(r).toMatchObject({ ok: false, failure: { kind: 'deferred' } })
+      expect(!r.ok && r.failure.reason).toContain('still ending; nothing was delivered')
     } finally { killTiming.untilKilledMs = saved }
     expect(written.some(l => l.includes('arrived during a stuck end'))).toBe(false)
     expect(spawns).toHaveLength(0)

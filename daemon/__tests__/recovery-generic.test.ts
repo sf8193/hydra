@@ -395,7 +395,7 @@ test("auto-recover at boot: a per-conversation specialist's sessions about to be
     // Slack is up beside recovery: a new conversation asks before the revive is done, and waits its turn (before, it took the place).
     expect(placesFree('mx')).toBe(0)
     expect(await deliverToTarget({ perConversation: 'mx', conversation: 'slack:C1:2.000001' }, 'x', { initiator: 't' }))
-      .toMatchObject({ ok: false, exit: 5, wait: true, reason: expect.stringContaining('mx already runs 1 conversation session (max_sessions 1)') })
+      .toMatchObject({ ok: false, failure: { kind: 'wait', reason: expect.stringContaining('mx already runs 1 conversation session (max_sessions 1)') } })
     release()
     await recovering.catch(() => {})
     expect(placesFree('mx')).toBe(1)                // settled (here, failed): the place is free again

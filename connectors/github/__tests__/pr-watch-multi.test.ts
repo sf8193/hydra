@@ -106,7 +106,7 @@ describe('multiple watches on one PR', () => {
 
     // Builder fails transiently (exit 5) on merge while parent succeeds: parent is notified and unwatched; builder stays to retry.
     prState = { state: 'closed', merged: true, headSha: 'h1' }
-    deliverFn = async (t) => t.to === 'th-builder' ? { ok: false, exit: 5, reason: 'busy' } : landed(t.to)
+    deliverFn = async (t) => t.to === 'th-builder' ? { ok: false, failure: { kind: 'deferred', reason: 'busy' } } : landed(t.to)
     await _pollAllForTesting()
     expect(delivered.map(d => d.to).sort()).toEqual(['th-builder', 'th-parent'])
     expect(listWatches().map(w => w.to)).toEqual(['th-builder'])
@@ -182,7 +182,7 @@ describe('multiple watches on one PR', () => {
     // Head moves to failing h2: parent lands and persists immediately, builder fails transiently.
     prState = { state: 'open', headSha: 'h2' }
     ciConclusion = 'failure'
-    deliverFn = async (t) => t.to === 'th-builder' ? { ok: false, exit: 5, reason: 'busy' } : landed(t.to)
+    deliverFn = async (t) => t.to === 'th-builder' ? { ok: false, failure: { kind: 'deferred', reason: 'busy' } } : landed(t.to)
     await _pollAllForTesting()
 
     const onDisk = parsePersistedWatches(readFileSync(join(STATE_DIR, 'pr-watches.json'), 'utf8'))
@@ -392,7 +392,7 @@ describe('review findings 2–6', () => {
         return { id: 'm1' }
       }
       deliverFn = async (t) => {
-        if (t.to === 'th-parent') { await Bun.sleep(10); return { ok: false, exit: 5, reason: 'busy' } }
+        if (t.to === 'th-parent') { await Bun.sleep(10); return { ok: false, failure: { kind: 'deferred', reason: 'busy' } } }
         return landed(t.to)
       }
       await _pollAllForTesting()
@@ -442,7 +442,7 @@ describe('review findings 2–6', () => {
     await watchPr(URL, 's-parent', 'th-parent', { wakeOn: ['close'] })
 
     prState = { state: 'closed', merged: true, headSha: 'h1' }
-    deliverFn = async (t) => t.to === 'th-builder' ? { ok: false, exit: 5, reason: 'busy' } : landed(t.to)
+    deliverFn = async (t) => t.to === 'th-builder' ? { ok: false, failure: { kind: 'deferred', reason: 'busy' } } : landed(t.to)
     await _pollAllForTesting()
     expect(listWatches().map(w => w.to)).toEqual(['th-builder'])
     expect(removed).toEqual([])
@@ -472,7 +472,7 @@ describe('review findings 2–6', () => {
       setSystemTime(new Date(T0))
       await watchPr(URL, 's-builder', 'th-builder')
       await watchPr(URL, 's-parent', 'th-parent')
-      deliverFn = async (t) => t.to === 'th-builder' ? { ok: false, exit: 5, reason: 'busy' } : landed(t.to)
+      deliverFn = async (t) => t.to === 'th-builder' ? { ok: false, failure: { kind: 'deferred', reason: 'busy' } } : landed(t.to)
 
       for (let poll = 1; poll <= 12; poll++) {
         const ts = new Date(T0 + poll * 180_000 - 60_000).toISOString()
@@ -517,7 +517,7 @@ describe('review findings 2–6', () => {
         const got: Record<string, number> = { 'th-builder': 0, 'th-parent': 0 }
         prWatchDeps.api = makePagedApi(ic)
         deliverFn = async (t, text) => {
-          if (stuck && t.to === 'th-builder') return { ok: false, exit: 5, reason: 'busy' }
+          if (stuck && t.to === 'th-builder') return { ok: false, failure: { kind: 'deferred', reason: 'busy' } }
           const m = text.match(/— (\d+) new/)
           if (m) got[t.to] = (got[t.to] ?? 0) + Number(m[1])
           return landed(t.to)

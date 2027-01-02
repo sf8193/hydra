@@ -87,8 +87,8 @@ describe('a watch that ends by itself', () => {
     try {
       _resetMergedPrsForTesting()
       // Guards: a merge ended the watch in silence, and the session went on asking for it.
-      for (const exit of [4, 5] as const) {
-        answer = { ok: false, exit, reason: 'not connected' }
+      for (const kind of ['orphaned', 'deferred'] as const) {
+        answer = { ok: false, failure: { kind, reason: 'not connected' } }
         await _pollForTesting(entry()!)
         expect(entry()).toBeDefined()   // not told yet: tried again
       }
@@ -169,7 +169,7 @@ describe('a watch that ends by itself', () => {
         calls.push({ t, text, opts })
         n++
         // 1st delivery = green wake (succeeds); 2nd delivery = feedback comment (transient failure).
-        return n === 1 ? landed() : { ok: false, exit: 6, reason: 'backing off' }
+        return n === 1 ? landed() : { ok: false, failure: { kind: 'failed', reason: 'backing off' } }
       },
       onWatchRemoved: () => {},
     })
@@ -223,7 +223,7 @@ describe('poll → target', () => {
   test('an update that does not land is owed: the read position stays, and the next poll sends it again under the same key', async () => {
     seed()
     const before = { ...entry()! }
-    answer = { ok: false, exit: 6, reason: 'backing off' }
+    answer = { ok: false, failure: { kind: 'failed', reason: 'backing off' } }
     await _pollForTesting(entry()!)
     expect(entry()!.lastReviewCommentId).toBe(before.lastReviewCommentId)
     expect(entry()!.lastCheckedAt).toBe(before.lastCheckedAt)
@@ -242,7 +242,7 @@ describe('poll → target', () => {
     prWatchDeps.api = (orig => async (e: string) => e.includes('check-runs')
       ? { check_runs: [{ name: 'ci', status: 'completed', conclusion: 'failure', html_url: '' }] }
       : orig(e))(prWatchDeps.api)
-    answer = { ok: false, exit: 5, reason: 'deferred' }
+    answer = { ok: false, failure: { kind: 'deferred', reason: 'deferred' } }
     await _pollForTesting(entry()!)
     expect(entry()!.lastCheckStatus).toBe('pending')
     answer = landed()
@@ -296,7 +296,7 @@ describe('poll → target', () => {
 
   test('no such specialist ends the watch and says why in its thread', async () => {
     seed({ to: 'reviewer', revive: undefined })
-    answer = { ok: false, exit: 8, reason: 'no such specialist: reviewer' }
+    answer = { ok: false, failure: { kind: 'no-specialist', reason: 'no such specialist: reviewer' } }
     await _pollForTesting(entry()!)
     expect(entry()).toBeUndefined()
     expect(posted.some(t => t.includes('Stopped watching') && t.includes('no such specialist'))).toBe(true)
@@ -304,7 +304,7 @@ describe('poll → target', () => {
 
   test('a target hydra cannot read keeps the watch: the update stays owed for the next poll', async () => {
     seed({ to: 'D0BE3RB4Y00:1792616731.235729' })
-    answer = { ok: false, exit: 8, reason: 'not a kind of target', malformed: true }
+    answer = { ok: false, failure: { kind: 'malformed', reason: 'not a kind of target' } }
     await _pollForTesting(entry()!)
     await _pollForTesting(entry()!)
     expect(entry()).toMatchObject({ lastReviewCommentId: 10 })
@@ -318,7 +318,7 @@ describe('poll → target', () => {
 
   test('a retargeted watch is told again if its new target cannot be read either', async () => {
     seed({ to: 'D0BE3RB4Y00:x', threadId: 'thread-w' })
-    answer = { ok: false, exit: 8, reason: 'not a kind of target', malformed: true }
+    answer = { ok: false, failure: { kind: 'malformed', reason: 'not a kind of target' } }
     await _pollForTesting(entry()!)
     retargetWatches({ sessionId: 's-old', threadId: 'D0BE3RB4Y00:x' }, { sessionId: 's-new', threadId: 'thread-z' })
     await _pollForTesting(entry()!)
@@ -390,7 +390,7 @@ describe('a kill and a poll in flight', () => {
 
   test('a write requeued on a dying socket is queued when the sender asked to queue (not exit 6, which would resend it)', () => {
     expect(outcomeOf({ status: 'accepted', via: 'requeued' } as any, true)).toEqual({ ok: true, status: 'queued', proof: 'persisted' })
-    expect(outcomeOf({ status: 'accepted', via: 'requeued' } as any, false)).toMatchObject({ ok: false, exit: 6 })
+    expect(outcomeOf({ status: 'accepted', via: 'requeued' } as any, false)).toMatchObject({ ok: false, failure: { kind: 'failed' } })
   })
 })
 

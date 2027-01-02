@@ -35,7 +35,7 @@ const CHANNELS = ['C0DESK', 'C0SALES', 'C0BOTH', 'C0ELSE'] as const
 const DMS = { D0BOT0001: 'bot', D0ALICE01: 'UALICE' } as const
 const USERS = ['UOP', 'UALICE', 'UBOB', 'UNOBODY', BOT, SALES_BOT] as const
 const SESSION = '1552619225032425525'
-const WAIT = { ok: false, exit: 5, wait: true, reason: 'max_sessions' } as unknown as DeliverOutcome
+const WAIT: DeliverOutcome = { ok: false, failure: { kind: 'wait', reason: 'max_sessions' } }
 
 function genToml(r: R): string {
   const sales = chance(r, 0.7)

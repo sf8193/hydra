@@ -20,7 +20,7 @@ import { nowMs } from '../shared/clock.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 import { readWaitCall, waitCancelledForOperator, waitsForOperator, waitSetText, waitStuckForOperator, waitsText, waitsUncertainForOperator, wakeText, WAIT_SOURCE, WAITS_PAUSE_MS, WAITS_PAUSED, type Wait, type WAIT_TOOL } from '../shared/waits.js'
 import { dropWaits, removeWaits, storeWaits, threadHolding, threadWaits, waitsOn } from '../sessions/waits.js'
-import { deliverToTarget, type DeliverOutcome } from './targets.js'
+import { deliverToTarget, isUncertainDeliverFailure, type DeliverFailure } from './targets.js'
 
 /** How long a delivered wait's key is kept: past any retry of a delivery that landed while the record still held the wait (a crash between the two). */
 const KEY_TTL_MS = 7 * 86_400_000
@@ -92,12 +92,14 @@ function tellStuck(threadId: string, batch: readonly Wait[], reason: string, now
 }
 
 /** Why a due wait did not reach its session, for the operator: a delivery's own `reason` speaks to a script that sends again. */
-function whyStuck(info: SessionInfo | undefined, r: Extract<DeliverOutcome, { ok: false }>): string {
+const causeOf = (f: DeliverFailure): string | undefined => 'cause' in f ? f.cause : undefined
+
+function whyStuck(info: SessionInfo | undefined, failure: DeliverFailure): string {
   switch (info && occupancy(info)) {
     case 'unreachable': return 'its host is not answering'
     case 'orphaned': return 'it runs but is not connected to hydra (type `resume` here to reconnect it)'
   }
-  return r.cause ?? (r.exit === 5 ? 'it is busy starting or ending' : r.reason)
+  return causeOf(failure) ?? (failure.kind === 'deferred' ? 'it is busy starting or ending' : failure.reason)
 }
 
 /** The waits a step is delivering: a revive can outlast the clock's step. By wait, not by thread: a revive in a new thread takes its waits there. */
@@ -171,11 +173,12 @@ async function wake(fromThreadId: string): Promise<void> {
   })
   threadId = threadHolding(batch, threadId)
   if (!r.ok) {
+    const f = r.failure
     // Before a cancelled one ends the step: the others were in the same message, so they may have landed too.
-    if (r.uncertain) {
+    if (isUncertainDeliverFailure(f)) {
       const left = standing()
       if (!left.length) return
-      const text = waitsUncertainForOperator(nameIn(threadId), left, r.cause ?? r.reason, now)
+      const text = waitsUncertainForOperator(nameIn(threadId), left, causeOf(f) ?? f.reason, now)
       dropWaits(threadId, 'its delivery may have landed, so it is not repeated', left)
       void safeSend(threadId, text)
       return
@@ -185,8 +188,8 @@ async function wake(fromThreadId: string): Promise<void> {
     // Brought back for it, or starting anyway: the wait lands once it is connected.
     if (there && (occupancy(there) === 'starting' || transport.isSettling(there.sessionId))) { starting.set(threadId, nowMs()); return }
     // Deleted while hydra was not there to hear of it: its waits end, as they do when it is (onThreadDeleted).
-    if (r.exit === 3 && gateway.isThreadId(threadId) && !(await gateway.threadExists(threadId))) return dropWaits(threadId, 'the thread was deleted')
-    return tellStuck(threadId, batch, whyStuck(there, r), now)
+    if (f.kind === 'gone' && gateway.isThreadId(threadId) && !(await gateway.threadExists(threadId))) return dropWaits(threadId, 'the thread was deleted')
+    return tellStuck(threadId, batch, whyStuck(there, f), now)
   }
   for (const id of new Set([fromThreadId, threadId])) forgetStarts(id)
   // Every wait in the message has landed, so each gets its key before the record forgets it.

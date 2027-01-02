@@ -374,7 +374,7 @@ test('an expiry is queued for the thread whether or not a session is there now; 
   expect(queued[0]).toMatchObject({ queue: true })
   expect(closedLine(logOf(dir), due.id)).toMatchObject({ how: 'expired' })
   told.length = 0
-  spy.mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: false, exit: 3, reason: 'gone' } as any })
+  spy.mockImplementation(async (_t: string, text: string) => { told.push(text); return { ok: false, failure: { kind: 'gone', reason: 'gone' } } })
   // With a session that cannot be told, the thread says so.
   writeFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify(due))
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)

@@ -191,7 +191,7 @@ export class Delivery {
       const sendCfg = movedSession ? latestCfg : cfg
       const result = await this.post(entry, { to: dest }, named, sendCfg)
       if (result.ok) this.host.deps.log(`daemon: slack connector: delivered a reaction in ${key} (to ${item.ts}) to ${spelledBare(dest)}${result.duplicate ? ' (already delivered)' : ''}\n`)
-      else { this.undo(entry, mark); this.host.deps.log(`daemon: slack connector: delivering a reaction in ${key} to ${spelledBare(dest)} failed: ${result.reason}\n`) }
+      else { this.undo(entry, mark); this.host.deps.log(`daemon: slack connector: delivering a reaction in ${key} to ${spelledBare(dest)} failed: ${result.failure.reason}\n`) }
     })
     this.chain = send.catch(() => {})
     await send
@@ -596,8 +596,8 @@ export class Delivery {
     const message = formatDelivery(entry, items, { place: placeName(cfg, entry.channel), ...(cfg.workspaceUrl && { workspaceUrl: cfg.workspaceUrl }), ...(note && { note }) })
     const idempotencyKey = `slack-watch-${appPrefix(entry.app, '-')}${entry.channel}-${entry.threadTs}-${itemKey(batch[0])}-${itemKey(batch[batch.length - 1])}-${target.to}`
     try { return await this.host.deps.deliver({ ...target, conversation: conversationId(entry) }, message, idempotencyKey, batch.some(i => i.operator && ANSWERING_KINDS.includes(i.kind))) } catch (err) {
-      // A deliver that threw: exit 6 (failed), as targets.ts's `deliverVia` answers a throw.
-      return { ok: false, exit: 6, reason: err instanceof Error ? err.message : String(err) }
+      // A deliver that threw: failed (exit 6), as targets.ts's `deliverVia` answers a throw.
+      return { ok: false, failure: { kind: 'failed', reason: err instanceof Error ? err.message : String(err) } }
     }
   }
 
@@ -671,7 +671,7 @@ export class Delivery {
       let result: DeliverOutcome
       try {
         result = await this.post(entry, target, batch, cfg)
-        if (!result.ok && result.permanent && batch.some(i => i.spoken)) {
+        if (!result.ok && result.failure.kind === 'permanent' && batch.some(i => i.spoken)) {
           // The transcript is never why a message is lost: past the size limit, the same messages go again without it (as bare attachments).
           this.host.deps.log(`daemon: slack connector: ${key} (${first}..${last}) is too large with its voice transcripts; delivering it without them\n`)
           result = await this.post(entry, target, batch.map(({ spoken: _s, spokenCleared: _c, ...i }) => i), cfg)
@@ -683,35 +683,38 @@ export class Delivery {
         }
       }
       if (!result.ok && this.host.entries.get(key) !== entry) {
-        if (!editOnly) this.host.notices.drop('unbound', entry, batch.map(i => i.ts), `its conversation was unbound while it was being sent, and that send failed: ${result.reason}`)
+        if (!editOnly) this.host.notices.drop('unbound', entry, batch.map(i => i.ts), `its conversation was unbound while it was being sent, and that send failed: ${result.failure.reason}`)
         return
       }
-      if (!result.ok && result.wait) {
+      if (!result.ok && result.failure.kind === 'wait') {
         // Not a failure: a turn. Said once an hour while it lasts, so a specialist stuck at max (no idle) is noticed.
         // Edits use their own 24h retry bound and never start or hold an entry's `waitingSince` clock for ordinary messages.
         if (!editOnly && entry.waitingSince === undefined) { entry.waitingSince = this.host.deps.now(); this.host.persist() }
-        this.host.deps.log(`daemon: slack connector: ${key} waits: ${result.reason}\n`)
-        if (!editOnly) this.host.notices.alertOnce(`max:${target.to}`, target.to, `⏳ ${result.reason}. Its messages stay owed until then.`, appOfEntry(entry))
+        this.host.deps.log(`daemon: slack connector: ${key} waits: ${result.failure.reason}\n`)
+        if (!editOnly) this.host.notices.alertOnce(`max:${target.to}`, target.to, `⏳ ${result.failure.reason}. Its messages stay owed until then.`, appOfEntry(entry))
         continue
       }
       if (!editOnly && entry.waitingSince !== undefined) { delete entry.waitingSince; this.host.persist() }
-      if (!result.ok && !result.permanent) {
+      if (!result.ok && result.failure.kind !== 'permanent') {
+        const f = result.failure
         // Still owed: it stays in `owed`, so the catch-up pass fetches it again. Unless the owed list was full and cut it.
-        this.host.deps.log(`daemon: slack connector: delivery to ${spelledBare(target.to)} failed for ${key} (${first}..${last}): ${result.reason}\n`)
-        this.failing.set(key, oneLine(result.reason, 200))
-        if (result.exit === 8 && fallback) {
-          this.host.deps.log(`daemon: slack connector: the guard redirected ${key} (${first}..${last}) to ${target.to}, which has no session record; delivering to ${fallback}\n`)
-          this.host.notices.alertOnce(`guard-redirect:${target.to}`, fallback, `⚠️ The guard redirected a Slack message in ${placeName(cfg, entry.channel)} to "${target.to}", which has no session record (${result.reason}), so it went to ${fallback} instead.`, appOfEntry(entry))
-          // The words the guard cleared were judged for this conversation's own specialist; the sidecar's, judged for the redirect's target, do not follow it there.
-          await this.deliverGroup(key, entry, { to: fallback }, batch.map(i => i.spokenCleared === undefined ? i : { ...i, spoken: i.spokenCleared || undefined }), cfg)
-          continue
+        this.host.deps.log(`daemon: slack connector: delivery to ${spelledBare(target.to)} failed for ${key} (${first}..${last}): ${f.reason}\n`)
+        this.failing.set(key, oneLine(f.reason, 200))
+        if (f.kind === 'no-specialist' || f.kind === 'malformed') {
+          if (fallback) {
+            this.host.deps.log(`daemon: slack connector: the guard redirected ${key} (${first}..${last}) to ${target.to}, which has no session record; delivering to ${fallback}\n`)
+            this.host.notices.alertOnce(`guard-redirect:${target.to}`, fallback, `⚠️ The guard redirected a Slack message in ${placeName(cfg, entry.channel)} to "${target.to}", which has no session record (${f.reason}), so it went to ${fallback} instead.`, appOfEntry(entry))
+            // The words the guard cleared were judged for this conversation's own specialist; the sidecar's, judged for the redirect's target, do not follow it there.
+            await this.deliverGroup(key, entry, { to: fallback }, batch.map(i => i.spokenCleared === undefined ? i : { ...i, spoken: i.spokenCleared || undefined }), cfg)
+            continue
+          }
+          this.host.notices.alertOnce(`no-such-specialist:${target.to}`, undefined, `⚠️ Slack messages in ${placeName(cfg, entry.channel)} are owed but undeliverable: ${f.reason}. The conversation is bound to "${target.to}", ${f.kind === 'malformed' ? 'which hydra cannot read as a target' : `which has no session record; check [specialists.${target.to}] in hydra.toml`}. They stay owed for up to a day.`, appOfEntry(entry))
         }
-        if (result.exit === 8) this.host.notices.alertOnce(`no-such-specialist:${target.to}`, undefined, `⚠️ Slack messages in ${placeName(cfg, entry.channel)} are owed but undeliverable: ${result.reason}. The conversation is bound to "${target.to}", ${result.malformed ? 'which hydra cannot read as a target' : `which has no session record; check [specialists.${target.to}] in hydra.toml`}. They stay owed for up to a day.`, appOfEntry(entry))
         const cut = batch.filter(i => i.kind === 'edit' ? !entry.owedEdits?.[i.ts] : !entry.owed?.includes(i.ts)).map(itemKey)
         if (cut.length && this.host.entries.get(key) === entry) this.host.notices.drop('owed-full', entry, cut, OWED_FULL_WHY)
         continue
       }
-      if (!result.ok) this.host.notices.drop('too-large', entry, batch.map(itemKey), `it can never be delivered: ${result.reason}`)
+      if (!result.ok) this.host.notices.drop('too-large', entry, batch.map(itemKey), `it can never be delivered: ${result.failure.reason}`)
       else {
         // An edit landing must not clear the failure reason of an ordinary message still owed and failing.
         if (!editOnly || !entry.owed?.length) this.failing.delete(key)

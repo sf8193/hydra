@@ -14,7 +14,7 @@ import { nowMs } from '../shared/clock.js'
  *  Wired here, not in app/config-proposals.ts, so that module loads no session registry when it is imported. */
 const tellThread: TellProposer = async (thread, text) => {
   const r = await toThread(thread, text, { initiator: 'config-propose', source: 'config-propose', queue: true }, false)
-  return r.ok ? undefined : r.reason
+  return r.ok ? undefined : r.failure.reason
 }
 
 /** A click on a proposal's button (`cfgprop:`); any other id is not its own. */

@@ -114,7 +114,7 @@ test('chat `spawn`: one refusal line in the channel, nothing created', async () 
 test('a schedule spawn is refused with the same line, nothing created', async () => {
   const out = await deliverToTarget({ spawn: { kickoff: 'go', model: 'neon', idle: '5m' } } as any, 'hello', { initiator: 'schedule' } as any)
   expect(out.ok).toBe(false)
-  expect((out as any).reason).toContain('needs `agy`')
+  expect(!out.ok && out.failure.reason).toContain('needs `agy`')
   expect(created).toEqual([])
 })
 

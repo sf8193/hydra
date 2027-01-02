@@ -241,7 +241,7 @@ test('a why the session cannot be told is said in the thread', async () => {
   const posted: string[] = []
   ;(gateway as any).isThreadId = () => true
   ;(gateway as any).send = async (c: string, t: string) => { posted.push(t); return { id: 'w', channelId: c } }
-  spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: false, exit: 3, reason: 'gone' }) as any)
+  spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: false, failure: { kind: 'gone', reason: 'gone' } }))
   const click = { userId: '100', customId: `decision:${asked.id}:why:other`, messageContent: 'card', edited: async () => true, respond: async () => {}, clearButtons: async () => {} } as unknown as ButtonClick
   await decisionClick(click, dir, NOW)
   expect(posted).toEqual([`⚠️ sloth could not be told why decision ${asked.id} missed: gone. It is held and delivered when a session in this thread can take it.`])

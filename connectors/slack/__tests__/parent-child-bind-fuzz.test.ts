@@ -543,7 +543,7 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
         events.push(`${to}:${shouldFail ? 'fail' : 'ok'}`)
         const ids = [...new Set([...msg.matchAll(/#(\d+)#/g)].map(m => m[1]!))]
         if (!shouldFail && ids.length) deliveredIds.push({ to, ids })
-        return shouldFail ? ({ ok: false, exit: 3, reason: 'gone' } as DeliverOutcome) : LANDED
+        return shouldFail ? ({ ok: false, failure: { kind: 'gone', reason: 'gone' } } as DeliverOutcome) : LANDED
       },
       conversationSessionRunning: () => false,
       placesFree: () => 5,

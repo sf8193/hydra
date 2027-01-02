@@ -304,8 +304,8 @@ describe('an unreachable session', () => {
     const info = { sessionId: 'u-2', tmuxName: 'u-2', createdAt: 0, adapter: { liveness: () => 'unreachable', deliver: async () => ({ status: 'accepted' }) } } as any
     expect(await deliverToSession(info, 'x', { queue: true })).toMatchObject({ ok: true })
     const wait = await deliverToSession(info, 'x', {})
-    expect(wait).toMatchObject({ ok: false, exit: 5 })
-    expect(wait.ok === false && wait.reason).not.toContain('gone')
+    expect(wait).toMatchObject({ ok: false, failure: { kind: 'deferred' } })
+    expect(!wait.ok && wait.failure.reason).not.toContain('gone')
     expect(senderRefusal({ tmuxName: 'u-2' }, 'unreachable')).toBeUndefined()
   })
 

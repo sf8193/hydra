@@ -163,7 +163,7 @@ async function postAlert(text: string, to?: string, app?: string): Promise<boole
  */
 function tellSession(threadId: string, text: string): void {
   void delivery.deliverToTarget({ to: `thread:${threadId}` }, `[system] ${text}`, { initiator: 'slack-watch', source: 'slack-watch', queue: true })
-    .then(r => { if (!r.ok) log(`daemon: slack connector: the session in thread ${threadId} was not told (${r.reason}); its thread has the notice\n`) })
+    .then(r => { if (!r.ok) log(`daemon: slack connector: the session in thread ${threadId} was not told (${r.failure.reason}); its thread has the notice\n`) })
     .catch(err => log(`daemon: slack connector: telling the session in thread ${threadId} failed: ${err}\n`))
 }
 
@@ -214,7 +214,7 @@ export async function deliverForSlack(target: RouteTarget, message: string, idem
     const waiters = getConversationTable().waiters(id => currentId(h, id) === t.perConversation)
     const ahead = waiters.findIndex(e => conversationId(e) === t.conversation)
     const before = ahead === -1 ? waiters.length : ahead
-    if (before > 0 && delivery.placesFree(t.perConversation) <= before) return { ok: false, exit: 5, reason: `${t.perConversation} is at max with ${before} conversation${before === 1 ? '' : 's'} waiting ahead of ${t.conversation}`, wait: true }
+    if (before > 0 && delivery.placesFree(t.perConversation) <= before) return { ok: false, failure: { kind: 'wait', reason: `${t.perConversation} is at max with ${before} conversation${before === 1 ? '' : 's'} waiting ahead of ${t.conversation}` } }
   }
   return delivery.deliverToTarget(t, message, { initiator: 'slack-watch', idempotencyKey, source: 'slack-watch', ...(fromOperator && { fromOperator }) })
 }
