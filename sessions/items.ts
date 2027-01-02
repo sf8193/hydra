@@ -28,20 +28,20 @@ const allStores = (): Store[] => [...[...threadRegistry.values()].map(threadStor
 
 const placeOf = (s: Store) => ({ threadId: s.threadId, ...(s.sessionId && { sessionId: s.sessionId }) })
 
-/** `ended`: those this write closed or dismissed. */
-function write(store: Store, items: ThreadItem[], ended: ThreadItem[] = []): void {
+/** `ended`: those this write closed or dismissed. `messageId`: the message that answered them. */
+function write(store: Store, items: ThreadItem[], ended: ThreadItem[] = [], messageId?: string): void {
   store.save(items)
-  emit('items:changed', placeOf(store))
-  if (ended.length) emit('items:closed', { ...placeOf(store), items: ended })
+  emit('items:changed', { ...placeOf(store), was: store.items })
+  if (ended.length) emit('items:closed', { ...placeOf(store), items: ended, ...(messageId && { messageId }) })
 }
 
 /** Ends the store's open items that `match` in one write, and returns them as `end` left them. */
-function endIn<T extends ThreadItem>(store: Store | undefined, match: (i: ThreadItem) => boolean, end: (i: ThreadItem) => T): T[] {
+function endIn<T extends ThreadItem>(store: Store | undefined, match: (i: ThreadItem) => boolean, end: (i: ThreadItem) => T, messageId?: string): T[] {
   const ended = new Map(store?.items.filter(i => isOpen(i) && match(i)).map(i => [i, end(i)]))
-  if (store && ended.size) write(store, store.items.map(i => ended.get(i) ?? i), [...ended.values()])
+  if (store && ended.size) write(store, store.items.map(i => ended.get(i) ?? i), [...ended.values()], messageId)
   return [...ended.values()]
 }
-const closeIn = (store: Store | undefined, match: (i: ThreadItem) => boolean, how: CloseReason, at: number): ClosedItem[] => endIn(store, match, i => closeItem(i, how, at))
+const closeIn = (store: Store | undefined, match: (i: ThreadItem) => boolean, how: CloseReason, at: number, messageId?: string): ClosedItem[] => endIn(store, match, i => closeItem(i, how, at), messageId)
 
 /** Whether a PR is known to have merged. The record of it is a connector's, a tier above: app/item-closers.ts hands it in. */
 let isMergedPr: (canonicalPrUrl: string) => boolean = () => false
@@ -78,9 +78,10 @@ export function applySessionItems(
   const now = progressField(nowText) || undefined
   const nowChanged = now !== info.now
   if (nowChanged) { info.now = now; info.nowSeen = now ? at : undefined; registry.debouncedPersist() }
+  if (deltas.length) { info.itemsSaidAt = at; registry.debouncedPersist() }
   const { mergeAsksToRefresh, ...applied } = applyItemDelta(store.items, deltas, { ...context, now: at, ownThreadId: info.threadId, resolveChild: name => resolveChild(info, name), mintAskId: askMinter(), isMergedPr })
   if (applied.changed) write(store, applied.items, applied.ended)
-  else if (nowChanged) emit('items:changed', placeOf(store))
+  else if (nowChanged) emit('items:changed', { ...placeOf(store), was: store.items })
   if (mergeAsksToRefresh.length) emit('items:merge-asked', { ...placeOf(store), asks: mergeAsksToRefresh })
   return applied
 }
@@ -94,8 +95,28 @@ export const withdrawThreadItems = (threadId: string, at: number): WithdrawnItem
 /** Which of two items with one key a merge of threads keeps: an open ask, then an open item, a dismissed one, a merged one. */
 const standing = (i: ThreadItem): number => isOpen(i) ? (askOf(i) ? 4 : 3) : i.life.state === 'dismissed' ? 2 : mergedPr(i) ? 1 : 0
 
+/** What followed a thread whose work goes on in another follows it there; an item of that other thread is then its own. */
+function followThere(fromThreadId: string, toThreadId: string): void {
+  if (fromThreadId === toThreadId || !threadRegistry.has(toThreadId)) return
+  const follows = (i: ThreadItem): i is ThreadItem & { on: { kind: 'session' } } => isOpen(i) && i.on.kind === 'session' && i.on.threadId === fromThreadId
+  for (const s of allStores()) if (s.items.some(follows)) write(s, s.items.map((i): ThreadItem => !follows(i) ? i
+    : s.threadId === toThreadId ? { ...i, on: { kind: 'me' }, rev: i.rev + 1, updatedAt: nowMs() } : { ...i, on: { ...i.on, threadId: toThreadId } }))
+}
+
+/** Items brought from another daemon (`hydra move`) into a thread made for them: an ask gets an id of this daemon's, and an item that followed a thread not here waits on that name. */
+export function adoptItems(threadId: string, items: readonly ThreadItem[]): void {
+  const store = storeOfThread(threadId)
+  if (!store || !items.length) return
+  const mint = askMinter()
+  const here = items.map(({ on, ...i }): ThreadItem => ({ ...i, on: on.kind === 'operator' ? { ...on, askId: mint() } : on.kind === 'session' && !threadRegistry.has(on.threadId) ? { kind: 'outside', name: on.name } : on }))
+  write(store, here)
+  const asks = here.flatMap(i => isOpen(i) && i.on.kind === 'operator' && i.on.ask === 'merge' ? [{ askId: i.on.askId, rev: i.rev, prUrl: i.on.prUrl }] : [])
+  if (asks.length) emit('items:merge-asked', { ...placeOf(store), asks })
+}
+
 /** The work goes on in another thread (app/thread-kept.ts moveKept): its open and dismissed items go along, and the merged ones, whose PR is not asked for again. */
 export function moveItems(fromThreadId: string, toThreadId: string): void {
+  followThere(fromThreadId, toThreadId)
   const from = threadRegistry.get(fromThreadId), to = threadRegistry.get(toThreadId)
   if (!from?.items?.length || !to || from === to) return
   const moves = (i: ThreadItem): boolean => i.life.state !== 'closed' || !!mergedPr(i)
@@ -125,7 +146,8 @@ export function moveGuestItems(from: SessionInfo, to: SessionInfo): void {
   delete from.guestItems
   to.guestItems = items
   registry.persist()
-  for (const s of [from, to]) emit('items:changed', placeOf(guestStore(s)))
+  // The same guest goes on, so what it had before is what it has: nothing opened, and nothing ended.
+  emit('items:changed', { ...placeOf(guestStore(to)), was: items })
 }
 
 const findAsk = (askId: string): { store: Store; item: ThreadItem; ask: OperatorAskMeta } | undefined =>
@@ -159,9 +181,9 @@ export const closeItemsByPr = (canonicalUrl: string, how: 'merged' | 'pr_closed'
   allStores().flatMap(store => closeIn(store, i => { const ask = askOf(i); return ask?.ask === 'merge' && ask.prUrl === canonicalUrl && (how === 'merged' || ask.askedAt <= at) }, how, at)
     .map(item => ({ item, ...placeOf(store) })))
 
-/** The operator wrote to this session at `at`: answers the questions it had asked by then. */
-export const closeAnswerItems = (info: SessionInfo, at: number): ClosedItem[] =>
-  closeIn(storeOf(info), i => { const ask = askOf(i); return ask?.ask === 'answer' && ask.askedAt <= at }, 'answered', at)
+/** The operator wrote to this session at `at`, in `messageId`: answers the questions it had asked by then. */
+export const closeAnswerItems = (info: SessionInfo, at: number, messageId?: string): ClosedItem[] =>
+  closeIn(storeOf(info), i => { const ask = askOf(i); return ask?.ask === 'answer' && ask.askedAt <= at }, 'answered', at, messageId)
 
 export type DoneRefusal = 'stale_rev' | 'not_dismissible' | 'not_found'
 /** Why Done cannot end this ask as the operator saw it (`expectedRev`). A merge ends on GitHub, never by Done. */

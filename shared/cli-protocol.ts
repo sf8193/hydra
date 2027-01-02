@@ -3,6 +3,7 @@
 
 import { DELIVER_WORD, type DeliverWord } from './exit-codes.js'
 import type { Hold } from './holds.js'
+import type { ThreadItem } from './items.js'
 import type { Wait } from './waits.js'
 import type { AdoptedWorktree, SessionWorktree } from './host-protocol.js'
 
@@ -66,6 +67,8 @@ export type CLIImportParams = {
   holds?: Hold[]
   /** The source thread's pending waits (shared/waits.ts). */
   waits?: Wait[]
+  /** The source thread's items (shared/items.ts). */
+  items?: ThreadItem[]
   worktree?: SessionWorktree
   adoptedWorktrees?: AdoptedWorktree[]
   /** Legacy self-reported caller id; preserved so cliCaller fails closed as unverified. */
@@ -369,6 +372,7 @@ const COMMAND_SPECS: CommandSpecs = {
     formerThreadIds: 'unknown',
     holds: 'unknown',
     waits: 'unknown',
+    items: 'unknown',
     worktree: 'unknown',
     adoptedWorktrees: 'unknown',
     callerSessionId: 'unknown',

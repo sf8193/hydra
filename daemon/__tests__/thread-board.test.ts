@@ -1,0 +1,312 @@
+// What the surfaces other than the page read of a session that speaks by items, and that one with `progress` alone reads as before.
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
+import { readFileSync, rmSync } from 'fs'
+import { join } from 'path'
+import { isSessionComplete } from '../../app/auto-handoff.js'
+import { __test as dash, homeHoldersFor, needsHeld } from '../../app/dashboard.js'
+import { onThreadDeleted } from '../../app/destroy.js'
+import { _closeFeedWindowsForTesting, _resetFeedsForTesting, bindFeeds } from '../../app/feeds.js'
+import { __test as classic } from '../../app/home-classic.js'
+import { _unbindItemClosersForTesting, bindItemClosers } from '../../app/item-closers.js'
+import { _unbindProgressLogForTesting, bindProgressLog } from '../../app/progress-log.js'
+import { moveKept, recordHome } from '../../app/thread-kept.js'
+import { itemsListed, lendersOf, liveNamesOf, turnOf } from '../../app/turn.js'
+import { decisionsFrom } from '../../app/web-decisions.js'
+import { changesSince, fleetNow } from '../../app/web-fleet.js'
+import { panelOf } from '../../app/web-panel.js'
+import { withInFlight } from '../../app/web-sessions.js'
+import { EMPTY_CONFIG } from '../../config/load.js'
+import { gateway, STATE_DIR } from '../../infra/config.js'
+import { emit, on, _resetForTesting as resetBus } from '../../infra/event-bus.js'
+import { operatorReplied } from '../../infra/home-status.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { _resetProgressLogForTesting } from '../../infra/progress-log.js'
+import { transport } from '../../sessions/bridge-transport.js'
+import { applySessionItems, closeItemsByPr, moveGuestItems, withdrawItems } from '../../sessions/items.js'
+import { killsInProgress } from '../../sessions/kills.js'
+import { countDelivery } from '../../sessions/message-tally.js'
+import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
+import { discord } from '../../shared/gateways/discord.js'
+import type { ProgressEntry } from '../../shared/progress-log.js'
+import { sanitizeStoredWaits } from '../../shared/waits.js'
+import { fakeAdapter } from './test-harness.js'
+import './arm-gate.js'
+
+const NOW = Date.UTC(2026, 11, 25, 19)
+const LOG = join(STATE_DIR, 'progress')
+const PR = 'https://github.com/o/r/pull/42'
+const question = { key: 'Wire', on: 'you', ask: 'answer', text: 'Resend it?' }
+let has: ReturnType<typeof spyOn<typeof transport, 'has'>>
+
+function clear(): void {
+  for (const id of [...registry.sessions.keys()]) registry.delete(id)
+  for (const id of [...registry.threadToSession.keys()]) registry.deleteThread(id)
+  threadRegistry.threads.clear(); killsInProgress.clear()
+  rmSync(LOG, { recursive: true, force: true }); _resetProgressLogForTesting()
+}
+function session(name: string, over: Partial<SessionInfo> = {}): SessionInfo {
+  const info = { sessionId: `s-${name}`, tmuxName: name, threadId: `t-${name}`, threadUrl: `https://x.test/${name}`, topic: 'work', createdAt: NOW - 1000, lastActive: NOW, listening: false, engine: 'claude', sessionType: 'thread_owner', parentId: null, adapter: fakeAdapter({ liveness: (i: SessionInfo) => i.deadAt ? 'dead' : 'alive' }), ...over } as SessionInfo
+  registry.set(info.sessionId, info)
+  if (info.sessionType !== 'thread_guest') {
+    registry.setThread(info.threadId, info.sessionId)
+    threadRegistry.threads.set(info.threadId, { threadId: info.threadId, threadUrl: info.threadUrl, topic: 'work', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [{ sessionId: info.sessionId, tmuxName: name, startedAt: NOW - 1000 }] } as unknown as ThreadMetadata)
+  }
+  return info
+}
+const say = (s: SessionInfo, now: string | null, ...items: unknown[]) => applySessionItems(s, now, items)
+const board = (who?: string) => dash!.homeBoards(async (_s, waits) => ({ status: waits ? 'needs_you' : 'idle', actionable: false, oauthUrl: null }))('', true, 40, { modules: ['on_you', 'on_me', 'on_others', 'tree'] }, who)
+const lines = (g: { needs?: { text: string; key?: string }[]; items?: { text: string; key?: string }[] } | null | undefined) => (g?.needs ?? g?.items ?? []).map(n => `${n.key}: ${n.text}`)
+const logged = (): ProgressEntry[] => { try { return readFileSync(join(LOG, '2026-12-25.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) } catch { return [] } }
+
+beforeEach(() => { setSystemTime(NOW); clear(); resetBus(); has = spyOn(transport, 'has').mockImplementation(id => !registry.get(id)?.deadAt); _setHydraConfigForTesting(EMPTY_CONFIG) })
+afterEach(() => { has.mockRestore(); _unbindProgressLogForTesting(); _unbindItemClosersForTesting(); _resetFeedsForTesting(); resetBus(); clear(); _setHydraConfigForTesting(undefined); setSystemTime(); delete (discord as { drawsChats?: boolean }).drawsChats })
+
+// Guards: a parent and its child saying one ask twice on Home, or the child's row adding a bare "needs you" for it; a guest's ask missing.
+test('Home draws a followed child\'s ask once, on the parent\'s item, beside a guest\'s own and one sent with `progress`', async () => {
+  const pm = session('pm'), kid = session('kid', { parentId: 's-pm' })
+  session('old', { progress: { inFlight: 'x', next: 'y', needsYou: ['Pay it?'], at: NOW } })
+  say(session('critic', { sessionType: 'thread_guest', threadId: 't-pm', parentId: 's-pm' }), null, { key: 'Key', on: 'you', ask: 'do', text: 'Paste it' })
+  say(kid, 'coding', question, { key: 'PR', on: 'you', ask: 'merge', url: PR, text: 'Merge it' })
+  say(pm, null, { key: 'wire', on: 'kid', text: 'the wire' }, { key: 'Bank', on: 'Ed', text: 'confirm' }, { key: 'Later', on: 'queued', text: 'docs' }, { key: 'Peer', on: 'old', text: 'review' })
+  const b = await board()
+  expect(lines(b.onYou).sort()).toEqual(['Key: Paste it', 'PR: Merge it', 'undefined: Pay it?', 'wire: Resend it?'])
+  expect(b.onYou!.needs.find(n => n.key === 'wire')).toMatchObject({ session: { name: 'pm' }, chip: { name: 'kid' } })
+  expect(b.onYou!.needs.find(n => n.key === 'PR')!.moveUrl).toBe(PR)
+  expect([lines(b.onOthers), lines(b.onMe), lines(b.notStarted)]).toEqual([['Bank: confirm'], ['Peer: review'], ['Later: docs']])
+  const states = (ss: typeof b.sessions): Record<string, string> => Object.assign({}, ...ss.map(s => ({ [s.name]: s.status.state, ...states(s.children ?? []) })))
+  expect(states(b.sessions)).toMatchObject({ kid: 'needs_you', critic: 'needs_you' })
+  // With the other ask gone, the child's own row has no line: nothing stands in for the one drawn above.
+  closeItemsByPr(PR, 'merged', NOW)
+  expect(lines((await board('you')).onYou).sort()).toEqual(['Key: Paste it', 'undefined: Pay it?', 'wire: Resend it?'])
+  expect(needsHeld(NOW).map(n => n.text).sort()).toEqual(['Paste it', 'Pay it?', 'Resend it?'])
+})
+
+// Guards: a session's own board empty while its status says it needs the operator, because a parent not on that board follows the ask.
+test('on a session\'s own board its ask is its own line, whoever follows it from outside', async () => {
+  const pm = session('pm'), kid = session('kid', { parentId: 's-pm' })
+  say(kid, null, question, { key: 'Docs', on: 'me', text: 'write' }); say(pm, null, { key: 'Wire', on: 'kid', text: 'the wire' })
+  const own = await dash!.homeBoards(async (_s, waits) => ({ status: waits ? 'needs_you' : 'idle', actionable: false, oauthUrl: null }))('t-kid', false, 40, { modules: ['on_you', 'on_me'] })
+  expect([lines(own.onYou), own.onYou!.needs[0]!.session?.name]).toEqual([['Wire: Resend it?'], undefined])
+  expect((await board()).onYou!.needs.map(n => n.session!.name)).toEqual(['pm'])
+})
+
+// Guards: a keystroke in Discord's holder list, or the page's alerts, waiting on a tmux call for each session once any has an item.
+test('the boards read from memory ask no session whether it runs', async () => {
+  let asked = 0
+  has.mockImplementation(() => false)
+  const s = session('a', { adapter: fakeAdapter({ liveness: () => { asked++; return 'alive' } }) })
+  say(s, null, question)
+  expect([await homeHoldersFor('', true), needsHeld(NOW).map(n => n.text), itemsListed(s, [], new Map()).items!.length, asked]).toEqual([['you'], ['Resend it?'], 1, 0])
+})
+
+// Guards: an item following a child that still speaks by `progress` going blank, or losing the ask that child states.
+test('an item follows a child that speaks by `progress` through its turn, and an ended child stays with a note', async () => {
+  const pm = session('pm'), kid = session('kid', { parentId: 's-pm', progress: { inFlight: 'x', next: 'Approve the refund', needsYou: [], holder: 'you', at: NOW } })
+  say(pm, null, { key: 'Refund', on: 'kid', text: 'the refund' })
+  expect(lines((await board()).onYou)).toEqual(['Refund: Approve the refund'])
+  // What it ended long ago does not make it speak by items.
+  say(kid, null, question, { key: 'Wire', on: 'done' }); say(kid, null, { key: 'Wire', on: 'done' })
+  expect(lines((await board()).onYou)).toContain('Refund: Approve the refund')
+  kid.deadAt = NOW
+  const held = (await board()).onMe!.items
+  expect([lines({ items: held }), held[0]!.label]).toEqual([['Refund: the refund'], 'ended'])
+})
+
+// Guards: an ask gone from Home because its session crashed, or because the parent whose item shows it did.
+test('an ask outlives its session and the parent that follows it, on Home', async () => {
+  const pm = session('pm'), kid = session('kid', { parentId: 's-pm' })
+  say(kid, null, question); say(pm, null, { key: 'Wire', on: 'kid', text: 'the wire' })
+  pm.deadAt = NOW
+  expect(lines((await board()).onYou)).toEqual(['Wire: Resend it?'])
+  kid.deadAt = NOW
+  expect(lines((await board()).onYou)).toEqual(['Wire: Resend it?'])
+  for (const t of ['t-pm', 't-kid']) threadRegistry.get(t)!.sessionHistory[0]!.endedAt = NOW
+  expect(needsHeld(NOW).map(n => n.text)).toEqual(['Resend it?'])
+})
+
+// Guards: an unrelated session's item taking a grandchild's ask from the session at the top, because the parent between them ended.
+test('authority goes through a parent that ended and left nothing', async () => {
+  const top = session('top'), kid = session('kid', { parentId: 's-mid' }), peer = session('peer')
+  threadRegistry.threads.set('t-mid', { threadId: 't-mid', sessionHistory: [{ sessionId: 's-mid', tmuxName: 'mid', parentId: 's-top', startedAt: 1, endedAt: 2 }] } as unknown as ThreadMetadata)
+  say(kid, null, question); say(top, null, { key: 'Wire', on: 'kid' }); say(peer, null, { key: 'Wire', on: 'me' })
+  Object.assign(threadRegistry.get('t-peer')!.items![0]!, { on: { kind: 'session', threadId: 't-kid', name: 'kid' }, createdAt: 1 })
+  expect((await board()).onYou!.needs.map(n => n.session!.name)).toEqual(['top'])
+})
+
+// Guards: a session that carries an old `progress` beside its items losing what that one asks.
+test('a `progress` beside items keeps its asks, and the item wins a key both have', async () => {
+  const s = session('a', { progress: { inFlight: 'old', next: 'n', needsYou: ['Pay it?'], at: NOW, overview: { at: NOW - 1, items: [{ key: 'WIRE', move: 'stale', holder: 'you', seen: 1 }, { key: 'Tax', move: 'file', holder: 'you', seen: 1 }] } } })
+  say(s, 'new', question)
+  expect(lines((await board()).onYou).sort()).toEqual(['Tax: file', 'Wire: Resend it?', 'undefined: Pay it?'])
+  delete s.progress!.overview
+  expect(lines((await board()).onYou).sort()).toEqual(['Wire: Resend it?', 'undefined: Pay it?'])
+  // An item that ended takes the older one of its key with it, never one asked since.
+  s.progress = { ...s.progress!, needsYou: [], overview: { at: 1, items: [{ key: 'wire', move: 'stale', holder: 'you', seen: 1 }] } }
+  say(s, 'new', { key: 'Wire', on: 'done' })
+  expect(lines((await board()).onYou)).toEqual([])
+  s.progress.overview!.items[0]!.seen = NOW + 1
+  expect(lines((await board()).onYou)).toEqual(['wire: stale'])
+})
+
+// Guards: the Slack tab showing nothing, an empty field, or no ask of a session that speaks by items.
+test('the classic tab lists what it is doing and what it asks, with no empty field', async () => {
+  const s = session('a'); say(s, 'coding', question)
+  const { rows } = await classic!.rowsOf([s], 5, async () => ({ status: 'idle', actionable: false, oauthUrl: null }))
+  expect(classic!.buildBoard(rows, 0, []).sessions[0]!.progress!.fields).toEqual([{ label: 'In flight', text: 'coding' }, { label: 'Needs you', text: 'Resend it?' }])
+})
+
+// Guards: list_sessions and `hydra list` without what a session now says, or an old one's answer changed.
+test('the lists say `now` and the items, and a session with `progress` reads as before', () => {
+  const pm = session('pm'), kid = session('kid', { parentId: 's-pm' }), old = session('old', { progress: { inFlight: 'x', next: 'y', needsYou: [], holder: 'me', at: NOW } })
+  say(kid, 'coding', question); say(pm, null, { key: 'Wire', on: 'kid' })
+  const all = [pm, kid, old], listed = (s: SessionInfo) => itemsListed(s, lendersOf(all, []), liveNamesOf(all)).items
+  expect(turnOf(kid)).toEqual({ now: 'coding' })
+  expect(listed(pm)).toMatchObject([{ key: 'Wire', holder: 'you', move: 'Resend it?', builder: 'kid' }])
+  expect([turnOf(old), listed(old)]).toEqual([{ holder: 'me', next: 'y' }, undefined])
+})
+
+// Guards: the page's live step, next step and lanes reading only `progress`; the checklist shown as moving while nothing is done.
+test('the page\'s panel, rows, fleet and "since you left" read `now` and the items', () => {
+  const s = session('a', { progress: { inFlight: 'old', inFlightSeen: 1, next: 'n', needsYou: [], holder: 'me', at: 1 } })
+  threadRegistry.get('t-a')!.plan = { steps: [{ step: 'x', state: 'now' }], at: 1 }
+  setSystemTime(NOW - 120_000); say(s, 'coding', question); setSystemTime(NOW)
+  const panel = () => panelOf('t-a') as Exclude<ReturnType<typeof panelOf>, { unread: string } | undefined>
+  expect([panel().next, panel().plan!.steps[0]!.state]).toEqual([{ text: 'Resend it?', holder: 'you' }, 'now'])
+  const row = withInFlight({ sessions: [{ sessionId: 's-a', progress: { prs: [], ci: [] } }] } as never).sessions[0]!.progress!
+  expect([row.inFlight, row.inFlightSeen]).toEqual(['coding', NOW - 120_000])
+  s.createdAt = 1
+  expect(fleetNow().lanes.map(l => l.segments.map(g => g.state))).toEqual([['you']])
+  expect(changesSince(NOW - 200_000, undefined, {}).changes.map(c => c.text)).toEqual(['Needs you: Resend it?'])
+  say(s, null)
+  expect(panel().plan!.steps[0]!.state).toBe('left')
+  delete s.progress
+  say(s, 'again', { key: 'Wire', on: 'done' })
+  expect(fleetNow().lanes).toEqual([])   // under a minute of it
+  setSystemTime(NOW + 120_000)
+  expect(fleetNow().lanes.map(l => l.segments.map(g => g.state))).toEqual([['working']])
+})
+
+// Guards: an answered question missing from the Decisions page, its words kept where no page draws chats, or one end logged twice.
+test('the log has each change of an item, and how it ended with the message that answered it', async () => {
+  ;(discord as { drawsChats?: boolean }).drawsChats = true
+  bindProgressLog(); bindItemClosers()
+  const s = session('a')
+  say(s, null, question, { key: 'Which', on: 'you', ask: 'answer', text: 'A or b?' }, { key: 'PR', on: 'me', text: 'write' })
+  setSystemTime(NOW + 5000)
+  say(s, null, { key: 'PR', on: 'you', ask: 'do', text: 'write' })
+  operatorReplied(s, NOW + 5000, 'm7')
+  say(s, null, { key: 'PR', on: 'done' })
+  const seen = logged().map(e => [e.key, e.holder?.from, e.holder?.to, e.how, e.message, e.askedAt])
+  expect(seen).toEqual([['Wire', 'new', 'you', undefined, undefined, undefined], ['Which', 'new', 'you', undefined, undefined, undefined], ['PR', 'new', 'me', undefined, undefined, undefined], ['PR', 'me', 'you', undefined, undefined, undefined],
+    ['Wire', 'you', 'removed', 'answered', 'm7', NOW], ['Which', 'you', 'removed', 'answered', 'm7', NOW], ['PR', 'you', 'removed', 'done', undefined, NOW + 5000]])
+  const { calls } = await decisionsFrom(logged(), [], () => [{ id: 'm7', at: '', from: { who: 'operator' }, text: 'yes, a', files: [] }])
+  expect([calls.map(c => c.question).sort(), new Set(calls.map(c => c.id)).size]).toEqual([['A or b?', 'Resend it?'], 2])
+})
+
+// Guards: a parent's lifted hold on a child not told for the item that follows it; a guest that goes on told as new work.
+test('a hold lifted on a followed child names the item, and a guest\'s items going on with it are no news', () => {
+  bindProgressLog()
+  const pm = session('pm'); session('kid', { parentId: 's-pm' })
+  say(pm, null, { key: 'API', on: 'kid' })
+  emit('session:holds-changed', { info: pm, at: NOW, events: [{ action: 'lift', id: 'h', dont: 'x', until: 'y', by: 'you', reason: 'z', of_thread: 't-kid', of_session: 'kid' }] })
+  expect(logged().at(-1)!.for).toEqual([{ session: 'pm', key: 'API' }])
+  const was = session('g1', { sessionType: 'thread_guest', threadId: 't-pm' }), next = session('g2', { sessionType: 'thread_guest', threadId: 't-pm' })
+  say(was, null, question)
+  const before = logged().length, told: unknown[] = []
+  on('items:changed', e => { told.push([e.sessionId, e.was.length]) }, 'test')
+  moveGuestItems(was, next)
+  expect([told, logged().length]).toEqual([[['s-g2', 1]], before])
+})
+
+test('where no page draws chats, an answered question is logged without its words', () => {
+  bindProgressLog(); bindItemClosers()
+  const s = session('a'); say(s, null, question)
+  operatorReplied(s, NOW, 'm7')
+  expect(logged().at(-1)).toMatchObject({ answered: true, how: 'answered' })
+  expect(logged().at(-1)).not.toHaveProperty('asks')
+})
+
+// Guards: a feed silent for items, or telling a killed session's work as done.
+test('a feed posts what changed in the items, and nothing for what a kill withdraws', async () => {
+  const sent: string[] = [], send = spyOn(gateway, 'send').mockImplementation((async (_: string, t: string) => { sent.push(t); return { id: 'm' } }) as never)
+  _setHydraConfigForTesting({ ...EMPTY_CONFIG, feeds: { f: { id: 'f', place: { kind: 'channel', channel: '200000000000000001' }, scope: 'all', style: { kind: 'handoffs', numbers: 'circles', size: 'normal' } } } } as never)
+  bindFeeds()
+  try {
+    const s = session('a'); say(s, null, { key: 'A-1', on: 'me', text: 'fix' }); await _closeFeedWindowsForTesting()
+    sent.length = 0
+    say(s, null, { key: 'A-1', on: 'you', ask: 'do', text: 'approve' }); await _closeFeedWindowsForTesting()
+    expect([sent.length, sent[0]]).toEqual([1, expect.stringContaining('approve')])
+    sent.length = 0
+    say(s, null, { key: 'A-1', on: 'done' }); await _closeFeedWindowsForTesting()
+    expect(sent[0]).toContain('done')
+    say(s, null, { key: 'A-2', on: 'me', text: 'fix' }); await _closeFeedWindowsForTesting()
+    sent.length = 0
+    say(s, null, { key: 'A-3', on: 'me', text: 'test' })   // a window is open when it is killed
+    session('b'); moveKept('t-a', 't-b', 'a'); await _closeFeedWindowsForTesting()
+    expect(sent.filter(t => t.includes('done'))).toEqual([])
+    // One that moved is not held against what the session says next in that window.
+    say(s, null, { key: 'B-1', on: 'me', text: 'one' }); await _closeFeedWindowsForTesting(); sent.length = 0
+    moveKept('t-a', 't-b', 'a'); say(s, null, { key: 'B-2', on: 'me', text: 'two' }); await _closeFeedWindowsForTesting()
+    expect([sent.some(t => t.includes('two')), sent.some(t => t.includes('done'))]).toEqual([true, false])
+    moveKept('t-b', 't-a', 'b'); await _closeFeedWindowsForTesting(); sent.length = 0
+    say(s, null, { key: 'A-3', on: 'me', text: 'test it' }, { key: 'A-4', on: 'me', text: 'test' })
+    withdrawItems(s, NOW); await _closeFeedWindowsForTesting()
+    expect([sent.length, sent[0]]).toEqual([1, expect.stringContaining('test')])
+    expect(sent[0]).not.toContain('done')
+  } finally { send.mockRestore() }
+})
+
+// Guards (G8.1): a letter asked of a session that is done, or a finished-looking one ended with work or an ask open.
+test('a session that speaks by items is complete only with nothing now, nothing open but complete, and no newer message', () => {
+  const s = session('a')
+  const complete = (now: string | null, ...items: unknown[]) => { delete threadRegistry.get('t-a')!.items; say(s, now, ...items); return isSessionComplete(s) }
+  const done = { key: 'A', on: 'me', phase: 'complete' }
+  expect([complete(null, done), complete('coding', done), complete(null, done, question), complete(null, { ...done, phase: 'fixing' }), complete(null, done, { key: 'B', on: 'me' })]).toEqual([true, false, false, false, false])
+  expect([complete(null, { key: 'A', on: 'me' }), (say(s, null, { key: 'A', on: 'done' }), isSessionComplete(s))]).toEqual([false, true])
+  complete(null, { key: 'A', on: 'me' }); withdrawItems(s, NOW)
+  expect(isSessionComplete(s)).toBe(false)
+  complete(null, done)
+  s.reportOwedSince = 1; expect(isSessionComplete(s)).toBe(false); delete s.reportOwedSince
+  s.lastWorkAt = NOW + 1; expect(isSessionComplete(s)).toBe(false)
+  // A merge after the operator wrote is not the session's word on what they wrote.
+  complete(null, done, { key: 'PR', on: 'you', ask: 'merge', url: PR, phase: 'complete' })
+  closeItemsByPr(PR, 'merged', NOW + 5); expect(isSessionComplete(s)).toBe(false)
+  setSystemTime(NOW + 10); say(s, null, done); expect(isSessionComplete(s)).toBe(true)   // its word, though nothing of it changed
+  setSystemTime(NOW)
+  s.progress = { inFlight: '', next: '', needsYou: ['Pay it?'], at: NOW }; expect(isSessionComplete(s)).toBe(false)
+})
+
+// Guards: a woken time kept only on `progress`, lost on a restart, or set on a host's wait by a message to its guest.
+test('a message to a waiting session is noted on its wait, and the lists say when', () => {
+  const s = session('a'), guest = session('g', { sessionType: 'thread_guest', threadId: 't-a' }), thread = threadRegistry.get('t-a')!
+  thread.waits = [{ id: 'w', at: NOW + 60_000, why: 'x', setAt: 1, setBy: 'a' }]
+  const hello = { type: 'notification' as const, content: 'hi', meta: { user_id: 'u' } }
+  countDelivery(hello, guest)
+  expect(thread.waits[0]!.wokenAt).toBeUndefined()
+  countDelivery(hello, s)
+  expect(turnOf(s).woken_at).toBe(new Date(NOW).toISOString())
+  expect(sanitizeStoredWaits(JSON.parse(JSON.stringify(thread.waits))).waits![0]!.wokenAt).toBe(NOW)
+  expect(sanitizeStoredWaits([{ ...thread.waits[0], wokenAt: 'x' }]).waits![0]).not.toHaveProperty('wokenAt')
+})
+
+// Guards: a parent's item left on the old thread when its child's work moves, even where the child has no items.
+test('what follows a thread follows its work to the next one, and becomes that thread\'s own there', () => {
+  const pm = session('pm'); session('kid', { parentId: 's-pm' }); const next = session('next', { parentId: 's-pm' }); session('kin', { parentId: 's-next' })
+  say(pm, null, { key: 'API', on: 'kid' })
+  registry.get('s-kid')!.parentId = 's-next'; say(next, null, { key: 'B', on: 'kid' })
+  moveKept('t-kid', 't-next', 'x')
+  expect(threadRegistry.get('t-pm')!.items![0]).toMatchObject({ on: { kind: 'session', threadId: 't-next' }, rev: 1 })
+  expect(threadRegistry.get('t-next')!.items![0]!.on).toEqual({ kind: 'me' })
+})
+
+// Guards: with decisions off, a deleted thread still answering for the one it took over.
+test('a deleted thread no longer stands for the one it took over, with decisions on or off', () => {
+  for (const decisions of [false, true]) {
+    _setHydraConfigForTesting({ ...EMPTY_CONFIG, decisions: { enabled: decisions } } as never)
+    const s = session('new'); registry.delete(s.sessionId); registry.deleteThread('t-new')
+    threadRegistry.get('t-new')!.formerThreadIds = ['472d35be-061a-43d8-bd50-eba33b094694']
+    expect(recordHome('472d35be-061a-43d8-bd50-eba33b094694')).toBe('t-new')
+    onThreadDeleted('t-new')
+    expect(recordHome('472d35be-061a-43d8-bd50-eba33b094694')).toBe('472d35be-061a-43d8-bd50-eba33b094694')
+  }
+})

@@ -4,7 +4,7 @@
 
 import { stillOut } from '../shared/stop-error.js'
 import { drawsChats, gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BoardNeed, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, openItems, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
+import { boardOverview, type BoardNeed, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, openItems, turnsUnder, youKeys, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { waitStatusText } from '../shared/wait-text.js'
 import { filterBoardWho, holdersOf } from '../shared/home-who.js'
 import { authorityId, ownerHoldsOf, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
@@ -16,10 +16,12 @@ import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, homeTroubleLabel, homeTroubleMove, needsOperator, openLines, standingProgress, withTurn, type CardsByThread } from '../infra/home-status.js'
+import { cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, homeTroubleLabel, homeTroubleMove, needsOperator, openLines, withTurn, type CardsByThread } from '../infra/home-status.js'
 import type { Asked } from '../infra/decision-log.js'
 import { readCards } from './open-cards.js'
 import { effectiveTurnOf, lenderOf, progressOf } from './turn.js'
+import { boardNow, endedAsks, firstAsk, heldLive, runs, saidOf } from './thread-board.js'
+import type { ProjectedBoard } from '../shared/project-board.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -79,6 +81,8 @@ type SessionRow = {
   /** The live sessions of the board by lowercase name and thread URL: a chip links to its thread, and a step held by one of them is "me" (itemsOf). */
   names?: ReadonlyMap<string, string>
   turnCarried?: true
+  /** What it asks of the operator is drawn on the parent's item that follows it, so its own row has no line for it. */
+  askedAbove?: true
   /** It owes its parent a report (the report guard's debt): a chip of it in the parent's overview says so. */
   owesReport?: true
   /** Where a ticket key opens (`[tickets] url`), set by buildBoard. */
@@ -123,16 +127,17 @@ function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionTy
 
 /** A session's own decision cards (`cards`, the decision log read once for a whole board) and whether anything waits on the operator in it: the
  *  one reading of both, so a row's status and its cards cannot disagree, and the cards are looked up once. */
-const cardsAndWaits = (cards: CardsByThread, s: SessionInfo): { own: readonly Asked[]; waits: boolean } => {
+const cardsAndWaits = (cards: CardsByThread, s: SessionInfo, items: ProjectedBoard): { own: readonly Asked[]; waits: boolean } => {
   const own = cardsOf(cards, s)
-  return { own, waits: needsOperator(s, own) }
+  return { own, waits: needsOperator(s, own) || !!firstAsk(s, items) }
 }
+const askedAbove = (s: SessionInfo, items: ProjectedBoard): { askedAbove?: true } => firstAsk(s, items) && !youKeys(saidOf(s, items)?.overview).length ? { askedAbove: true } : {}
 
 /** The status of a connected session whose stuck dialog a probe already confirmed (a login, a limit, a plan, a dialog): the one status hydra holds without reading the screen again. */
 const confirmedStatus = (s: SessionInfo): HomeStatus | undefined => transport.has(s.sessionId) ? confirmedStuckState(s.tmuxName)?.kind : undefined
 
 /** Whether the operator holds this session's turn as far as hydra knows without a probe: what its progress or a decision card in its thread says (`needsOperator`) or the turn the board would read it at (effectiveTurnOf, at the status a confirmed dialog gives). The past-cap read takes exactly these, so the cap never hides a need. */
-const holdsOperatorTurn = (cards: CardsByThread, s: SessionInfo): boolean => cardsAndWaits(cards, s).waits || effectiveTurnOf(s, confirmedStatus(s)).holder === 'you'
+const holdsOperatorTurn = (cards: CardsByThread, s: SessionInfo, items: ProjectedBoard): boolean => cardsAndWaits(cards, s, items).waits || youKeys(saidOf(s, items)?.overview).length > 0 || effectiveTurnOf(s, confirmedStatus(s)).holder === 'you'
 
 /** Trouble hydra holds without a probe of the screen: the session has no bridge (Disconnected), a stuck dialog was already confirmed, or its engine said it is out of usage. */
 const knownTrouble = (s: SessionInfo): boolean => !transport.has(s.sessionId) || confirmedStuckState(s.tmuxName) !== null || outOfUsage(s)
@@ -143,9 +148,9 @@ const knownTrouble = (s: SessionInfo): boolean => !transport.has(s.sessionId) ||
  * known without a probe), then the most recently active. The cap limits how many rows are read from this order; rowsOf reads every session whose turn is the
  * operator's past it too, so a need is never past the cap. Trouble found only by reading a screen is not known here, so it still ranks by activity.
  */
-function liveSessions(cards: CardsByThread, include: (s: SessionInfo) => boolean = () => true, first?: string): SessionInfo[] {
+function liveSessions(cards: CardsByThread, include: (s: SessionInfo) => boolean = () => true, first?: string, items = boardNow()): SessionInfo[] {
   const kept = [...registry.values()].filter(include)
-  const waits = new Map(kept.map(s => [s.sessionId, Number(cardsAndWaits(cards, s).waits)])), trouble = new Map(kept.map(s => [s.sessionId, Number(knownTrouble(s))]))
+  const waits = new Map(kept.map(s => [s.sessionId, Number(cardsAndWaits(cards, s, items).waits)])), trouble = new Map(kept.map(s => [s.sessionId, Number(knownTrouble(s))]))
   return kept
     .sort((a, b) => Number(b.sessionId === first) - Number(a.sessionId === first)
       || trouble.get(b.sessionId)! - trouble.get(a.sessionId)! || waits.get(b.sessionId)! - waits.get(a.sessionId)! || b.lastActive - a.lastActive)
@@ -153,22 +158,22 @@ function liveSessions(cards: CardsByThread, include: (s: SessionInfo) => boolean
 }
 
 /** A session's Home status as list_sessions and `hydra list --json` say it: what the board's probe reads (its thread's decision cards included), except that a session with no bridge is Disconnected without a probe of its screen (the status says so first, whatever the screen shows). */
-const listedStatus = async (s: SessionInfo, cards: CardsByThread): Promise<HomeStatus> => transport.has(s.sessionId) ? (await sessionStatus(s, cardsAndWaits(cards, s).waits)).status : 'disconnected'
+const listedStatus = async (s: SessionInfo, cards: CardsByThread, items: ProjectedBoard): Promise<HomeStatus> => transport.has(s.sessionId) ? (await sessionStatus(s, cardsAndWaits(cards, s, items).waits)).status : 'disconnected'
 
 /** `listedStatus` of each session, the decision log read once for all of them. */
 export const listedStatuses = (sessions: SessionInfo[]): Promise<HomeStatus[]> => {
-  const cards = readCards(nowMs())
-  return Promise.all(sessions.map(s => listedStatus(s, cards)))
+  const cards = readCards(nowMs()), items = boardNow()
+  return Promise.all(sessions.map(s => listedStatus(s, cards, items)))
 }
 
 export const toBoardDecisions = (own: readonly Asked[], sessionName: string, urlOf?: (a: Asked) => string | undefined) =>
   own.map(a => { const url = urlOf?.(a); return { id: a.id, ...(a.session !== sessionName && { guest: true as const }), question: a.question, since: Date.parse(a.at), ...(a.case ? { case: a.case } : {}), ...(url ? { url } : {}) } })
 
 /** Rows for the first `limit` of `live`, each with its status read by `probe` and its thread's decision cards (`cards`, read by the caller that ordered `live` by them); and every session past `limit` whose turn is the operator's (holdsOperatorTurn, its decision cards read); the rest are counted, not read. `now` is the clock every row's ages are drawn against (a test fixes it). */
-async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, probe: Probe = sessionStatus, now: number = nowMs()): Promise<{ rows: SessionRow[]; more: number }> {
+async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, probe: Probe = sessionStatus, now: number = nowMs(), items = boardNow()): Promise<{ rows: SessionRow[]; more: number }> {
   // The cap limits the rows read and drawn, never which needs or active holds exist: a session whose turn is the operator's or that owns active holds past it is read all the same.
-  const shown = [...live.slice(0, limit), ...live.slice(limit).filter(s => holdsOperatorTurn(cards, s) || !!ownerHoldsOf(s)?.length)]
-  const read = shown.map(s => cardsAndWaits(cards, s))
+  const shown = [...live.slice(0, limit), ...live.slice(limit).filter(s => holdsOperatorTurn(cards, s, items) || !!ownerHoldsOf(s)?.length)]
+  const read = shown.map(s => cardsAndWaits(cards, s, items))
   const statuses = await Promise.all(shown.map((s, i) => probe(s, read[i]!.waits)))
   const turns = shown.map((s, i) => effectiveTurnOf(s, statuses[i]!.status, now))
   const rows = shown.map((s, i): SessionRow => {
@@ -188,11 +193,12 @@ async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, 
       contextLinks: s.contextLinks ?? [],
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
-      progress: withTurn(progressOf(s), turns[i]!),
+      progress: withTurn(progressOf(s, items), turns[i]!),
       lender: lenderOf(s, turns[i]!),
       ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since!, label: homeTroubleLabel(statuses[i]!.status) } } : {}),
       ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
       openLines: openLines(s),
+      ...askedAbove(s, items),
       decisions: toBoardDecisions(read[i]!.own, s.tmuxName, a => gateway.getMessageUrl(a.thread, a.messageId) ?? undefined),
       ...(toBoardHolds(ownerHoldsOf(s), s.tmuxName, sessionUrl(s)) ? { ownHolds: toBoardHolds(ownerHoldsOf(s), s.tmuxName, sessionUrl(s))! } : {}),
       now,
@@ -438,7 +444,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const rankOf = (r: SessionRow): number => Math.min(homeStatusRank(r.status), ...(folded.get(r.sessionId) ?? []).map(k => homeStatusRank(k.status)), ...(under?.get(r.sessionId) ?? []).map(rankOf))
   const byWant = (a: SessionRow, b: SessionRow) => rankOf(a) - rankOf(b) || b.lastActive - a.lastActive
   // Every row's needs reach the On you, those of a folded session included (the row it was in is gone).
-  const gather = rows.map(r => ({ ...r, ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...((foldedIds.has(r.sessionId) || !tree) && r.status === 'needs_you' && !holdsNeed(r) ? { silentSince: r.lastActive } : {}) }))
+  const gather = rows.map(r => ({ ...r, ...(folded.has(r.sessionId) ? { kids: folded.get(r.sessionId)!.map(boardKid) } : {}), ...((foldedIds.has(r.sessionId) || !tree) && r.status === 'needs_you' && !holdsNeed(r) && !r.askedAbove ? { silentSince: r.lastActive } : {}) }))
   // The board's own row can draw its session's items only where the layout draws rows (a tree): with none, the groups list them.
   const groupScope = opts.scope && { ...opts.scope, ownRow: tree }
   // Where the layout draws no On you, no module lists a need: each row draws its own.
@@ -541,16 +547,16 @@ function descendants(rows: readonly SessionRow[], root: SessionRow): Set<string>
 function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: boolean, rows: number, layout?: HomeLayout, who?: string) => Promise<HomeBoard> {
   const building = new Map<string, Promise<HomeBoard>>()
   const build = async (scope: ReturnType<typeof homeScope>, channelId: string, rows: number, layout?: HomeLayout, who?: string): Promise<HomeBoard> => {
-    const cards = readCards(nowMs())
+    const cards = readCards(nowMs()), items = boardNow(scope?.has, runs), left = endedAsks(items, runs)   // `left` now: one that dies while the rows are read has its row
     // With `who`, read every live session (past the 40-row cap and idle-for-days sessions alike) so no item for that holder is missed.
     const limit = who ? Infinity : rows
     if (!scope) {
-      const { rows: shown, more } = await rowsOf(liveSessions(cards), limit, cards, probe)
-      return buildBoard(shown, more, getRecentCompleted(), { ended: unseenCrashes(), endedHolds: endedThreadHolds(), ...homeDrawn(layout), ...(who ? { who } : {}) })
+      const { rows: shown, more } = await rowsOf(liveSessions(cards, undefined, undefined, items), limit, cards, probe, nowMs(), items)
+      return buildBoard(shown, more, getRecentCompleted(), { ended: [...unseenCrashes(), ...left], endedHolds: endedThreadHolds(), ...homeDrawn(layout), ...(who ? { who } : {}) })
     }
     const own = registry.getByThread(channelId)
-    const { rows: shown, more } = await rowsOf(liveSessions(cards, s => scope.has(s.sessionId), own), limit, cards, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own, rootName: scope.rootName }, ended: unseenCrashes(scope.has, channelId), endedHolds: endedThreadHolds(scope), ...homeDrawn(layout), ...(who ? { who } : {}) })
+    const { rows: shown, more } = await rowsOf(liveSessions(cards, s => scope.has(s.sessionId), own, items), limit, cards, probe, nowMs(), items)
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own, rootName: scope.rootName }, ended: [...unseenCrashes(scope.has, channelId), ...left], endedHolds: endedThreadHolds(scope), ...homeDrawn(layout), ...(who ? { who } : {}) })
   }
   return (channelId, all, rows, layout, who) => {
     const scope = all ? null : homeScope(channelId)
@@ -571,12 +577,11 @@ export const homeBoardFor = homeBoards()
  * The board's rows purely from in-memory state (zero tmux or liveness calls): the sessions the daemon holds in memory (connected, or not
  * closed in thread history), each at the status hydra knows without reading its screen.
  */
-function rowsHeld(now: number, include: (sessionId: string) => boolean = () => true): SessionRow[] {
+function rowsHeld(now: number, held: (s: SessionInfo) => boolean, items: ProjectedBoard, include: (sessionId: string) => boolean = () => true): SessionRow[] {
   const cards = readCards(now)
-  const ended = new Set([...threadRegistry.values()].flatMap(t => t.sessionHistory.filter(h => h.endedAt != null).map(h => h.sessionId)))
-  const live = [...registry.values()].filter(s => (transport.has(s.sessionId) || !ended.has(s.sessionId)) && include(s.sessionId))
+  const live = [...registry.values()].filter(s => held(s) && include(s.sessionId))
   return live.map((s): SessionRow => {
-    const { own: ownCards, waits } = cardsAndWaits(cards, s)
+    const { own: ownCards, waits } = cardsAndWaits(cards, s, items)
     const status: HomeStatus = confirmedStatus(s) ?? (waits ? 'needs_you' : 'working')
     const turn = effectiveTurnOf(s, status, now)
     const parentInfo = s.parentId ? registry.get(s.parentId) : undefined
@@ -595,10 +600,11 @@ function rowsHeld(now: number, include: (sessionId: string) => boolean = () => t
       contextLinks: [],
       artifacts: [],
       sessionType: s.sessionType,
-      progress: withTurn(standingProgress(s), turn),
+      progress: withTurn(saidOf(s, items), turn),
       lender: lenderOf(s, turn),
       ...(turn.fact === 'status' ? { statusNeed: { move: turn.next!, moveUrl: turn.nextUrl, since: turn.since!, label: homeTroubleLabel(status) } } : {}),
       openLines: openLines(s),
+      ...askedAbove(s, items),
       decisions: toBoardDecisions(ownCards, s.tmuxName),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
@@ -609,7 +615,10 @@ function rowsHeld(now: number, include: (sessionId: string) => boolean = () => t
 }
 
 /** What waits on the operator, as the board lists it, from `rowsHeld` alone. */
-export const needsHeld = (now = nowMs()): BoardNeed[] => onYouOf(withBuilderTurns(rowsHeld(now)), () => true, now, undefined, true).onYou?.needs ?? []
+export function needsHeld(now = nowMs()): BoardNeed[] {
+  const held = heldLive(), items = boardNow(undefined, held)
+  return onYouOf([...withBuilderTurns(rowsHeld(now, held, items)), ...endedAsks(items, held)], () => true, now, undefined, true).onYou?.needs ?? []
+}
 
 /**
  * Distinct holders currently holding items in this scope, for Discord `/action_items who` autocomplete: from `rowsHeld`, since a slightly stale suggestion is preferred over blocking the daemon on tmux probes per keystroke.
@@ -618,14 +627,14 @@ export async function homeHoldersFor(channelId: string, all: boolean): Promise<s
   const now = nowMs()
   const scope = all ? null : homeScope(channelId)
   const own = scope ? registry.getByThread(channelId) : undefined
-  const rows = rowsHeld(now, id => !scope || scope.has(id))
+  const held = heldLive(), items = boardNow(scope?.has, held), rows = rowsHeld(now, held, items, id => !scope || scope.has(id))
   const board = buildBoard(rows, 0, [], {
     at: now,
     fits: () => true,
     uncut: true,
     distinctHolders: true,
     layout: NEEDS_LAYOUT,
-    ended: scope ? unseenCrashes(scope.has, channelId) : unseenCrashes(),
+    ended: [...(scope ? unseenCrashes(scope.has, channelId) : unseenCrashes()), ...endedAsks(items, held)],
     ...(scope ? { scope: { own, rootName: scope.rootName }, title: `${scope.rootName}'s board` } : {}),
   })
   return holdersOf(board)

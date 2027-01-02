@@ -117,7 +117,7 @@ export function bindItemClosers(wired: CloserPorts = live): void {
   offs = [
     on('items:merge-asked', onMergeAsked, 'item-closers: watch a PR asked to merge, and read its head'),
     on('pr:observed', onPrObserved, 'item-closers: stamp a new head, or close the asks of a PR that ended'),
-    on('operator:replied', ({ sessionId, at }) => { const info = registry.get(sessionId); if (info) closeAnswerItems(info, at) }, 'item-closers: close the questions a reply answers'),
+    on('operator:replied', ({ sessionId, at, messageId }) => { const info = registry.get(sessionId); if (info) closeAnswerItems(info, at, messageId) }, 'item-closers: close the questions a reply answers'),
   ]
 }
 

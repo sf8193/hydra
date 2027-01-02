@@ -17,6 +17,7 @@ import { emit } from '../infra/event-bus.js'
 import { gateway } from '../infra/config.js'
 import { progressBefore } from '../sessions/ended-progress.js'
 import { hasHoldIntent } from '../shared/holds.js'
+import { readsAsChoice } from '../shared/items.js'
 import { applyHoldMutations } from './holds.js'
 
 /**
@@ -173,9 +174,6 @@ function parseOverview(raw: unknown, at: number, prior: ProgressOverview | undef
  */
 /** What a progress arrives with besides its words: `askUrl`, the link of the reply message that carries it (and so each line and item it first carries) (a reply that posts has one; `set_progress` has none); `decisions`, whether the decision tool is on (a session is only pointed to a tool that is); `hasCard`, the thread's open cards; `resolveLink`, the gateway's link resolver when present. */
 export type ProgressFrom = { askUrl?: string; /** That reply's id. */ askId?: string; decisions?: boolean; /** Whether the session's thread has an open decision card filed under this key. */ hasCard?: (key: string) => boolean; resolveLink?: (url: string) => { url: string } | { why: string } }
-
-/** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
-export const readsAsChoice = (text: string): boolean => /\?|\bwhether\b|\bdefault:|\bor\b/i.test(text.replace(/https?:\/\/\S+/gi, ''))
 
 function invalidProgress(raw: unknown, why: string): ProgressResult {
   const h = hasHoldIntent(raw)

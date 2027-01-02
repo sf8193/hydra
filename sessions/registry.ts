@@ -81,7 +81,7 @@ export type SessionInfo = ReplyMarks & {
   respawnCount?: number
   resumeCount?: number; idUntold?: true; stateUntold?: true; holdsToldConvId?: string  // idUntold/stateUntold/holdsToldConvId: silent relaunch id, and whether this conversation was told the thread's holds, waits and items (bridge-transport deliverToAdapter)
   threadUrl?: string
-  lastReplyId?: string; now?: string; nowSeen?: number; guestItems?: ThreadItem[]  // now/nowSeen: what it says it is doing, and when those words were first said (ms); guestItems: a thread_guest's own items (sessions/items.ts writes all three)
+  lastReplyId?: string; now?: string; nowSeen?: number; itemsSaidAt?: number; guestItems?: ThreadItem[]  // now/nowSeen: what it says it is doing, and when those words were first said (ms); itemsSaidAt: when it last sent changes of its items; guestItems: a thread_guest's own items (sessions/items.ts writes all four)
   progress?: SessionProgress  // the latest `progress` it set, on a posted reply or with set_progress (app/progress.ts), shown on the Home tab
   lastWorkAt?: number  // when a message from a person or another session last reached this session (sessions/message-tally.ts); excludes hydra notices
   autoHandoff?: AutoHandoffMarks  // per-climb markers for converge nudge and automatic handoffs (app/auto-handoff.ts)
@@ -328,7 +328,7 @@ export type SpawnOpts = {
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)
   reuseWorktree?: SessionWorktree  // recovery: explicit worktree to adopt in place — survives even after the dead record it came from is deleted (resume-fail fallback tiers)
-  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastWorkAt?: number; autoHandoff?: AutoHandoffMarks; lastOperatorMessageAt?: number; attentionAt?: number; now?: string; nowSeen?: number; host?: HostName; respawnCount?: number }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
+  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastWorkAt?: number; itemsSaidAt?: number; autoHandoff?: AutoHandoffMarks; lastOperatorMessageAt?: number; attentionAt?: number; now?: string; nowSeen?: number; host?: HostName; respawnCount?: number }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
 }
 
 // ---------------------------------------------------------------------------

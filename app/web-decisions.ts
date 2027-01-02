@@ -5,9 +5,9 @@ import { basename } from 'path'
 import { readDayFiles } from '../infra/day-reads.js'
 import { STATE_DIR } from '../infra/config.js'
 import { answerOf, guessHeld, LETTERS, readLog, type Entry } from '../infra/decision-log.js'
-import { readsAsChoice } from './progress.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
+import { readsAsChoice } from '../shared/items.js'
 import { parseProgressEntry, progressLogDir, type ProgressEntry } from '../shared/progress-log.js'
 import type { DecisionsResponse } from '../shared/web-api.js'
 
@@ -19,7 +19,7 @@ type Call = DecisionsResponse['calls'][number]
 /** Each answered line whose ask was a question or a choice, newest first. "Awaiting instructions" asks nothing. */
 const answered = (entries: readonly ProgressEntry[]) => entries.flatMap(e => {
   const question = e.asks?.filter(readsAsChoice).join('\n')
-  return question && e.message ? [{ session: e.session, thread: e.thread_id, question, message: e.message, askedAt: e.askedAt ?? Date.parse(e.ts), to: Date.parse(e.ts) }] : []
+  return question && e.message ? [{ id: `${e.thread_id} ${Date.parse(e.ts)}${e.turn ? '' : ` ${e.key}`}`, session: e.session, thread: e.thread_id, question, message: e.message, askedAt: e.askedAt ?? Date.parse(e.ts), to: Date.parse(e.ts) }] : []
 }).reverse().slice(0, SHOWN)
 
 /** `found`: each answer's words by message id once read, since reading a chat reads its logs whole. */
@@ -65,7 +65,7 @@ export async function decisionsFrom(entries: readonly ProgressEntry[], cards: En
     }
     // With no words to show (the log is gone, or the answer was only files), it is left out rather than guessed.
     if (!text) continue
-    calls.push({ id: `${a.thread} ${a.to}`, thread: a.thread, session: a.session, emoji: emojiOfName(a.session), question: a.question, answer: text, at: new Date(a.to).toISOString() })
+    calls.push({ id: a.id, thread: a.thread, session: a.session, emoji: emojiOfName(a.session), question: a.question, answer: text, at: new Date(a.to).toISOString() })
   }
   return { calls: calls.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, SHOWN), rules: [...rules.values()].sort((a, b) => b.uses - a.uses) }
 }

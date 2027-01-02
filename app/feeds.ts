@@ -8,19 +8,21 @@ import { on } from '../infra/event-bus.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { safeSend, tellOnce } from '../infra/util.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
-import { authorityId, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
+import { authorityId, registry, sessionItemsOf, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
+import type { SentItem } from '../shared/home-board.js'
 import { isRestricted } from '../shared/policy-record.js'
 import { feedChanges, feedHandoffs, type Feed, type FeedChange, type FeedState, type Handoff, type HandoffStyle } from '../shared/feed.js'
 import { lineOf } from '../shared/home-layout.js'
 import { ticketUrl } from '../shared/tickets.js'
 import { descendants, parentsOf } from './home-scope.js'
+import { sentBy } from './thread-board.js'
 
 /** How long a session's changes gather before they are posted: one line then says each item's first and last state, and one that went back says nothing. */
 export const FEED_WINDOW_MS = 60_000
 
 /** The sessions whose window is open: the record, and its progress when the window opened. In memory: a daemon that stops inside a window does not post it. */
-type Window = { info: SessionInfo; was: FeedState | undefined; timer: ReturnType<typeof setTimeout> }
+type Window = { info: SessionInfo; was: FeedState | undefined; timer: ReturnType<typeof setTimeout>; /** Its items that left with no work done, as they last were: withdrawn, or moved to another thread. */ left?: SentItem[] }
 const open = new Map<string, Window>()
 
 /**
@@ -95,8 +97,10 @@ function handoffText(info: SessionInfo, handoffs: readonly Handoff[], style: Han
 async function post(w: Window): Promise<void> {
   open.delete(w.info.sessionId)
   const feeds = Object.values(currentHydraConfig().feeds ?? {})
-  const now = w.info.progress
-  if (!now || !feeds.length) return
+  if (!feeds.length) return
+  // With nothing left to say, what it had is what changed.
+  const said: FeedState = sentBy(w.info.progress, w.info.threadId, sessionItemsOf(w.info)) ?? { next: '' }, items = said.overview?.items ?? []
+  const now = w.left ? { ...said, overview: { items: [...items, ...w.left.filter(l => !items.some(i => i.key.toLowerCase() === l.key.toLowerCase()))] } } : said
   // Each is worked out once, and only when a feed of its style needs it. A holder hydra knows as a session is named as one; any other is outside hydra.
   let changes: FeedChange[] | undefined, handoffs: Handoff[] | undefined
   const changesNow = () => changes ??= feedChanges({ name: w.info.tmuxName, url: sessionUrl(w.info) }, w.was, now)
@@ -118,7 +122,16 @@ function noteProgress(info: SessionInfo, was: FeedState | undefined, items: Feed
 }
 
 export function bindFeeds(): void {
-  on('session:progress-set', ({ info, was, items }) => noteProgress(info, was, items), 'feeds: gather what changed for the feeds')
+  on('session:progress-set', ({ info, was, items }) => noteProgress(info, sentBy(was, info.threadId, sessionItemsOf(info)), items), 'feeds: gather what changed for the feeds')
+  on('items:changed', ({ threadId, sessionId, was }) => {
+    const info = registry.get(sessionId ?? registry.getByThread(threadId) ?? '')
+    if (!info) return
+    noteProgress(info, sentBy(info.progress, threadId, was), undefined)
+    // An item that ended stays on the record with how; one that moved does not.
+    const stays = new Set(sessionItemsOf(info).filter(i => i.life.state !== 'closed' || i.life.how !== 'withdrawn').map(i => i.normKey))
+    const left = sentBy(undefined, threadId, was?.filter(i => !stays.has(i.normKey)))?.overview?.items, w = open.get(info.sessionId)
+    if (w && left) w.left = [...w.left ?? [], ...left]
+  }, 'feeds: gather what changed in the items')
 }
 
 export function _resetFeedsForTesting(): void {

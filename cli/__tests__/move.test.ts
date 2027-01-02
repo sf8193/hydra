@@ -290,6 +290,25 @@ describe('hydra move and the waits of the session', () => {
     expect(pauses()).toEqual([])
   })
 
+  // Guards: a move that drops what the session asks of the operator without a word.
+  test('open items go along, and a target too old to take them is refused by name of what is lost', async () => {
+    const item = { key: 'Wire', normKey: 'wire', on: { kind: 'me' }, text: 'send it', rev: 1, createdAt: 1, updatedAt: 1, life: { state: 'open' } }
+    json(join(src, 'threads.json'), [{ threadId: 't1', topic: 'the topic', items: [item, { key: 'bad' }] }])
+    expect(await run()).toBe(1)
+    expect([out.join('\n'), acted(), copied()]).toEqual([expect.stringContaining('would lose its 1 open item (Wire): the target daemon is too old'), [], false])
+    Object.assign(replies['dst:health']!.data as object, { movesItems: true })
+    out = []
+    expect(await run()).toBe(0)
+    expect(calls.find(c => c.command === 'import')!.params).toMatchObject({ items: [item] })
+    expect(out.join('\n')).toMatch(/items: 1 open[^]*malformed item/)
+    // A retry says what the first try took, not what the source has now.
+    replies['dst:import'] = { ok: true, data: { name: 'haze', threadId: 'w1', alreadyImported: true } }
+    json(join(dst, 'threads.json'), [{ threadId: 'w1' }])
+    out = []
+    expect(await run({ json: true })).toBe(0)
+    expect(JSON.parse(out.at(-1)!).items).toEqual([])
+  })
+
   test.each(['src', 'dst'])('a %s daemon too old to move them is refused by name of what is lost, touching nothing; with no waits it moves', async old => {
     waiting()
     const { movesWaits: _, ...data } = replies[`${old}:health`]!.data as Record<string, unknown>

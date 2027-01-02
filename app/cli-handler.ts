@@ -1,6 +1,7 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { heldFor } from '../sessions/relaunch-hold.js'
 import { itemsListed, lendersOf, liveNamesOf, overviewOf, turnOf } from './turn.js'
+import { boardNow } from './thread-board.js'
 import { listedStatuses } from './dashboard.js'
 import { isToolAllowed, pushChangedToolSurfaces, refusalText } from '../sessions/tool-surface.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -185,7 +186,7 @@ async function handleList(req: CLIRequestFor<'list'>): Promise<CLIResponse> {
   const sorted = [...registry.values()].sort((a, b) => b.lastActive - a.lastActive)
   const statuses = await listedStatuses(sorted)
   const lenders = lendersOf(sorted, statuses)
-  const live = liveNamesOf(sorted)
+  const live = liveNamesOf(sorted), board = boardNow()
   const list = sorted.map((s, i) => ({
     name: s.tmuxName,
     sessionId: s.sessionId,
@@ -199,7 +200,7 @@ async function handleList(req: CLIRequestFor<'list'>): Promise<CLIResponse> {
     ...(s.initiator && { initiator: s.initiator }),
     ...turnOf(s, statuses[i]),
     ...overviewOf(s, lenders),
-    ...itemsListed(s, lenders, live),
+    ...itemsListed(s, lenders, live, board),
   }))
   // A dead record still in the registry is already listed above.
   return respond(req, true, [...list, ...ended.filter(e => !list.some(l => l.threadId === e.thread_id))])
@@ -343,8 +344,8 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   const defaultModelIssues = defaultModelProblems()
   const cfg = currentHydraConfig()
   return respond(req, true, {
-    // What `hydra move` reads: where this daemon's transcripts live, that its `kill` can keep a worktree, that it can hand over and take waits, and which groups `--group` may name.
-    claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, movesWaits: true, groups: effectiveGroups(cfg.groups, cfg.slackApps).map(g => g.id),
+    // What `hydra move` reads: where this daemon's transcripts live, that its `kill` can keep a worktree, that it can hand over and take waits and take items, and which groups `--group` may name.
+    claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, movesWaits: true, movesItems: true, groups: effectiveGroups(cfg.groups, cfg.slackApps).map(g => g.id),
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
     // Keys still guarding a spawn or a delivery.

@@ -1,7 +1,8 @@
 // The board links an ask to the reply message that made it, and a session that puts a choice on a line is pointed to the decision tool.
 // Guards: an ask linking the thread in general when its message is known; a link given to the wrong reply (a line sent again, or set with no message); a choice warned about when the tool is off or again on every reply.
 import { expect, test } from 'bun:test'
-import { parseProgress, readsAsChoice } from '../../app/progress.js'
+import { parseProgress } from '../../app/progress.js'
+import { readsAsChoice } from '../../shared/items.js'
 import { itemsOf, needsOf, lineAskKey, itemAskKey } from '../../shared/home-board.js'
 import type { SessionProgress } from '../../sessions/registry.js'
 

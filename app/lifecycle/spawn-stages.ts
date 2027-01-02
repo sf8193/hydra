@@ -123,7 +123,7 @@ export type SpawnCarry = {
   reuseWorktree?: SessionWorktree
   adoptedWorktrees?: AdoptedWorktree[]
   progress?: SessionInfo['progress']
-  lastWorkAt?: number
+  lastWorkAt?: number; itemsSaidAt?: number
   autoHandoff?: SessionInfo['autoHandoff']
   lastOperatorMessageAt?: number
   attentionAt?: number
@@ -330,7 +330,7 @@ export async function resolveOrCreateThread(
           carry.initiator ??= existing.initiator
           if (carry.now === undefined) { carry.now = existing.now; carry.nowSeen = existing.nowSeen }
           carry.progress ??= existing.progress
-          carry.lastWorkAt ??= existing.lastWorkAt
+          carry.lastWorkAt ??= existing.lastWorkAt; carry.itemsSaidAt ??= existing.itemsSaidAt
           carry.autoHandoff ??= existing.autoHandoff ? { ...existing.autoHandoff } : undefined
           carry.lastOperatorMessageAt ??= existing.lastOperatorMessageAt
           carry.attentionAt ??= existing.attentionAt

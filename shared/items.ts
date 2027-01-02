@@ -67,6 +67,9 @@ export type DeltaContext = {
 /** `ended`: what nothing waits on any more, as it ended: items closed, and asks that another ask or holder took the place of (`withdrawn`). */
 export type AppliedItemDelta = { items: ThreadItem[]; ended: ClosedItem[]; mergeAsksToRefresh: MergeAskRef[]; notes: string[]; changed: boolean }
 
+/** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
+export const readsAsChoice = (text: string): boolean => /\?|\bwhether\b|\bdefault:|\bor\b/i.test(text.replace(/https?:\/\/\S+/gi, ''))
+
 const isAskKind = (v: unknown): v is AskKind => v === 'answer' || v === 'merge' || v === 'do'
 const isCloseReason = (v: unknown): v is CloseReason => v === 'done' || v === 'answered' || v === 'merged' || v === 'pr_closed' || v === 'withdrawn'
 

@@ -12,7 +12,9 @@ import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-wa
 import { sessionLiveAsync } from '../sessions/session-activity.js'
 import { withOneReadPerEngine } from '../sessions/engine-instances.js'
 import { homeRecoverable } from '../infra/home-status.js'
+import { openItems } from '../shared/home-board.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
+import { boardNow, saidOf, speaksItems } from './thread-board.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
@@ -47,6 +49,8 @@ type Row = {
   parent?: { name: string; url: string }
   oauthUrl: string | null
   progress?: SessionProgress
+  /** What its items ask of the operator, when it speaks by items. */
+  asks?: string[]
   now: number
 }
 
@@ -78,11 +82,11 @@ const liveSessions = (): SessionInfo[] =>
   [...registry.values()].sort((a, b) => b.lastActive - a.lastActive).filter(s => occupied(occupancy(s)))
 
 async function rowsOf(live: SessionInfo[], limit: number, probe: Probe): Promise<{ rows: Row[]; more: number }> {
-  const now = nowMs()
+  const now = nowMs(), items = boardNow()
   const shown = live.slice(0, limit)
   const statuses = await Promise.all(withOneReadPerEngine(() => shown.map(probe)))
   const rows = shown.map((s, i): Row => {
-    const rawDesc = s.description || s.topic || s.tmuxName
+    const rawDesc = s.description || s.topic || s.tmuxName, said = speaksItems(s) ? saidOf(s, items) : undefined
     const parentInfo = s.parentId ? registry.get(s.parentId) : undefined
     return {
       name: s.tmuxName,
@@ -95,7 +99,7 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe): Promise
       watches: getWatchesBySession(s.sessionId),
       contextLinks: s.contextLinks ?? [],
       artifacts: s.artifacts ?? [],
-      progress: s.progress,
+      ...(said ? { progress: said, asks: openItems(said.overview).filter(i => i.holder === 'you').map(i => i.move) } : { progress: s.progress }),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
     }
@@ -139,8 +143,8 @@ function classicSession(r: Row): ClassicSession {
     status: { state: r.status, actionable: r.actionable, url: r.oauthUrl ?? r.url },
     ...(p ? {
       progress: {
-        fields: [{ label: 'In flight' as const, text: p.inFlight }, { label: 'Next' as const, text: p.next }, ...p.needsYou.map(text => ({ label: 'Needs you' as const, text }))]
-          .map(f => ({ label: f.label, text: clip(f.text) })),
+        fields: [{ label: 'In flight' as const, text: p.inFlight }, { label: 'Next' as const, text: p.next }, ...[...r.asks ?? [], ...p.needsYou].map(text => ({ label: 'Needs you' as const, text }))]
+          .filter(f => f.text || r.asks === undefined).map(f => ({ label: f.label, text: clip(f.text) })),
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
         ci: r.watches.slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         age: r.now - p.at < 60_000 ? 'just now' : `${formatDuration(r.now - p.at)} ago`,
