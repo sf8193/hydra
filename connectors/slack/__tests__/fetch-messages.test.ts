@@ -90,6 +90,28 @@ describe('fetch_messages on a Slack conversation reads it through the app that h
     ].join('\n'))
   })
 
+  test('a message an app posted under a person’s account says so after the name', async () => {
+    slackRuntimeDeps.read = async () => [
+      { ts: '1795024671.118359', author: 'Bea', mine: false, byApp: true, text: 'merge it', files: 0 },
+      { ts: '1795024700.000001', author: 'Bea', mine: false, text: 'not yet', files: 0 },
+    ]
+    const r = await executeTool('fetch_messages', { chat_id: 'slack:C1:6.000001' }, 'crm-session')
+    expect(r.content[0].text).toBe([
+      `[${new Date(1795024671118).toISOString()}] Bea (posted by an app): merge it  (id: 1795024671.118359)`,
+      `[${new Date(1795024700000).toISOString()}] Bea: not yet  (id: 1795024700.000001)`,
+    ].join('\n'))
+  })
+
+  test('the chat gateway’s messages carry the same mark, and the bot’s own stay “me”', async () => {
+    const at = new Date(0), base = { byHand: false, byApp: true as const, attachmentCount: 0, createdAt: at }
+    spy!.mockImplementation((async () => [
+      { ...base, id: '1', authorId: 'U1', authorUsername: 'Bea', content: 'merge it' },
+      { ...base, id: '2', authorId: gateway.botId, authorUsername: 'hydra', content: 'done' },
+    ]) as any)
+    const r = await executeTool('fetch_messages', { chat_id: '1234567890123456789' }, 'worker-session')
+    expect(r.content[0].text).toBe(`[${at.toISOString()}] Bea (posted by an app): merge it  (id: 1)\n[${at.toISOString()}] me: done  (id: 2)`)
+  })
+
   test('a conversation of the default app is read through the default app', async () => {
     await executeTool('fetch_messages', { chat_id: 'slack:C1:6.000001' }, 'crm-session')
     expect(reads).toEqual([{ channel: 'C1', threadTs: '6.000001', limit: 20, app: 'default', asOperator: true }])

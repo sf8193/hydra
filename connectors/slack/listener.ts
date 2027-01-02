@@ -13,6 +13,7 @@ import { EVENTS_OFF_AFTER_PASSES, MissedPasses } from './missed-passes.js'
 import { extraConnectionKey, PostedOnce, type ToldScopes } from './told-scopes.js'
 import { POST_TIMEOUT_MS } from './outcome.js'
 import { linkPreviewsOff } from '../../shared/link-previews.js'
+import { postedByApp } from '../../shared/slack-author.js'
 import { routedChannels, hearsDms, unresolvedPlaces, isDm, mentionedApps } from './places.js'
 import { type SlackReactionEvent, NO_DIRECTORY, SLACK_LIMITS, type DmOtherParty, type SlackDirectory, type ConversationConfig } from './conversation-types.js'
 import type { AppConversations, ConversationTable } from './watch.js'
@@ -56,8 +57,8 @@ export const permanentSlackErrors = (apps: Apps, app: string): [RegExp, string][
 export type MessageAuthor = 'app' | 'operator' | 'other'
 /** Whose token rewrites a message: the app's bot, or the operator. */
 export type Writer = Exclude<MessageAuthor, 'other'>
-/** One message of a conversation as `fetch_messages` shows it: `mine` when this app's bot wrote it; `author` a display name, else the Slack id. */
-export type ReadMessage = { ts: string; author: string; mine: boolean; text: string; files: number }
+/** One message of a conversation as `fetch_messages` shows it: `mine` when this app's bot wrote it; `author` a display name, else the Slack id; `byApp` when another app posted it, under a person's account too. */
+export type ReadMessage = { ts: string; author: string; mine: boolean; byApp?: true; text: string; files: number }
 /** Pages of a thread read to reach its newest messages (Slack lists a thread oldest first, 200 a page): past them a read is refused, never cut short. */
 export const READ_MAX_PAGES = 10
 
@@ -432,7 +433,7 @@ export class SlackListener {
       if (!m.ts) continue
       const mine = !!this.identity && (m.user === this.identity.botUserId || (!!m.bot_id && m.bot_id === this.identity.botId))
       const author = mine ? 'me' : m.user ? (await nameOf(m.user)) ?? m.user : m.bot_id ?? 'unknown'
-      out.push({ ts: m.ts, author, mine, text: m.text ?? '', files: m.files?.length ?? 0 })
+      out.push({ ts: m.ts, author, mine, ...(!mine && postedByApp(m) && { byApp: true as const }), text: m.text ?? '', files: m.files?.length ?? 0 })
     }
     return out
   }

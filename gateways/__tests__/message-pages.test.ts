@@ -40,6 +40,15 @@ describe('slackMessagePage', () => {
     expect(page.messages.map(m => [m.id, m.authorUsername])).toEqual([['1.000100', 'Ada'], ['1.000200', 'unknown']])
   })
 
+  test('a message an app posted is marked, under a person\'s account too, and a typed one or a notice is not', async () => {
+    const { c } = client('')
+    c.conversations.history = async () => ({ messages: [
+      { ts: '1.000100', user: 'U1', text: 'typed' }, { ts: '1.000200', user: 'U1', app_id: 'A1', text: 'app, as the person' },
+      { ts: '1.000300', bot_id: 'B1', text: 'app, as itself' }, { ts: '1.000400', user: 'U1', subtype: 'channel_topic', text: 'notice' },
+    ] })
+    expect((await slackMessagePage(c, 'C1', undefined)).messages.map(m => m.byApp)).toEqual([undefined, true, true, undefined])
+  })
+
   test('a channel reads its history; an empty next cursor is the end', async () => {
     const { c, seen } = client('')
     const page = await slackMessagePage(c, 'C1', undefined)

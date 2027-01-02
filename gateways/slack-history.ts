@@ -1,6 +1,6 @@
 // Reading a Slack channel's or thread's history, a page at a time.
 import type { App } from '@slack/bolt'
-import { writtenByHand, type SlackAuthorship } from '../shared/slack-author.js'
+import { postedByApp, writtenByHand, type SlackAuthorship } from '../shared/slack-author.js'
 import type { FetchedMessage, MessagePage } from './gateway.js'
 
 type Client = App['client']
@@ -20,6 +20,7 @@ export const fetched = (m: SlackMessage, authorUsername = authorOf(m)): FetchedM
   id: m.ts!,
   authorId: authorOf(m),
   byHand: writtenByHand(m),
+  ...(postedByApp(m) && { byApp: true as const }),
   authorUsername,
   content: m.text ?? '',
   attachmentCount: (m.files ?? []).length,
