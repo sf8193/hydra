@@ -96,8 +96,7 @@ export type SessionInfo = ReplyMarks & {
   launchCwd?: string          // a fork's launch dir (its source's); a resume must start there to find the transcript
   disallowedTools?: string[]  // Claude built-in tools blocked at spawn (read_only); a resume re-applies them
   deadAt?: number
-  /** A pane a failed revive of this record started and could not confirm stopped: it may still run the same conversation. The next revive stops it first and refuses while it runs. */
-  unstoppedPane?: Pick<SessionInfo, 'tmuxName' | 'host'>
+  unstoppedPane?: Pick<SessionInfo, 'tmuxName' | 'host'>  // a pane a failed revive of this record started and could not stop: the next revive stops it first, and refuses while it runs
   contextLinks?: string[]
   artifacts?: string[]   // deliverable URLs (PRs, Arti docs, Claude artifacts) the session emitted in its own replies
   artifactsBackfilled?: boolean  // one-time history scan done (skips the fetch on later restarts)

@@ -588,7 +588,7 @@ describe('handleResumeIntercept — Codex', () => {
       for (let i = 0; i < 3; i++) { sent = []; await handleResumeIntercept(msg()); replies.push(sent.join('\n')) }
       expect(codex.started).toStrictEqual([dead.tmuxName])
       expect(registry.get(dead.sessionId)?.unstoppedPane).toStrictEqual({ tmuxName: dead.tmuxName, host: LOCAL_HOST })
-      for (const reply of replies) expect(reply).toContain(`Run \`tmux kill-session -t =${dead.tmuxName}:\`, then \`resume\`.`)
+      for (const reply of replies) expect(reply).toContain(`Run \`tmux kill-session -t '=${dead.tmuxName}:'\`, then \`resume\` in its thread.`)
       expect(replies[1]).toContain(`the session ${dead.tmuxName}, which an earlier resume started, could not be stopped: it is still running. Nothing new was started beside it.`)
 
       // tmux does not answer: the old pane cannot be stopped or seen, and still nothing starts beside it.
@@ -596,7 +596,7 @@ describe('handleResumeIntercept — Codex', () => {
       const out = await reviveThread({ thread: threadRegistry.get(THREAD)!, dead: registry.get(dead.sessionId)! })
       fake.unhang()
       expect(out.ok).toBe(false)
-      if (!out.ok) { expect(out.stopUncertain).toBe(true); expect(out.reason).toContain(`tmux kill-session -t =${dead.tmuxName}:`) }
+      if (!out.ok) { expect(out.stopUncertain).toBe(true); expect(out.reason).toContain(`tmux kill-session -t '=${dead.tmuxName}:'`) }
       expect(codex.started).toStrictEqual([dead.tmuxName])
     } finally {
       codex.restore()
@@ -659,6 +659,76 @@ describe('handleResumeIntercept — Codex', () => {
       expect(out.ok).toBe(true)
       expect(fake.calls().filter(c => c.startsWith('kill-session'))).toStrictEqual([])
       expect(launches).toHaveLength(1)
+    } finally {
+      fake.restore()
+    }
+  })
+
+  test('the name guard does not count a record given up on, nor one on another host: the pane is still stopped', async () => {
+    for (const other of [{ deadAt: Date.now() }, { host: 'mini' as any }]) {
+      const fake = withFakeTmux()
+      const dead = seedDead('codex', { codexHomeName: 'r16guard', unstoppedPane: { tmuxName: 'r16guardpane' } })
+      const rec = { sessionId: `sess-r16-guard-${++seq}`, topic: 't', threadId: 'other-thread', createdAt: Date.now(), lastActive: Date.now(),
+        tmuxName: 'r16guardpane', listening: false, engine: 'codex', adapter: engines.codex, sessionType: 'thread_owner', ...other } as SessionInfo
+      registry.set(rec.sessionId, rec)
+      seeded.add(rec.sessionId)
+      try {
+        await reviveThread({ thread: threadRegistry.get(THREAD)!, dead })
+        expect(fake.calls().filter(c => c.startsWith('kill-session'))).toStrictEqual(['kill-session -t =r16guardpane:'])
+      } finally {
+        for (const s of [...registry.values()]) if (s.threadId === THREAD) registry.delete(s.sessionId)
+        fake.restore()
+      }
+    }
+  })
+
+  test('the refusal comes before the back-off, and the failure the back-off keeps names the next step too', async () => {
+    const fake = withFakeTmux()
+    fake.fail('kill-session')
+    const dead = seedDead('codex', { codexHomeName: 'r16back' })
+    const codex = unconfirmedResumes(fake)
+    const key = `bk-unstopped-${seq}`
+    const persisted: Array<SessionInfo['unstoppedPane']> = []
+    const savedPersist = registry.persist
+    ;(registry as any).persist = () => { persisted.push(registry.get(dead.sessionId)?.unstoppedPane) }
+    try {
+      const first = await reviveThread({ thread: threadRegistry.get(THREAD)!, dead, backoffKey: key })
+      expect(first.ok).toBe(false)
+      expect(persisted.at(-1)).toStrictEqual({ tmuxName: dead.tmuxName, host: LOCAL_HOST })   // stored, then written to disk
+      const { backoffRefusal } = await import('../../app/recovery.js')
+      expect(backoffRefusal(key)?.reason).toContain(`tmux kill-session -t '=${dead.tmuxName}:'`)
+      const second = await reviveThread({ thread: threadRegistry.get(THREAD)!, dead: registry.get(dead.sessionId)!, backoffKey: key })
+      expect(second.ok).toBe(false)
+      if (!second.ok) expect(second.reason).toContain('which an earlier resume started, could not be stopped: it is still running.')
+      expect(codex.started).toStrictEqual([dead.tmuxName])
+    } finally {
+      ;(registry as any).persist = savedPersist
+      const { clearBackoff } = await import('../../infra/recovery-backoff.js')
+      clearBackoff(key)
+      codex.restore()
+      for (const s of registry.values()) if (s.threadId === THREAD) rmSync(codexStateFile(s.sessionId), { force: true })
+      fake.restore()
+    }
+  })
+
+  test('a kill of the record stops the pane an earlier resume left running, or tells its thread how to', async () => {
+    const { killSession } = await import('../../app/lifecycle/kill.js')
+    const fake = withFakeTmux()
+    try {
+      const a = seedDead('codex', { codexHomeName: 'r16killa', unstoppedPane: { tmuxName: 'r16killpane' } })
+      sent = []
+      await killSession(a, 'killed', { ended: 'killed' })
+      expect(fake.calls().filter(c => c.startsWith('kill-session -t =r16killpane'))).toStrictEqual(['kill-session -t =r16killpane:'])
+      expect(sent.join('\n')).not.toContain('r16killpane')
+
+      fake.fail('kill-session')
+      fake.alive('r16killpane')
+      const b = seedDead('codex', { codexHomeName: 'r16killb', unstoppedPane: { tmuxName: 'r16killpane' } })
+      sent = []
+      await killSession(b, 'killed', { ended: 'killed' })
+      await Bun.sleep(0)
+      expect(registry.get(b.sessionId)).toBeUndefined()   // the kill went through
+      expect(sent.join('\n')).toContain("⚠️ The session r16killpane, which an earlier resume started, could not be stopped: it is still running. It may still be running the same conversation. Run `tmux kill-session -t '=r16killpane:'`, then `resume` in its thread.")
     } finally {
       fake.restore()
     }

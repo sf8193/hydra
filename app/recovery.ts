@@ -6,10 +6,11 @@ import { repointChildren } from '../sessions/lineage.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import type { ThreadMetadata, ThreadSessionEntry, SessionConversation, SessionInfo, SpawnOpts } from '../sessions/registry.js'
 import type { Resumed } from './lifecycle/revive.js'
+import { keepUnstoppedPane, killThenResume, unstoppedPaneRefusal } from './unstopped-pane.js'
 import { recoveryCarry, doSpawnSession, killSession, restoreIfNotStarted, tryResume, tryRespawn, RECOVERY_REVERIFY_GUARD } from './session-lifecycle.js'
 import type { SessionEnd } from './parent-notice.js'
 import { baseNameFromBranch, safeSend } from '../infra/util.js'
-import { TMUX_HOLD_MS, killSessionCommand } from '../infra/tmux.js'
+import { TMUX_HOLD_MS } from '../infra/tmux.js'
 import { hosts } from '../infra/host/pool.js'
 import { hostReadable } from '../infra/host/session-presence.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -33,7 +34,7 @@ import { isPlainWorker } from '../shared/policy-record.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 import { nowMs } from '../shared/clock.js'
 import { WITHDRAWN } from '../shared/exit-codes.js'
-import type { HostName, StopOutcome } from '../shared/host-protocol.js'
+import type { HostName } from '../shared/host-protocol.js'
 
 // ---------------------------------------------------------------------------
 // reviveThread — the one cascade: resume → fork → respawn
@@ -148,12 +149,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
     const repoint = identity.name === identity.specialist ? `, or point the specialist at it with 'hydra specialist set ${identity.name} --thread ${holder.threadId}'` : ''
     return { ok: false, lastTmuxName, heldIn: holder.threadId, reason: `a session named ${identity.name} is running in thread ${holder.threadId}, not this one${thread.threadId ? ` (${thread.threadId})` : ''}; kill it${repoint}` }
   }
-
-  // A pane an earlier revive started and could not stop may still run this conversation: stop it first, and while it runs start nothing,
-  // so two never run on one conversation. Asked before the back-off, so the refusal always says what to do.
-  const stillRunning = dead?.unstoppedPane && await stopUnstoppedPane(dead)
-  if (stillRunning) return { ok: false, lastTmuxName, stopUncertain: true, reason: stillRunning }
-
+  const stillRunning = await unstoppedPaneRefusal(dead); if (stillRunning) return { ok: false, lastTmuxName, stopUncertain: true, reason: stillRunning }
   if (req.backoffKey && !req.ignoreBackoff) {
     const refusal = backoffRefusal(req.backoffKey)
     if (refusal) return { ok: false, lastTmuxName, ...refusal }
@@ -261,11 +257,10 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   if (busy) return { ok: false, busy: true, lastTmuxName, reason: 'a resume of this session is already in progress', ...(req.orphan && { tornDown: true as const }) }
 
   // Total failure: `restoreIfNotStarted` put the dead record back (its PR watches deliver to the thread, and stayed). A pane left running is kept on it.
-  const restored = unstopped && registry.get(dead?.sessionId ?? '')
-  if (restored) { restored.unstoppedPane = unstopped; registry.persist() }
+  if (unstopped) { keepUnstoppedPane(dead, unstopped); lastError = `${lastError}. ${killThenResume(unstopped)}` }
   // A refusal hydra.toml caused is not a failure to back off from: once the operator fixes the config, the next revive must run.
   const backoff = req.backoffKey && !lastRefused ? recordFailure(req.backoffKey, lastError ?? 'all recovery methods failed') : undefined
-  return { ok: false, lastTmuxName, reason: lastError ? `start failed: ${lastError}${unstopped ? `. ${killThenResume(unstopped)}` : ''}` : 'all recovery methods failed', ...(lastRefused ? { refused: true as const } : {}), ...(unstopped ? { stopUncertain: true as const } : {}), ...(backoff && { backoff }), ...(req.orphan && { tornDown: true as const }) }
+  return { ok: false, lastTmuxName, reason: lastError ? `start failed: ${lastError}` : 'all recovery methods failed', ...(lastRefused ? { refused: true as const } : {}), ...(unstopped ? { stopUncertain: true as const } : {}), ...(backoff && { backoff }), ...(req.orphan && { tornDown: true as const }) }
 
   function ok(result: Resumed, method: ReviveMethod): Extract<ReviveOutcome, { ok: true }> {
     return { ok: true, result, method, lastTmuxName }
@@ -371,29 +366,6 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
     if (typeof req.respawnTopic === 'function') { const prompt = req.respawnTopic(); return { prompt, kickoffHash: kickoffHash(prompt) } }
     return kickoff ? { prompt: kickoff.text, kickoffHash: kickoff.hash } : { prompt: thread.topic }
   }
-}
-
-/** The next step while a pane a revive could not stop may still run: stop it by hand, then resume. */
-const killThenResume = (pane: NonNullable<SessionInfo['unstoppedPane']>): string =>
-  `Run \`${killSessionCommand(pane.tmuxName)}\`${hosts.nameOf(pane) === hosts.localName ? '' : ` on ${hosts.nameOf(pane)}`}, then \`resume\`.`
-
-/**
- * Stop the pane an earlier revive of `dead` left running. Undefined once it is gone (and the record forgets it); else why it is not,
- * with the next step. A pane whose name another record now holds is gone: tmux gave its name to that session, which is not stopped.
- */
-async function stopUnstoppedPane(dead: SessionInfo): Promise<string | undefined> {
-  const pane = dead.unstoppedPane!
-  const renamed = [...registry.values()].some(s => s !== dead && s.tmuxName === pane.tmuxName && hosts.nameOf(s) === hosts.nameOf(pane))
-  let outcome: StopOutcome | string
-  try { outcome = renamed ? 'stopped' : await hosts.of(pane).stop(pane.tmuxName) } catch (err) { outcome = errorText(err) }
-  if (outcome !== 'stopped') {
-    const why = outcome === 'unreachable' ? 'tmux is not responding' : outcome === 'still running' ? 'it is still running' : outcome
-    return `the session ${pane.tmuxName}, which an earlier resume started, could not be stopped: ${why}. Nothing new was started beside it. ${killThenResume(pane)}`
-  }
-  delete dead.unstoppedPane
-  registry.persist()
-  process.stderr.write(`daemon: revive ${dead.tmuxName}: stopped ${pane.tmuxName}, which an earlier resume left running\n`)
-  return undefined
 }
 
 /** Said once in the thread when a specialist starts fresh because its kickoff changed: what happened, and what to do. */
