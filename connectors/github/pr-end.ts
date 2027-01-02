@@ -9,7 +9,9 @@ export type PrEnd = { prUrl: string; how: 'merged' | 'closed'; to: string }
 
 const TOLD_TTL_MS = 7 * 24 * 60 * 60_000
 const keyOf = ({ prUrl, how, to }: PrEnd): string => `pr-ended:${prKey(prUrl)}:${how}:${to}`
-const telling = new Map<string, { since: number; done: Promise<boolean> }>()
+/** What came of telling: `retry`, it is still owed; `drop`, it failed in a way no later try mends, or may have landed. */
+export type Telling = 'told' | 'retry' | 'drop'
+const telling = new Map<string, { since: number; done: Promise<Telling> }>()
 /** When GitHub was last asked about a PR it gave as open, or as merged. */
 const openAt = new Map<string, number>()
 
@@ -18,15 +20,16 @@ export const reopenedSince = (prUrl: string, at: number): boolean => at < (openA
 
 export const prEndedTold = (end: PrEnd): boolean => checkIdempotency(keyOf(end)).blocked
 
-/** Runs `tell` unless `to` has been told. Another caller telling it now is waited for, and its failure leaves this one to tell, or with `leave`, a later call. `at`: when GitHub was asked, so an older answer is known as one however long `tell` takes. True: `tell` landed. */
-export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean>, at = nowMs(), ifOtherFails: 'tell' | 'leave' = 'tell'): Promise<boolean> {
+/** Runs `tell` unless `to` has been told. Another caller telling it now is waited for, and its failure leaves this one to tell, or with `leave`, a later call. `at`: when GitHub was asked, so an older answer is known as one however long `tell` takes. `tell` says whether it landed, or `drop`. */
+export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean | 'drop'>, at = nowMs(), ifOtherFails: 'tell' | 'leave' = 'tell'): Promise<Telling> {
   const key = keyOf(end)
-  let left = false
-  for (let other = telling.get(key); other; other = telling.get(key)) { if (await other.done) return false; left = ifOtherFails === 'leave' }
-  if (left || prEndedTold(end) || (end.how === 'closed' && reopenedSince(end.prUrl, at))) return false
+  let left: Telling | undefined
+  for (let other = telling.get(key); other; other = telling.get(key)) { const came = await other.done; if (came === 'told') return prEndedTold(end) ? 'told' : 'retry'; if (ifOtherFails === 'leave') left = came }
+  if (prEndedTold(end)) return 'told'
+  if (left || (end.how === 'closed' && reopenedSince(end.prUrl, at))) return left ?? 'retry'
   const ours = (): boolean => telling.get(key)?.done === done   // not once forgotten: a close since then is another
-  const run = tell().then(landed => { if (landed && ours()) registerIdempotency(key, '', TOLD_TTL_MS, 'completed', at); return landed }).finally(() => { if (ours()) telling.delete(key) })
-  const done = run.catch(() => false)
+  const run = tell().then((landed): Telling => { if (landed === true && ours()) registerIdempotency(key, '', TOLD_TTL_MS, 'completed', at); return landed === true ? 'told' : landed || 'retry' }).finally(() => { if (ours()) telling.delete(key) })
+  const done = run.catch((): Telling => 'retry')
   telling.set(key, { since: at, done })
   return run
 }

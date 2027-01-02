@@ -16,7 +16,7 @@ import {
   type CheckResult, type CheckStatusType, type GhCheckRunsResponse, type GhCombinedStatusResponse, type WakeEvent,
 } from './pr-checks.js'
 import {
-  advanceSince, formatFeedbackMessage, isCloseOnlyAuto, maxId, mergeWatchCollision, retryWatchFailure,
+  advanceSince, formatFeedbackMessage, isCloseOnlyAuto, isUnseeded, maxId, mergeWatchCollision, retryWatchFailure,
   selectNewIssueComments, selectNewReviewComments, selectNewReviews, serializeWatches,
   type GhIssueComment, type GhReview, type GhReviewComment, type PRComment, type PRReview, type WatchEntry,
 } from './pr-feedback.js'
@@ -27,7 +27,7 @@ import { openMergeAsks } from '../../sessions/items.js'
 import { isThreadAbove } from '../../sessions/lineage.js'
 import { fetchCommentsForGroup, type CommentLookup } from './pr-comments.js'
 import { recordMergedPr } from './merged-prs.js'
-import { forgetPrClosed, prEndedTold, reopenedSince, tellPrEndedOnce } from './pr-end.js'
+import { forgetPrClosed, reopenedSince, tellPrEndedOnce } from './pr-end.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 export {
@@ -333,13 +333,13 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed', at:
     const note = `[PR Watch] ${entry.owner}/${entry.repo}#${entry.prNumber} was ${reason === 'merged' ? 'merged' : 'closed without merging'} (${entry.prUrl}), and is no longer watched. Clear any ask about it from your progress, then do what comes next.`
     // Keyed by the thread it lands in: a specialist's watch names the specialist, the ask that closed names the thread.
     const end = { prUrl: entry.prUrl, how: reason, to: watchThreadTarget(entry) }
-    await tellPrEndedOnce(end, async () => {
+    const came = await tellPrEndedOnce(end, async () => {
       if (!stands()) return false
       const { outcome, transient, changed } = await deliverToWatchThread(entry, undefined, note)
       owed = transient || changed
-      return outcome.ok
+      return outcome.ok || (!owed && 'drop')
     }, at, 'leave')   // one try a poll: the ask it closed may be telling the same thread
-    owed ??= !prEndedTold(end)
+    owed ??= came === 'retry'
   }
   if (owed || !stands()) return
   endWatch(entry, reason)
@@ -576,6 +576,7 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
   const target = targetOf(sessionId, threadId)
   const key = watchKey(prUrl, target.to)
   const wantsFeedback = !wakeList || wakeList.includes('feedback')
+  const wakeListFor = (own: WatchEntry) => wakeList ?? (isCloseOnlyAuto(own) ? [...DEFAULT_WAKE_ON] : undefined)
 
   // Check existing watches before fetching GitHub.
   const existingCheck = (): { started: false; text: string } | undefined => {
@@ -584,7 +585,7 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
     if (own && !(opts.auto && isCloseOnlyAuto(own))) {
       if (opts.auto) return { started: false, text: `already watching ${prUrl} (→ ${targetName(own)})` }
       // Made by a merge ask, not chosen: asked for by name, it becomes the watch it would have been.
-      return { started: false, text: rewatchOwn(own, { notifyGreen: opts.notifyGreen, wakeList: wakeList ?? (isCloseOnlyAuto(own) ? [...DEFAULT_WAKE_ON] : undefined) }) }
+      return { started: false, text: rewatchOwn(own, { notifyGreen: opts.notifyGreen, wakeList: wakeListFor(own) }) }
     }
     if (opts.auto) {
       // An explicit watch without 'feedback' (e.g. a parent's ['close']) does not block an auto-watch.
@@ -600,14 +601,12 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
     return undefined
   }
 
-  /** As existingCheck. A watch it widens to hear reviews starts at the newest. */
-  const existing = (): Promise<{ started: false; text: string }> | undefined => {
-    const own = watches.get(key), deaf = !!own && !wakesOn(own, 'feedback'), found = existingCheck()
-    if (!found) return undefined
-    const unseeded = own && deaf && wakesOn(own, 'feedback') && own.lastReviewCommentId === 0 && own.lastIssueCommentId === 0 && own.lastReviewId === 0
-    return unseeded ? seedFeedbackWatermarks(own).then(() => found) : Promise.resolve(found)
+  /** A watch existingCheck will widen to hear reviews starts at the newest, read before it hears any, or where an auto-watch it replaces had read to. */
+  const seedWidened = async (): Promise<void> => {
+    const unread = (own: WatchEntry): boolean => !opts.auto && !wakesOn(own, 'feedback') && !!wakeListFor(own)?.includes('feedback') && isUnseeded(own) && !watchesForPr(prUrl).some(e => e.auto && !isCloseOnlyAuto(e))
+    for (let was: WatchEntry | undefined, own = watches.get(key); own && own !== was && unread(own); was = own, own = watches.get(key)) await seedFeedbackWatermarks(own)
   }
-  const early = existing()
+  const early = await seedWidened().then(existingCheck)
   if (early) return early
 
   const parsed = parsePrUrl(prUrl)
@@ -658,7 +657,8 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
   }
 
   // Re-check after awaiting GitHub in case a concurrent call started or claimed a watch.
-  const raced = existing()
+  await seedWidened()
+  const raced = existingCheck()   // nothing is awaited from here to the set
   if (raced) return raced
 
   watches.set(key, entry)
@@ -719,7 +719,7 @@ function rewatchOwn(entry: WatchEntry, opts: { notifyGreen?: boolean; wakeList?:
   if (updatesWake && opts.wakeList!.includes('feedback')) {
     for (const other of watchesForPr(entry.prUrl)) {
       if (other !== entry && other.auto && !isCloseOnlyAuto(other)) {
-        if (addsFeedback && entry.lastReviewCommentId === 0 && entry.lastIssueCommentId === 0 && entry.lastReviewId === 0) {
+        if (addsFeedback && isUnseeded(entry)) {
           Object.assign(entry, {
             lastCheckedAt: other.lastCheckedAt, lastReviewCommentId: other.lastReviewCommentId,
             lastIssueCommentId: other.lastIssueCommentId, lastReviewId: other.lastReviewId,

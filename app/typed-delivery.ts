@@ -151,6 +151,7 @@ async function release(info: SessionInfo | undefined, h: Held, how: 'channel' | 
 /**
  * Deliver a user message. `channel` sends the normal notification; it is the fallback for every other path.
  * `released`: a message that was held has now gone, by either path. The caller arms the reply guard for every outcome.
+ * `noHold`: its sender waits to hear that it was taken, so it goes now by the channel, past any message still held.
  */
 export async function deliverUserMessage(
   sessionId: string,
@@ -158,6 +159,7 @@ export async function deliverUserMessage(
   meta: Record<string, string>,
   channel: () => void,
   released: () => void = () => {},
+  noHold = false,
 ): Promise<DeliveryOutcome> {
   noteDelivered(sessionId, { content, meta })   // kept so a turn lost to an expired login can be delivered again
   const info = deps.getSession(sessionId)
@@ -171,6 +173,7 @@ export async function deliverUserMessage(
   let outcome: DeliveryOutcome
   switch (decision.kind) {
     case 'hold': {
+      if (noHold) { channel(); outcome = { by: 'channel' }; break }
       const q = queue ?? []
       q.push({ content, meta, channel, released, heldAt: deps.now() })
       held.set(sessionId, q)

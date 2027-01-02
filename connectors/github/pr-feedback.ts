@@ -46,6 +46,9 @@ export type WatchEntry = {
 /** Made when its session asked for the PR's merge (pr-watch.ts ensureMergeCloseWatch), only to hear it end: no other session takes it over. */
 export const isCloseOnlyAuto = (e: WatchEntry): boolean => !!e.auto && e.wakeOn?.length === 1 && e.wakeOn[0] === 'close'
 
+/** Whether it has read no comment or review, so hearing them now would send every old one. */
+export const isUnseeded = (e: WatchEntry): boolean => e.lastReviewCommentId === 0 && e.lastIssueCommentId === 0 && e.lastReviewId === 0
+
 /** Whether a notice that failed this way is owed at the next poll. */
 export function retryWatchFailure(kind: DeliverFailure['kind']): boolean {
   switch (kind) {

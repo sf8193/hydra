@@ -123,7 +123,7 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
     const settled = (async () => {
       try {
         // Not told in the chat, hydra tells it: asked for now, this shares the notice of what closed the ask.
-        await Promise.all([told, notifyPrEndedOnce({ ...end, title: pr.facts.title })])
+        await Promise.all([told, notifyPrEndedOnce({ ...end, title: pr.facts.title }, asked.guest ? reason => { failed = reason } : undefined)])
         if (prEndedTold(end)) return undefined
         process.stderr.write(`daemon: web: ${end.prUrl} merged, but ${end.to} was not told: ${failed}\n`)   // the tap may have been answered by now
         return `Merged, but the session was not told: ${failed}`

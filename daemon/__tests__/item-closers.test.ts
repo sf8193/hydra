@@ -5,8 +5,8 @@ import { markOperatorDismissed, markOperatorWrote, operatorReplied } from '../..
 import { actRequest } from '../../app/web-act.js'
 import { mergeAct, prState, type MergeDeps } from '../../app/web-merge.js'
 import { isMergedPr, listRecentMergedPrs, recordMergedPr, _resetMergedPrsForTesting } from '../../connectors/github/merged-prs.js'
-import { tellPrEndedOnce } from '../../connectors/github/pr-end.js'
-import { autoWatch, ensureMergeCloseWatch, listWatches, prWatchDeps, unwatchPr, watchPr, _loadForTesting, _pollAllForTesting, _setPortsForTesting } from '../../connectors/github/pr-watch.js'
+import { forgetPrClosed, tellPrEndedOnce } from '../../connectors/github/pr-end.js'
+import { autoWatch, ensureMergeCloseWatch, listWatches, prWatchDeps, unwatchPr, watchPr, _loadForTesting, _pollAllForTesting, _setPortsForTesting, _setWatchForTesting, type WatchEntry } from '../../connectors/github/pr-watch.js'
 import { emit, on, type EventMap } from '../../infra/event-bus.js'
 import * as idempotency from '../../infra/idempotency.js'
 import { clearIdempotency, listIdempotencyEntries } from '../../infra/idempotency.js'
@@ -498,7 +498,7 @@ test('a PR reopened while its close is being told has its next close told too', 
   const first = tellPrEndedOnce(end, () => new Promise(r => { land = () => r(true) }))
   emit('pr:observed', { prUrl: PR, state: 'OPEN', at: NOW + 1 })
   land()
-  expect([await first, await notifyPrEndedOnce({ ...end, at: NOW + 2 })]).toEqual([true, true])
+  expect([await first, await notifyPrEndedOnce({ ...end, at: NOW + 2 })]).toEqual(['told', true])
 })
 
 // Guards: a tap on Merge, and every read of that PR's state, held for minutes behind another message's download.
@@ -681,7 +681,7 @@ test('a close that waited its turn is not told once the PR has been seen open si
   const waiting = notifyPrEndedOnce({ ...end, at: NOW + 1 })
   emit('pr:observed', { prUrl: PR, state: 'OPEN', at: NOW + 2 })
   fail()
-  expect([await first, await waiting, told]).toEqual([false, false, []])
+  expect([await first, await waiting, told]).toEqual(['retry', false, []])
   expect(await notifyPrEndedOnce({ ...end, at: NOW + 3 })).toBe(true)
 })
 
@@ -766,4 +766,161 @@ test('a watch a merge ask made while watch_pr read the PR starts at the newest c
   expect(await watchPr(PR, s.sessionId, s.threadId)).toContain('already watching')
   expect(listWatches()).toMatchObject([{ lastReviewCommentId: 9, lastIssueCommentId: 9 }])
   expect(listWatches()[0]!.wakeOn).toBeUndefined()
+})
+
+// Guards: a notice that may have landed, or never can, sent again by a later poll: a watch made for it, or the one there kept as owed.
+test('a notice that no retry mends makes no watch, and ends the one that waited on it', async () => {
+  for (const kind of ['uncertain-gone', 'gone'] as const) for (const watching of [false, true]) {
+    clear()
+    const s = session('kid'), tries: string[] = []
+    const gone = (by: string) => async (): Promise<DeliverOutcome> => { tries.push(by); await settle(); return { ok: false, failure: { kind, reason: 'pane died', cause: 'pane died' } } }
+    _unbindItemClosersForTesting()
+    bindItemClosers({ deliver: gone('ask'), readHead: () => new Promise(() => {}) })
+    _setPortsForTesting({ deliver: gone('watch'), onWatchRemoved: () => {} })
+    pr = { ...pr, state: 'open', merged: false }
+    say(s, merge)
+    if (!watching) unwatchPr(PR)
+    pr = { ...pr, state: 'closed', merged: true }
+    await _pollAllForTesting()
+    for (let n = 0; n < 3; n++) await settle()
+    expect([kind, watching, tries, listWatches()]).toEqual([kind, watching, ['ask'], []])
+    await _pollAllForTesting()
+    expect(tries).toEqual(['ask'])
+  }
+})
+
+// Guards: two watches that land in one thread each sending a notice that may have landed, or both dropped after one that is still owed.
+test('a watch that waited on another watch\'s notice to the same thread ends with it only when no retry mends it', async () => {
+  try {
+    for (const [kind, left] of [['uncertain-gone', []], ['deferred', ['ops', 't-kid']]] as const) {
+      clear(); removeSpecialist('ops')
+      const s = session('kid')
+      let tries = 0
+      pr = { ...pr, state: 'open', merged: false }
+      await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['close'] })
+      setSpecialist('ops', { threadId: 't-kid' } as never)
+      await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['close'] })
+      expect(listWatches().map(w => w.to).sort()).toEqual(['ops', 't-kid'])
+      _setPortsForTesting({ onWatchRemoved: () => {}, deliver: async () => { tries++; await settle(); return { ok: false, failure: { kind, reason: 'x', cause: 'x' } } } })
+      pr = { ...pr, state: 'closed', merged: true }
+      await _pollAllForTesting()
+      expect([kind, tries, listWatches().map(w => w.to).sort()]).toEqual([kind, 1, [...left]])
+    }
+  } finally { removeSpecialist('ops') }
+})
+
+// Guards: what came of a telling misread by the one that waited: a crash or an out of date close taken as settled, a failure as told.
+test('a telling that threw, or a close out of date, is still owed', async () => {
+  session('kid')
+  const end = { prUrl: PR, how: 'closed', to: 't-kid' } as const
+  const first = tellPrEndedOnce(end, async () => { await settle(); throw new Error('ENOSPC') }).catch(() => 'threw')
+  expect([await tellPrEndedOnce(end, async () => true, NOW, 'leave'), await first]).toEqual(['retry', 'threw'])
+  emit('pr:observed', { prUrl: PR, state: 'OPEN', at: NOW + 1 })
+  expect(await tellPrEndedOnce(end, async () => true, NOW)).toBe('retry')
+})
+
+// Guards: a close sharing another close's failure, or a merge taking the notice of a close for its own.
+test('only a merge shares the notice under way, and only with a merge', async () => {
+  session('kid')
+  const end = { prUrl: PR, to: 't-kid' }
+  refuse = 1
+  expect(await Promise.all([notifyPrEndedOnce({ ...end, how: 'merged' }), notifyPrEndedOnce({ ...end, how: 'merged' })])).toEqual([false, false])
+  refuse = 1
+  expect(await Promise.all([notifyPrEndedOnce({ ...end, how: 'closed' }), notifyPrEndedOnce({ ...end, how: 'closed' })])).toEqual([false, true])
+  clear(); session('kid')
+  expect(await Promise.all([notifyPrEndedOnce({ ...end, how: 'closed' }), notifyPrEndedOnce({ ...end, how: 'merged' })])).toEqual([true, true])
+  expect(told.length).toBe(3)
+})
+
+// Guards: a watch that waited on a notice of a close, asked about again since, ended though the next close is news to its session.
+test('a close forgotten while another tells it is still owed to the one that waited', async () => {
+  session('kid')
+  let land!: () => void
+  const end = { prUrl: PR, how: 'closed', to: 't-kid' } as const
+  const first = tellPrEndedOnce(end, () => new Promise(r => { land = () => r(true) }))
+  const waited = tellPrEndedOnce(end, async () => true, NOW, 'leave')
+  forgetPrClosed(PR, NOW, 't-kid')
+  land()
+  expect([await first, await waited]).toEqual(['told', 'retry'])
+})
+
+// Guards: the operator told only that a guest "did not take the message", with the reason hydra had for it dropped.
+test('a merge from Home whose guest could not be told says why', async () => {
+  session('host')
+  const guest = session('critic', { sessionType: 'thread_guest', threadId: 't-host' })
+  say(guest, merge)
+  refuse = 1
+  expect(await tap({ askId: ask(guest).askId })).toBe('Merged, but the session was not told: busy')
+})
+
+// Guards: a watch heard by a poll as wanting reviews while it has read none, which sends every old one.
+test('a watch widened to hear reviews has read the newest before it wants any', async () => {
+  for (const raced of [false, true]) {
+    clear()
+    const s = session('kid'), api = prWatchDeps.api, wanted: unknown[] = []
+    if (!raced) ensureMergeCloseWatch(PR, s.sessionId, s.threadId)
+    prWatchDeps.api = async e => {
+      if (raced && e.endsWith('pulls/42')) ensureMergeCloseWatch(PR, s.sessionId, s.threadId)
+      if (e.includes('/comments?')) { await settle(); wanted.push(listWatches().map(w => w.wakeOn)) }
+      return e.includes('/comments?') ? [{ id: 9, created_at: '', updated_at: '' }] : api(e)
+    }
+    await watchPr(PR, s.sessionId, s.threadId)
+    expect(wanted.length).toBeGreaterThan(0)
+    expect(wanted).toEqual(wanted.map(() => [['close']]))
+    expect(listWatches()).toMatchObject([{ lastReviewCommentId: 9, lastIssueCommentId: 9 }])
+    expect(listWatches()[0]!.wakeOn).toBeUndefined()
+  }
+})
+
+// Guards: the same, for a watch made again while the first was being read for.
+test('a watch ended and made again while it was being widened is read for too', async () => {
+  const s = session('kid'), api = prWatchDeps.api
+  ensureMergeCloseWatch(PR, s.sessionId, s.threadId)
+  let again = true
+  prWatchDeps.api = async e => {
+    if (again) { again = false; unwatchPr(PR); ensureMergeCloseWatch(PR, s.sessionId, s.threadId) }
+    return e.includes('/comments?') ? [{ id: 9, created_at: '', updated_at: '' }] : api(e)
+  }
+  await watchPr(PR, s.sessionId, s.threadId)
+  expect(listWatches()).toMatchObject([{ lastReviewCommentId: 9, lastIssueCommentId: 9 }])
+})
+
+// Guards: comments the session has not been sent skipped, by reading the newest for a watch that has a place to go on from.
+test('a watch asked for again goes on from where it, or the auto-watch it replaces, had read to', async () => {
+  const s = session('kid'), board = session('board'), api = prWatchDeps.api
+  let reads = 0
+  prWatchDeps.api = async e => { if (e.includes('/comments?')) reads++; return e.includes('/comments?') ? [{ id: 9, created_at: '', updated_at: '' }] : api(e) }
+  const at = { lastReviewCommentId: 0, lastIssueCommentId: 0, lastReviewId: 0 }
+  const saved = (to: string, over: Partial<WatchEntry>) => _setWatchForTesting({ prUrl: PR, owner: 'o', repo: 'r', prNumber: 42, to, threadId: to, lastCheckedAt: '', ...at, lastHeadSha: '', lastCheckStatus: 'unknown', createdAt: 1, ...over })
+  const marks = () => listWatches().map(w => [w.lastReviewCommentId, w.lastIssueCommentId, w.lastReviewId])
+  // It hears reviews already, and the PR had none when it began.
+  saved(s.threadId, {})
+  await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['feedback', 'green'] })
+  expect([marks(), reads]).toEqual([[[0, 0, 0]], 0])
+  for (const read of ['lastReviewCommentId', 'lastIssueCommentId', 'lastReviewId'] as const) {
+    unwatchPr(PR)
+    saved(s.threadId, { wakeOn: ['close'], [read]: 5 })
+    await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['feedback'] })
+    expect([read, marks()]).toEqual([read, [Object.values({ ...at, [read]: 5 })]])
+  }
+  unwatchPr(PR)
+  saved(board.threadId, { auto: true, lastReviewCommentId: 7 }); saved(s.threadId, { wakeOn: ['close'] })
+  await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['feedback'] })
+  expect([marks(), reads]).toEqual([[[7, 0, 0]], 0])
+  // A link in a reply replaces a close-only watch: the PR is read for the new one alone.
+  unwatchPr(PR)
+  ensureMergeCloseWatch(PR, s.sessionId, s.threadId)
+  autoWatch(s.sessionId, PR)
+  while (listWatches()[0]!.wakeOn) await Bun.sleep(1)
+  expect(reads).toBe(2)
+})
+
+// Guards: watch_pr never answering for a PR nobody has commented on, read for again and again.
+test('widening the watch of a PR with no comments reads it once', async () => {
+  const s = session('kid'), api = prWatchDeps.api
+  let reads = 0
+  ensureMergeCloseWatch(PR, s.sessionId, s.threadId)
+  prWatchDeps.api = async e => { if (e.includes('/comments?') && ++reads > 2) throw new Error('read again'); return api(e) }
+  await Promise.race([watchPr(PR, s.sessionId, s.threadId), (async () => { for (let n = 0; n < 50; n++) await settle() })()])
+  expect([reads, listWatches()[0]!.wakeOn]).toEqual([2, undefined])
 })

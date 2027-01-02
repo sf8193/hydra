@@ -12,6 +12,10 @@ import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { setSpecialistThread } from '../../sessions/specialists.js'
 import { _forThreadForTesting, bindSpecialistThreadDrop, _forgetMemory, _resetHeld, drainRestored, heldCount, loadHeld, MAX_HOLD_MS, _restoreHeldForTesting, RETRY_MS, specialistThreadDeps } from '../../app/specialist-thread.js'
 import { flushAllHeld, _resetDelivery, _setDeliveryDeps } from '../../app/typed-delivery.js'
+import { bindItemClosers, _unbindItemClosersForTesting } from '../../app/item-closers.js'
+import { mergeAct } from '../../app/web-merge.js'
+import { _resetMergedPrsForTesting } from '../../connectors/github/merged-prs.js'
+import { clearIdempotency, listIdempotencyEntries } from '../../infra/idempotency.js'
 import { fakeAdapter } from './test-harness.js'
 import { setHydra } from './test-hydra.js'
 import { needsOperator } from '../../infra/home-status.js'
@@ -235,6 +239,28 @@ test('a message held in memory until the session is idle is not taken yet', asyn
     await flushAllHeld(); await settle()
     expect([landed.length, replied.length]).toEqual([1, 1])
   } finally { off(); process.env = env; _resetDelivery() }
+})
+
+// Guards: a merge from Home told twice. Its message was held until the session was idle, so hydra told the session too; and one that goes past a held message takes it along, untyped.
+test('a merge tapped on Home reaches a working session now though typed messages are held, and it is told once', async () => {
+  occupy('st-plain-tap', { listening: true })
+  const env = { ...process.env }, PR = 'https://github.com/o/r/pull/42', hydraTold: string[] = []
+  let working = true
+  Object.assign(process.env, { HYDRA_TYPED_DELIVERY_MODE: 'hold', HYDRA_TYPED_DELIVERY_USER_IDS: OP })
+  _setDeliveryDeps({ isWorking: async () => working, occupancy: () => 'connected' })
+  bindItemClosers({ deliver: async ({ to }) => { hydraTold.push(to); return { ok: true, status: 'queued', sessionId: 's', sessionName: 's', threadId: to, revived: false } }, readHead: () => new Promise(() => {}) })
+  try {
+    expect(await (await say('st-plain-tap', 'typed'))?.took).toBe(false)
+    expect(await mergeAct('st-plain-tap', { kind: 'merge', need: 'n', sha: 'aaa', base: 'main', url: PR, failed: false, open: 0 }, {
+      board: async () => ({ merges: [{ thread: 'st-plain-tap', need: 'n', url: PR, words: '' }] }) as never,
+      say: async (thread, _key, text) => await (await say(thread, text, OP, true))?.took,
+      gql: async () => ({ data: { repository: { viewerDefaultMergeMethod: 'SQUASH', pullRequest: { id: 'P', title: 'Fix', body: '', state: 'MERGED', isDraft: false, mergeable: 'MERGEABLE', headRefOid: 'aaa', baseRefName: 'main', additions: 1, deletions: 1, changedFiles: 1, reviewThreads: { nodes: [] }, commits: { nodes: [] } } } } }),
+    })).toBeUndefined()
+    expect(landed.map(l => l.content)).toEqual([expect.stringContaining('Merged: ')])
+    working = false
+    await flushAllHeld(); await settle()
+    expect([landed.map(l => l.content.includes('Merged: ')), hydraTold]).toEqual([[true, false], []])
+  } finally { _unbindItemClosersForTesting(); for (const e of listIdempotencyEntries()) clearIdempotency(e.key); _resetMergedPrsForTesting(); process.env = env; _resetDelivery() }
 })
 
 // Guards: a message lost for good. Its hold was deleted by the delivery of an earlier one, still waiting for the engine when the operator killed the session and wrote again.

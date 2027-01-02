@@ -1,7 +1,10 @@
-/** The owner, repo and number a GitHub PR URL names, or null when it is not one. */
+const ADDRESS = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/.source
 /** A PR's https address on github.com, and nothing that only mentions one. */
-export const PR = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?:[/?#]|$)/
+export const PR = new RegExp(`${ADDRESS}(?:[/?#]|$)`)
+const PAGE = new RegExp(`${ADDRESS}(?:/files)?/*(?:\\?[^#]*)?$`)
+const onGithub = (raw: string): string => raw.replace(/^https?:\/\/github\.com\//i, 'https://github.com/')
 
+/** The owner, repo and number a GitHub PR URL names, or null when it is not one. */
 export function parsePrUrl(url: string): { owner: string; repo: string; prNumber: number } | null {
   const match = url.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/)
   if (match) {
@@ -12,7 +15,7 @@ export function parsePrUrl(url: string): { owner: string; repo: string; prNumber
 
 /** Validates a GitHub PR URL (accepting http:// or https://) and returns its canonical lowercase https URL and number. */
 export function canonicalPr(raw: string): { prUrl: string; prNumber: number } | null {
-  const normalized = raw.replace(/^https?:\/\/github\.com\//i, 'https://github.com/')
+  const normalized = onGithub(raw)
   if (!PR.test(normalized)) return null
   const parsed = parsePrUrl(normalized)
   if (!parsed) return null
@@ -23,4 +26,4 @@ export function canonicalPr(raw: string): { prUrl: string; prNumber: number } | 
 export const prKey = (url: string): string => canonicalPr(url)?.prUrl ?? url
 
 /** Whether an address is the PR's own page, or its /files, whatever its query: not a comment or a commit in it. */
-export const isPrPage = (url: string): boolean => /\/pull\/\d+(\/files)?\/*(\?[^#]*)?$/.test(url)
+export const isPrPage = (url: string): boolean => PAGE.test(onGithub(url))

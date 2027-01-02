@@ -6,7 +6,7 @@
 import { isPrPage, prKey } from './pr-url.js'
 
 /** A URL as one key, so the same page spelled two ways is one link. GitHub reads a PR's owner and repo in any case. */
-export const linkKey = (url: string): string => { try { return new URL(url).href.replace(/^https?:(\/\/github\.com\/[^/]+\/[^/]+\/pull\/)/, (_, pr) => `https:${pr.toLowerCase()}`) } catch { return url } }
+export const linkKey = (url: string): string => { try { return new URL(url).href.replace(/^https?:(\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)(?=[/?#]|$)/, (_, pr) => `https:${pr.toLowerCase()}`) } catch { return url } }
 
 export type CheckStatusType = 'pending' | 'success' | 'failure' | 'unknown'
 /** A watched PR's checks in words. */

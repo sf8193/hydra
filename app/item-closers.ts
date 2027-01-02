@@ -4,6 +4,7 @@
 import { githubGql, readPr } from '../connectors/github/pr-merge.js'
 import { isMergedPr, recordMergedPr } from '../connectors/github/merged-prs.js'
 import { _resetPrEndsForTesting, forgetPrClosed, reopenedSince, tellPrEndedOnce, type PrEnd } from '../connectors/github/pr-end.js'
+import { retryWatchFailure } from '../connectors/github/pr-feedback.js'
 import { ensureMergeCloseWatch } from '../connectors/github/pr-watch.js'
 import type { DeliveryResult } from '../engines/engine-adapter.js'
 import type { InboundMessage } from '../gateways/gateway.js'
@@ -31,31 +32,37 @@ const live: CloserPorts = {
 }
 let ports = live
 
-/** The notices of a merge under way, by PR and who is told. */
-const mergeNotices = new Map<string, Promise<boolean>>()
+/** The notices of an end under way, by PR, end and who is told. */
+const notices = new Map<string, ReturnType<typeof tellEnd>>()
 
-/** As tellEnd. A merge is final, so a second caller shares the notice under way and its failure: the next poll tries again, not this one. A close is not: the PR can close again meanwhile. */
-export function notifyPrEndedOnce(end: PrEnd & { title?: string; at?: number }): Promise<boolean> {
-  if (end.how === 'closed') return tellEnd(end)
-  const key = `${prKey(end.prUrl)} ${end.to}`
-  const notice = mergeNotices.get(key) ?? tellEnd(end).finally(() => mergeNotices.delete(key))
-  mergeNotices.set(key, notice)
-  return notice
+/** As tellEnd. A merge is final, so a second caller shares the notice under way and its failure: the next poll tries again, not this one. A close is not: the PR can close again meanwhile. `onFail` hears why a delivery failed, one shared too. */
+export async function notifyPrEndedOnce(end: PrEnd & { title?: string; at?: number }, onFail?: (reason: string) => void): Promise<boolean> {
+  const key = `${end.how} ${prKey(end.prUrl)} ${end.to}`
+  const notice = (end.how === 'merged' && notices.get(key)) || tellEnd(end).finally(() => notices.delete(key))
+  notices.set(key, notice)
+  const came = await notice
+  if (typeof came === 'string') onFail?.(came)
+  return came === true
 }
 
-/** Tells the session that asked for the merge, never its parent or its host, that the PR ended. False: it had been told already, or this did not land (its watch tells it then; a guest has none). */
-const tellEnd = ({ title, at, ...end }: PrEnd & { title?: string; at?: number }): Promise<boolean> =>
-  tellPrEndedOnce(end, async () => {
+/** Tells the session that asked for the merge, never its parent or its host, that the PR ended. False: it had been told already. A string: why this did not land (its watch tells it then; a guest has none). */
+const tellEnd = async ({ title, at, ...end }: PrEnd & { title?: string; at?: number }): Promise<boolean | string> => {
+  let came: boolean | string = false
+  await tellPrEndedOnce(end, async () => {
     const { prUrl, how, to } = end
     const note = `[PR] ${prUrl}${title ? ` ${attr(title)}` : ''} was ${how === 'merged' ? 'merged' : 'closed without merging'}. Your ask to merge it is closed. Do what comes next.`
     const r = await ports.deliver({ to }, note, { initiator: 'item-closers', source: 'pr-watch', queue: true })
+    came = r.ok || r.failure.reason
     if (!r.ok) {
       process.stderr.write(`daemon: items: ${to} was not told that ${prUrl} was ${how}: ${r.failure.reason}\n`)
+      if (!retryWatchFailure(r.failure.kind)) return 'drop'
       // The next poll tries again, though the thread had stopped watching or its session has ended. A guest has no watch to do it.
       if (threadRegistry.get(to)) ensureMergeCloseWatch(prUrl, registry.getByThread(to) ?? '', to)
     }
     return r.ok
   }, at)
+  return came
+}
 
 /** The asks whose own read of the PR's head is under way, by id and rev. */
 const reading = new Set<string>()
@@ -118,7 +125,7 @@ export function _unbindItemClosersForTesting(): void {
   for (const off of offs) off()
   offs = []
   reading.clear()
-  mergeNotices.clear()
+  notices.clear()
   _resetPrEndsForTesting()
   ports = live
   setMergedPrLookup(() => false)
