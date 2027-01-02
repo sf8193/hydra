@@ -112,7 +112,7 @@ const watches = new Map<string, WatchEntry>()
 const hasWatch = (entry: WatchEntry): boolean => watches.get(watchKey(entry.prUrl, entry.to)) === entry
 const watchesForPr = (prUrl: string): WatchEntry[] => [...watches.values()].filter(e => prKey(e.prUrl) === prKey(prUrl))
 /** The auto-watches of other targets that `own` takes over once it hears reviews. */
-const replacedBy = (own: WatchEntry): WatchEntry[] => watchesForPr(own.prUrl).filter(e => e !== own && e.auto && !isCloseOnlyAuto(e))
+const replacedAutos = (own: WatchEntry): WatchEntry[] => watchesForPr(own.prUrl).filter(e => e !== own && e.auto && !isCloseOnlyAuto(e))
 
 const toldUnreadable = new WeakSet<WatchEntry>()
 // In-flight green claims stay out of WatchEntry so a sibling's persist() never writes an unlanded claim to disk.
@@ -339,7 +339,7 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed', at:
       if (!stands()) return false
       const { outcome, transient, changed } = await deliverToWatchThread(entry, undefined, note)
       owed = transient || changed
-      return outcome.ok || (!transient && 'drop')
+      return outcome.ok || (!transient && 'drop')   // a moved watch is owed in its new thread; one waiting on this in the old thread is not
     }, at, 'leave')   // one try a poll: the ask it closed may be telling the same thread
     owed ??= came === 'retry'
   }
@@ -605,8 +605,8 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
 
   /** A watch existingCheck will widen to hear reviews starts at the newest, read before it hears any, or where an auto-watch it replaces had read to. */
   const seedWidened = async (): Promise<void> => {
-    const unread = (own: WatchEntry): boolean => !opts.auto && !wakesOn(own, 'feedback') && !!wakeListFor(own)?.includes('feedback') && isUnseeded(own) && !replacedBy(own).length
-    for (let was: WatchEntry | undefined, own = watches.get(key); own && own !== was && unread(own); was = own, own = watches.get(key)) await seedFeedbackWatermarks(own)
+    const unread = (own: WatchEntry): boolean => !opts.auto && !wakesOn(own, 'feedback') && !!wakeListFor(own)?.includes('feedback') && isUnseeded(own) && !replacedAutos(own).length
+    for (let was: WatchEntry | undefined, own = watches.get(key); own && own !== was && unread(own); was = own, own = watches.get(key)) await seedFeedbackWatermarks(own)   // once each: a PR with no comments leaves it at zero
   }
   const early = await seedWidened().then(existingCheck)
   if (early) return early
@@ -684,7 +684,7 @@ async function fetchSeedIds(ref: PrRef): Promise<Pick<WatchEntry, 'lastReviewCom
 async function seedFeedbackWatermarks(entry: WatchEntry): Promise<void> {
   try {
     const ids = await fetchSeedIds(entry)
-    if (!hasWatch(entry)) return
+    if (!hasWatch(entry) || wakesOn(entry, 'feedback')) return   // widened by another call meanwhile: it has its place
     Object.assign(entry, { lastCheckedAt: nowDate().toISOString() }, ids)
     persist()
   } catch (err) {
@@ -719,7 +719,7 @@ function rewatchOwn(entry: WatchEntry, opts: { notifyGreen?: boolean; wakeList?:
   if (!entry.auto && !greens && !updatesWake) return `already watching ${entry.prUrl} (→ ${from})`
   const { logSuffix, textSuffix } = applyWatchUpdates(entry, opts)
   if (updatesWake && opts.wakeList!.includes('feedback')) {
-    for (const other of replacedBy(entry)) {
+    for (const other of replacedAutos(entry)) {
       if (addsFeedback && isUnseeded(entry)) {
         Object.assign(entry, {
           lastCheckedAt: other.lastCheckedAt, lastReviewCommentId: other.lastReviewCommentId,

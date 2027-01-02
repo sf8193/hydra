@@ -20,7 +20,7 @@ export const reopenedSince = (prUrl: string, at: number): boolean => at < (openA
 
 export const prEndedTold = (end: PrEnd): boolean => checkIdempotency(keyOf(end)).blocked
 
-/** Runs `tell` unless `to` has been told. Another caller telling it now is waited for, and its failure leaves this one to tell, or with `leave`, a later call. `at`: when GitHub was asked, so an older answer is known as one however long `tell` takes. `tell` says whether it landed, or `drop`. */
+/** Runs `tell` unless `to` has been told. Another caller telling it now is waited for, and its failure leaves this one to tell, or with `leave`, a later call; one it dropped, this one drops too. `at`: when GitHub was asked, so an older answer is known as one however long `tell` takes. `tell` says whether it landed, or `drop`. */
 export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean | 'drop'>, at = nowMs(), ifOtherFails: 'tell' | 'leave' = 'tell'): Promise<Telling> {
   const key = keyOf(end)
   let left: Telling | undefined
@@ -28,7 +28,7 @@ export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean | 
   if (prEndedTold(end)) return 'told'
   if (left || (end.how === 'closed' && reopenedSince(end.prUrl, at))) return left ?? 'retry'
   const ours = (): boolean => telling.get(key)?.done === done   // not once forgotten: a close since then is another
-  const run = tell().then((landed): Telling => { if (landed === true && ours()) registerIdempotency(key, '', TOLD_TTL_MS, 'completed', at); return landed === true ? 'told' : landed && ours() ? 'drop' : 'retry' }).finally(() => { if (ours()) telling.delete(key) })
+  const run = tell().then((landed): Telling => { if (landed === true && ours()) registerIdempotency(key, '', TOLD_TTL_MS, 'completed', at); return landed === true ? 'told' : landed === 'drop' && ours() ? 'drop' : 'retry' }).finally(() => { if (ours()) telling.delete(key) })
   const done = run.catch((): Telling => 'retry')
   telling.set(key, { since: at, done })
   return run

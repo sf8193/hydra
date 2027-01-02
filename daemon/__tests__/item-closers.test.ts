@@ -965,3 +965,20 @@ test('a watch that takes over an auto-watch leaves the ones asked for, and keeps
     expect(listWatches().map(w => [w.to, w.lastReviewCommentId])).toEqual([['t-kid', place], ['t-pm', 8]])
   }
 })
+
+// Guards: a comment never sent, when a second call to widen the watch read the newest after the first had set its place.
+test('two calls widening one watch at once leave it at the place the first one read', async () => {
+  const s = session('kid'), api = prWatchDeps.api, slow: Array<() => void> = []
+  ensureMergeCloseWatch(PR, s.sessionId, s.threadId)
+  let calls = 0
+  prWatchDeps.api = async e => {
+    if (!e.includes('/comments?')) return api(e)
+    if (++calls > 2) { await new Promise<void>(r => { slow.push(r) }); return [{ id: 12, created_at: '', updated_at: '' }] }
+    return [{ id: 9, created_at: '', updated_at: '' }]
+  }
+  const first = watchPr(PR, s.sessionId, s.threadId), second = watchPr(PR, s.sessionId, s.threadId)
+  await first
+  for (const go of slow) go()
+  await second
+  expect([slow.length, listWatches()[0]!.lastReviewCommentId, listWatches()[0]!.lastIssueCommentId]).toEqual([2, 9, 9])
+})

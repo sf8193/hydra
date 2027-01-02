@@ -41,7 +41,7 @@ export type DeliveryFacts = {
   needsTyping: boolean  // a live session of an engine that distrusts a mid-turn channel message: a trusted sender's message is typed into its pane
   working: boolean      // mid-turn right now
   holdFull: boolean     // this session's hold queue is at its bound
-  noHold: boolean       // its sender waits to hear that it was taken: it goes by the channel now, past any held message
+  noHold: boolean       // its sender waits to hear that it was taken: where it would be held, it goes by the channel now, untyped and past any held message
 }
 
 export function deliveryDecision(mode: TypedDeliveryMode, f: DeliveryFacts): DeliveryDecision {
