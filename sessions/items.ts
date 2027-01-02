@@ -131,11 +131,11 @@ export function moveGuestItems(from: SessionInfo, to: SessionInfo): void {
 const findAsk = (askId: string): { store: Store; item: ThreadItem; ask: OperatorAskMeta } | undefined =>
   allStores().flatMap(store => store.items.flatMap(item => { const ask = askOf(item); return ask?.askId === askId ? [{ store, item, ask }] : [] }))[0]
 
-export type OpenMergeAsk = MergeAskRef & { threadId: string }
-/** The open asks to merge a PR, in any thread or guest. `threadId`: the thread of the session that asked. */
-export const openMergeAsks = (): OpenMergeAsk[] => allStores().flatMap(({ threadId, items }) => items.flatMap(i => {
+export type OpenMergeAsk = MergeAskRef & { threadId: string; sessionId?: string }
+/** The open asks to merge a PR, in any thread or guest. `threadId`: the thread of the session that asked; `sessionId`: the guest that did. */
+export const openMergeAsks = (): OpenMergeAsk[] => allStores().flatMap(s => s.items.flatMap(i => {
   const ask = askOf(i)
-  return isOpen(i) && ask?.ask === 'merge' ? [{ askId: ask.askId, rev: i.rev, prUrl: ask.prUrl, threadId }] : []
+  return isOpen(i) && ask?.ask === 'merge' ? [{ askId: ask.askId, rev: i.rev, prUrl: ask.prUrl, ...placeOf(s) }] : []
 }))
 
 /**

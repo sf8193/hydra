@@ -23,7 +23,7 @@ beforeAll(async () => {
   spies.push(spyOn(gateway, 'react').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'isMentioned').mockImplementation((async () => true) as any))
   spies.push(setHydra({ operators: [OP], people: {}, channels: { [OPEN]: { requireMention: false } } }))
-  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((_to: string, m: any) => { if (m.type === 'notification') landed.push(m.content) }) as any))
+  spies.push(spyOn(transport, 'deliver').mockImplementation((async (_to: string, m: any) => { if (m.type === 'notification') landed.push(m.content); return { status: 'accepted', via: 'bridge-socket' } }) as any))
   ;(await import('../../app/router.js')).bindRouter()
 })
 afterAll(() => { for (const s of spies) s.mockRestore() })

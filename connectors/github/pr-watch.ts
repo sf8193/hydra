@@ -23,10 +23,11 @@ import {
 import { spelledBare, spelledTo } from '../../shared/target-kind.js'
 import { canonicalPr, parsePrUrl, prKey } from '../../shared/pr-url.js'
 import { emit } from '../../infra/event-bus.js'
-import { tellPrEndedOnce } from '../../infra/idempotency.js'
+import { openMergeAsks } from '../../sessions/items.js'
 import { isThreadAbove } from '../../sessions/lineage.js'
 import { fetchCommentsForGroup, type CommentLookup } from './pr-comments.js'
 import { recordMergedPr } from './merged-prs.js'
+import { forgetPrClosed, tellPrEndedOnce } from './pr-end.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 export {
@@ -109,7 +110,7 @@ export function reportGithubPost(sessionId: string, since: string, args: { done?
 const watchKey = (prUrl: string, to: string): string => `${prKey(prUrl)}\0${to}`
 const watches = new Map<string, WatchEntry>()
 const hasWatch = (entry: WatchEntry): boolean => watches.get(watchKey(entry.prUrl, entry.to)) === entry
-const watchesForPr = (prUrl: string): WatchEntry[] => [...watches.values()].filter(e => e.prUrl === prKey(prUrl))
+const watchesForPr = (prUrl: string): WatchEntry[] => [...watches.values()].filter(e => prKey(e.prUrl) === prKey(prUrl))
 
 const toldUnreadable = new WeakSet<WatchEntry>()
 // In-flight green claims stay out of WatchEntry so a sibling's persist() never writes an unlanded claim to disk.
@@ -190,7 +191,6 @@ export function parsePersistedWatches(raw: string): WatchEntry[] {
       Object.assign(entry, targetOf(owner.sessionId, owner.threadId))
     }
     delete entry.sessionId
-    entry.prUrl = prKey(entry.prUrl)
     kept.push(entry)
   }
   return kept
@@ -267,13 +267,13 @@ function retryWatchFailure(kind: DeliverFailure['kind']): boolean {
   }
 }
 
-/** Keyed, queued delivery to the watching session's live thread (reused by merged/closed and wake-on-green; no revive, no lowPriority). */
-async function deliverToWatchThread(entry: WatchEntry, eventKey: string, note: string): Promise<{ outcome: DeliverOutcome; transient: boolean; changed: boolean }> {
+/** Queued delivery to the watching session's live thread (reused by merged/closed and wake-on-green; no revive, no lowPriority). `eventKey`: absent where the caller keeps its own record of who was told (pr-end.ts). */
+async function deliverToWatchThread(entry: WatchEntry, eventKey: string | undefined, note: string): Promise<{ outcome: DeliverOutcome; transient: boolean; changed: boolean }> {
   const wasTracked = hasWatch(entry)
   const toBefore = entry.to
   const to = watchThreadTarget(entry)
   const outcome = await ports.deliver({ to }, note, {
-    initiator: 'pr-watch', source: 'pr-watch', idempotencyKey: `prwatch:${entry.prUrl}:${eventKey}:${to}`, queue: true,
+    initiator: 'pr-watch', source: 'pr-watch', ...(eventKey && { idempotencyKey: `prwatch:${prKey(entry.prUrl)}:${eventKey}:${to}` }), queue: true,
   })
   // Retry next poll under the same key (keeps `stuck` retryable, matching legacy exits 4-7).
   const transient = !outcome.ok && retryWatchFailure(outcome.failure.kind)
@@ -333,8 +333,8 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed'): Pr
     const note = `[PR Watch] ${entry.owner}/${entry.repo}#${entry.prNumber} was ${reason === 'merged' ? 'merged' : 'closed without merging'} (${entry.prUrl}), and is no longer watched. Clear any ask about it from your progress, then do what comes next.`
     let owed = false
     // Keyed by the thread it lands in: a specialist's watch names the specialist, the ask that closed names the thread.
-    await tellPrEndedOnce(entry.prUrl, reason, watchThreadTarget(entry), async () => {
-      const { outcome, transient, changed } = await deliverToWatchThread(entry, reason, note)
+    await tellPrEndedOnce({ prUrl: entry.prUrl, how: reason, to: watchThreadTarget(entry) }, async () => {
+      const { outcome, transient, changed } = await deliverToWatchThread(entry, undefined, note)
       owed = transient || changed
       return outcome.ok
     })
@@ -415,7 +415,7 @@ async function deliverPollToWatch(entry: WatchEntry, shared: SharedPrFetch, poll
   const allComments = [...reviewComments, ...issueComments]
   const content = formatFeedbackMessage(entry, { reviews, comments: allComments, ciChanged, checkResult: shared.checkResult, newConflict })
   // Scoped per target and content: two feedback watchers on one PR never collide on idempotency.
-  const key = `prwatch:${entry.prUrl}:${toBefore}:${createHash('sha256').update(content).digest('hex').slice(0, 32)}`
+  const key = `prwatch:${prKey(entry.prUrl)}:${toBefore}:${createHash('sha256').update(content).digest('hex').slice(0, 32)}`
   if (!stillFeedback()) return
   // Low priority: an engine where every delivery is a priced turn (Codex) may hold it for the next turn.
   const r = await ports.deliver({ to: toBefore, ...(entry.revive && { revive: true }) }, content, {
@@ -443,12 +443,12 @@ async function deliverPollToWatch(entry: WatchEntry, shared: SharedPrFetch, poll
   process.stderr.write(`daemon: pr-watch: delivered ${allComments.length} comment(s) + ${reviews.length} review(s) for ${entry.prUrl} → ${r.sessionName}${r.revived ? ' (revived)' : ''}\n`)
 }
 
-/** Poll one PR once on GitHub and fan out independently to every watcher in `group` so one watcher's failure or delay never affects another. */
+/** Poll one PR once on GitHub and fan out independently to every watcher in `group` so one watcher's failure or delay never affects another. With no watcher, only an open ask to merge it is polled for (`prUrl` is its prKey). */
 async function pollPrGroup(prUrl: string, group: WatchEntry[]): Promise<void> {
   const live = group.filter(hasWatch)
-  if (live.length === 0) return
+  const ref = live[0] ?? (openMergeAsks().some(a => a.prUrl === prUrl) ? parsePrUrl(prUrl) : null)
+  if (!ref) return
   const at = nowMs(), pollTime = new Date(at).toISOString()
-  const ref = live[0]
 
   let prData: GhPullRequest | null = null
   try {
@@ -469,7 +469,7 @@ async function pollPrGroup(prUrl: string, group: WatchEntry[]): Promise<void> {
   if (active.length === 0) return
   const feedbackEntries = active.filter(e => wakesOn(e, 'feedback'))
   const wantsChecks = feedbackEntries.length > 0 || active.some(e => !!e.notifyGreen || wakesOn(e, 'green'))
-  const shared = await fetchSharedFeedback(ref, feedbackEntries, wantsChecks, prData)
+  const shared = await fetchSharedFeedback({ ...ref, prUrl }, feedbackEntries, wantsChecks, prData)
 
   await Promise.allSettled(active.map(entry => deliverPollToWatch(entry, shared, pollTime).catch(err => {
     process.stderr.write(`daemon: pr-watch: poll failed for ${prUrl} → ${spelledBare(entry.to)}: ${err}\n`)
@@ -490,9 +490,8 @@ function dropWatch(entry: WatchEntry): void {
 function groupByPr(entries: Iterable<WatchEntry>): Map<string, WatchEntry[]> {
   const byPr = new Map<string, WatchEntry[]>()
   for (const entry of entries) {
-    const list = byPr.get(entry.prUrl)
-    if (list) list.push(entry)
-    else byPr.set(entry.prUrl, [entry])
+    const key = prKey(entry.prUrl)
+    byPr.set(key, [...byPr.get(key) ?? [], entry])
   }
   return byPr
 }
@@ -505,10 +504,13 @@ let polling = false
 
 // One cycle at a time: a delivery may revive its target, which can outlast the poll interval.
 async function pollAll(): Promise<void> {
-  if (watches.size === 0 || polling) return
+  if (polling) return
   polling = true
   try {
-    for (const [prUrl, group] of groupByPr(watches.values())) {
+    const groups = groupByPr(watches.values())
+    // An ask to merge ends with its PR, whether or not its session still watches it.
+    for (const { prUrl } of openMergeAsks()) if (!groups.has(prUrl)) groups.set(prUrl, [])
+    for (const [prUrl, group] of groups) {
       try {
         await pollPrGroup(prUrl, group)
       } catch (err) {
@@ -569,9 +571,9 @@ function endedAs(pr: GhPullRequest | null): 'merged' | 'closed' | undefined {
   return pr?.merged ? 'merged' : pr?.state === 'closed' ? 'closed' : undefined
 }
 
-async function startWatch(url: string, sessionId: string, threadId: string, opts: WatchOpts & { auto?: true }): Promise<{ started: boolean; text: string }> {
+async function startWatch(prUrl: string, sessionId: string, threadId: string, opts: WatchOpts & { auto?: true }): Promise<{ started: boolean; text: string }> {
   const wakeList = parseWakeOn(opts.wakeOn)
-  const prUrl = prKey(url), target = targetOf(sessionId, threadId)
+  const target = targetOf(sessionId, threadId)
   const key = watchKey(prUrl, target.to)
   const wantsFeedback = !wakeList || wakeList.includes('feedback')
 
@@ -581,7 +583,8 @@ async function startWatch(url: string, sessionId: string, threadId: string, opts
     // A link in a reply starts the full watch in place of one made only to hear the PR end (ensureMergeCloseWatch).
     if (own && !(opts.auto && isCloseOnlyAuto(own))) {
       if (opts.auto) return { started: false, text: `already watching ${prUrl} (→ ${targetName(own)})` }
-      return { started: false, text: rewatchOwn(own, { notifyGreen: opts.notifyGreen, wakeList }) }
+      // Made by a merge ask, not chosen: asked for by name, it becomes the watch it would have been.
+      return { started: false, text: rewatchOwn(own, { notifyGreen: opts.notifyGreen, wakeList: wakeList ?? (isCloseOnlyAuto(own) ? [...DEFAULT_WAKE_ON] : undefined) }) }
     }
     if (opts.auto) {
       // An explicit watch without 'feedback' (e.g. a parent's ['close']) does not block an auto-watch.
@@ -638,6 +641,7 @@ async function startWatch(url: string, sessionId: string, threadId: string, opts
     const prData = await fetchPr(parsed)
     const ended = endedAs(prData)
     if (ended) return { started: false, text: `not watching ${prUrl} — it is ${ended}` }
+    if (prData) forgetPrClosed(prUrl)
     const wantsChecks = wantsFeedback || !!opts.notifyGreen || (wakeList?.includes('green') ?? false)
     const [ids, checkResult] = await Promise.all([
       wantsFeedback ? fetchSeedIds(parsed) : Promise.resolve(null),
@@ -890,6 +894,7 @@ export function stopPrWatcher(): void {
 }
 
 export const _setPortsForTesting = (wired: PrWatchPorts): void => { ports = wired }
-export const _pollForTesting = (entry: WatchEntry): Promise<void> => pollPrGroup(entry.prUrl, [entry])
+export const _pollForTesting = (entry: WatchEntry): Promise<void> => pollPrGroup(prKey(entry.prUrl), [entry])
+export const _loadForTesting = (): void => loadPersisted()
 export const _pollAllForTesting = (): Promise<void> => pollAll()
 export function _setWatchForTesting(entry: WatchEntry): void { watches.set(watchKey(entry.prUrl, entry.to), entry) }

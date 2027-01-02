@@ -52,8 +52,8 @@ export type InboundMessage = {
 }
 
 /** What a gateway fetched again after an outage: messages handed on late, the older ones left past its per-conversation cap, and whether the gap was too long to fill. */
-/** What the inbound path did with a message: nothing to say, or it was a typed command that arrived late and was not run. */
-export type InboundOutcome = void | 'not-run'
+/** What the inbound path did with a message: nothing to say, it was a typed command that arrived late and was not run, or it went to the session of its thread, which `took` it or did not. */
+export type InboundOutcome = void | 'not-run' | { took: Promise<boolean> }
 
 /** `replayed`: delivered. `notRun`: typed commands that arrived late and were refused. `lost`: a replay that threw or timed out, its id already saved, so it is not retried. `overCap`: older messages left behind. `tooLong`: the gap was over the age bound. */
 export type LateReport = { replayed: number; notRun: number; lost: number; overCap: number; tooLong: boolean }
@@ -261,8 +261,8 @@ export type PageLink = {
   listen(fn: (event: PageEvent) => void): () => void
   /** The operator's user id. */
   operator(): string
-  /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event; `files` are waiting ones, by id (infra/web-files.ts). */
-  post(thread: string, text: string, key: string, sentFrom: SentFrom, files?: readonly string[], opts?: { command?: true; tapped?: true }): string
+  /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event; `tapped`: a button says it for them (InboundMessage.tapped), and is told whether the thread's session took it; `files` are waiting ones, by id (infra/web-files.ts). */
+  post(thread: string, text: string, key: string, sentFrom: SentFrom, files?: readonly string[], opts?: { command?: true; tapped?: (took: boolean) => void }): string
   /** The server hands over how it puts a chat together, so the gateway's history reads answer with the chat the page shows. */
   setChatReader(chat: (thread: string) => ChatResponse): void
   /** The board changed in a way only the page reads: it asks for it again. */

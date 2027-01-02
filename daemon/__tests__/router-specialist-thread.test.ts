@@ -27,13 +27,14 @@ const OP = '100000000000000001'
 const declared: { name: string; homePlace: boolean; extra?: string }[] = []
 const hydra = () => setHydra({ operators: [OP], channels: { [CHAN]: { requireMention: false } }, specialists: declared.map(d => `[specialists.${d.name}]\nworkdir = "/tmp"\nkickoff = "be the specialist"\nreachable_by = ["role:anyone"]\n${d.homePlace ? `home_place = "discord:${CHAN}"\n` : ''}${d.extra ?? ''}`).join('\n') || undefined })
 
-let onMessage: (msg: any) => Promise<void>
+let onMessage: (msg: any) => Promise<any>
 const spies: Array<{ mockRestore(): void }> = []
 const said: Array<{ threadId: string; text: string }> = []
 const landed: Array<{ to: string; content: string }> = []
 const spawns: any[][] = []
 const timers: Array<() => void> = []
 let failSpawn: string | undefined
+let refused = false
 let clock = 1_000_000
 let n = 0
 const sessions: string[] = []
@@ -47,7 +48,7 @@ beforeAll(async () => {
   spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'react').mockImplementation((async () => {}) as any))
   spies.push(setHydra({ operators: [OP], channels: { chan: { requireMention: false } } }))
-  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') landed.push({ to, content: m.content }) }) as any))
+  spies.push(spyOn(transport, 'deliver').mockImplementation((async (to: string, m: any) => { if (m.type === 'notification') landed.push({ to, content: m.content }); return refused ? { status: 'rejected', reason: 'gone' } : { status: 'accepted', via: 'bridge-socket' } }) as any))
   ;(await import('../../app/router.js')).bindRouter()
 })
 afterAll(() => { for (const s of spies) s.mockRestore() })
@@ -66,7 +67,7 @@ function occupy(threadId: string, o: { alive?: boolean; connected?: boolean; lis
 }
 
 beforeEach(() => {
-  landed.length = 0; said.length = 0; spawns.length = 0; timers.length = 0; failSpawn = undefined; clock = 1_000_000
+  landed.length = 0; said.length = 0; spawns.length = 0; timers.length = 0; failSpawn = undefined; refused = false; clock = 1_000_000
   reviveDeps.threadExists = async () => true
   _setDaemonStartedAtForTesting(0)
   specialistThreadDeps.now = () => clock
@@ -100,8 +101,8 @@ const specialist = (threadId: string, extra: Record<string, unknown> = {}) => {
   setSpecialistThread(name, threadId)
   return name
 }
-const say = (threadId: string, content = 'proceed with it', authorId = OP, tapped?: true) =>
-  onMessage({ id: `m${++n}`, channelId: threadId, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: threadId, attachments: [], createdAt: new Date(), ...(tapped && { tapped }) })
+const say = (threadId: string, content = 'proceed with it', authorId = OP, tapped?: true, createdAt = new Date()) =>
+  onMessage({ id: `m${++n}`, channelId: threadId, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: threadId, attachments: [], createdAt, ...(tapped && { tapped }) })
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)) }
 const toMain = () => landed.filter(l => l.to === 'main')
 
@@ -191,6 +192,29 @@ test('what a tap says for the operator ends the turn and is no reply, to a live 
     await say('st-plain-tap'); await settle()
     expect(replied).toHaveLength(1)
   } finally { off(); transport.bridges.delete(live.sessionId) }
+})
+
+// Guards: a message sent before a question was asked, and delivered after it, answering it: the event must carry when it was sent.
+test('a reply counts from when it was sent, to a live session or held for a specialist', async () => {
+  const at: number[] = [], off = on('operator:replied', e => { at.push(e.at) }, 'test')
+  const live = occupy('st-plain-sent', { listening: true })
+  transport.bridges.set(live.sessionId, { sessionId: live.sessionId, socket: { destroyed: false, write: () => true } } as any)
+  specialist('st-thread-sent')
+  try {
+    for (const thread of ['st-plain-sent', 'st-thread-sent']) { await say(thread, 'yes', OP, undefined, new Date(5_000)); await settle() }
+    expect(at).toEqual([5_000, 5_000])
+  } finally { off(); transport.bridges.delete(live.sessionId) }
+})
+
+// Guards: the router saying a session took a message its engine refused, which leaves a merge from Home told to nobody.
+test('a message to a session says whether it was taken; one held for a specialist is', async () => {
+  occupy('st-plain-took', { listening: true })
+  specialist('st-thread-took')
+  const took = async (thread: string) => await (await say(thread))?.took
+  expect([await took('st-plain-took'), await took('st-thread-took')]).toEqual([true, true])
+  await settle()
+  refused = true
+  expect(await took('st-plain-took')).toBe(false)
 })
 
 test('golden: an ordinary session thread is unchanged. Occupied goes to its session; vacant still goes to main, nothing started', async () => {

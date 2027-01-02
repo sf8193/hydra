@@ -127,7 +127,7 @@ describe('recording progress changes', () => {
     const a = makeSession('alpha', 'alpha')
     applyProgress(a, { in_flight: 'ready', next: 'Merge it?', needs_you: [], holder: 'you' })
     setSystemTime(NOW + 60_000)
-    markOperatorWrote(a, Date.now(), 'm1')
+    markOperatorWrote(a, Date.now(), { id: 'm1', sentAt: Date.now() })
     applyProgress(a, { in_flight: 'merging', next: 'Watch', needs_you: [], holder: 'me' })
     const thread = {} as ThreadMetadata
     keepEndedProgress([], thread, a, Date.now())

@@ -11,7 +11,7 @@ type WatchLine = { prUrl: string; title?: string; prNumber: number; lastCheckSta
 
 const prIdentity = (url: string): string | null => {
   const m = url.match(/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/)
-  return m ? `pr:${m[1]}/${m[2]}#${m[3]}` : null
+  return m ? `pr:${m[1]}/${m[2]}#${m[3]}`.toLowerCase() : null
 }
 
 const hostOf = (link: string): string => { try { return new URL(link).hostname.replace(/^www\./, '') } catch { return 'link' } }

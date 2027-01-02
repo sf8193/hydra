@@ -37,7 +37,7 @@ beforeAll(async () => {
   spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'react').mockImplementation((async (_c: string, _m: string, e: string) => { reacted.push(e) }) as any))
   spies.push(setHydra({ operators: [OP], channels: { [CHAN]: { requireMention: false } } }))
-  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') landed.push({ to, content: m.content }) }) as any))
+  spies.push(spyOn(transport, 'deliver').mockImplementation((async (to: string, m: any) => { if (m.type === 'notification') landed.push({ to, content: m.content }); return { status: 'accepted', via: 'bridge-socket' } }) as any))
   __test!.setLifecycle({
     doSpawnSession: (async () => { const sid = `rh-critic-${++n}`; spawned.push(sid); registry.set(sid, { ...owner, sessionId: sid, tmuxName: sid, sessionType: 'thread_guest' } as SessionInfo); return { name: sid, sessionId: sid, threadId: THREAD, url: '' } }) as any,
     killSession: (async (info: SessionInfo) => { registry.delete(info.sessionId) }) as any,

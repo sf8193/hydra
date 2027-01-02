@@ -98,12 +98,12 @@ const PR_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/
  */
 export function prMentions(text: string, knownUrls: readonly string[]): { text: string; url?: string }[] {
   // One entry per PR: a PR both watched and a deliverable is still one match.
-  const known = [...new Map(knownUrls.flatMap(u => { const m = PR_URL.exec(u); return m ? [[m[0], { owner: m[1], repo: m[2], n: m[3], url: m[0] }] as const] : [] })).values()]
+  const known = [...new Map(knownUrls.flatMap(u => { const m = PR_URL.exec(u); return m ? [[m[0].toLowerCase(), { owner: m[1]!.toLowerCase(), repo: m[2]!.toLowerCase(), n: m[3], url: m[0] }] as const] : [] })).values()]
   const out: { text: string; url?: string }[] = []
   let at = 0
   for (const m of text.matchAll(/(?:\b([\w.-]+)\/)?(?:\b([\w.-]+))?#(\d+)\b/g)) {
     const [whole, owner, repo, n] = m
-    const hits = known.filter(k => k.n === n && (!repo || k.repo === repo) && (!owner || k.owner === owner))
+    const hits = known.filter(k => k.n === n && (!repo || k.repo === repo.toLowerCase()) && (!owner || k.owner === owner.toLowerCase()))
     if (hits.length !== 1) continue
     if (m.index > at) out.push({ text: text.slice(at, m.index) })
     out.push({ text: whole, url: hits[0]!.url })

@@ -57,7 +57,7 @@ afterEach(() => { _resetCatchUpLogs(); for (const l of listeners.splice(0)) l.st
 async function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'op-app-post-'))
   dirs.push(dir)
-  const sent: { to: string; msg: string; fromOperator?: boolean }[] = []
+  const sent: { to: string; msg: string; fromOperator?: boolean; toldAt?: number }[] = []
   const logs: string[] = []
   const alerts: string[] = []
   const slack: { history: Record<string, RawMessage[]>; replies: RawMessage[]; down: boolean } = { history: {}, replies: [], down: false }
@@ -73,7 +73,7 @@ async function setup() {
   const now = () => NOW_S * 1000
   const w = new ConversationTable({
     now, file: join(dir, 'w.json'), filesDir: join(dir, 'files'), log: l => logs.push(l), alert: t => { alerts.push(t) }, config: () => listener?.view() ?? view(TOML),
-    deliver: async (t, msg, _key, fromOperator): Promise<DeliverOutcome> => { if (slack.down) return refused('down'); sent.push({ to: t.to, msg, fromOperator }); return LANDED },
+    deliver: async (t, msg, _key, fromOperator, toldAt): Promise<DeliverOutcome> => { if (slack.down) return refused('down'); sent.push({ to: t.to, msg, fromOperator, toldAt }); return LANDED },
   })
   let message: (e: RawEvent) => void = () => {}
   let wire: (e: RawEvent, via: 'bot' | 'user' | 'unknown') => void = () => {}
@@ -123,6 +123,8 @@ describe.each(PLACES)('live: $name', p => {
     const t = await setup(); open(t, p)
     await t.live({ user: 'UOP', ...p.raw, ...shape })
     expect(t.sent.map(s => [s.to, s.fromOperator])).toEqual([[p.to, true]])
+    // Only a tag or the bot's own DM is written to the app, and so answers the questions asked before it was sent; the rest is overheard.
+    expect(t.sent[0].toldAt).toBe(p.kind === 'mention' || p.raw.channel === BOT_DM ? Math.floor(parseFloat(at(1)) * 1000) : undefined)
     expect(t.sent[0].msg).toContain(`[${p.kind} `)
     expect(t.sent[0].msg).toContain('operator=true')
   })

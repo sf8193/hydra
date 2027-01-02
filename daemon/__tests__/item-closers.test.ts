@@ -5,14 +5,22 @@ import { markOperatorTapped, markOperatorDismissed, markOperatorWrote, markUserM
 import { actRequest } from '../../app/web-act.js'
 import { mergeAct, prState, type MergeDeps } from '../../app/web-merge.js'
 import { isMergedPr, listRecentMergedPrs, recordMergedPr, _resetMergedPrsForTesting } from '../../connectors/github/merged-prs.js'
-import { autoWatch, ensureMergeCloseWatch, listWatches, prWatchDeps, unwatchPr, watchPr, _pollAllForTesting, _setPortsForTesting } from '../../connectors/github/pr-watch.js'
+import { autoWatch, ensureMergeCloseWatch, listWatches, prWatchDeps, unwatchPr, watchPr, _loadForTesting, _pollAllForTesting, _setPortsForTesting } from '../../connectors/github/pr-watch.js'
 import { emit, on, type EventMap } from '../../infra/event-bus.js'
-import { checkIdempotency, clearIdempotency, listIdempotencyEntries, registerIdempotency } from '../../infra/idempotency.js'
+import { clearIdempotency, listIdempotencyEntries } from '../../infra/idempotency.js'
 import { applySessionItems, dismissItems, moveItems, stampMergeSha } from '../../sessions/items.js'
 import { registry, sessionItemsOf, threadRegistry, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
 import { removeSpecialist, setSpecialist } from '../../sessions/specialists.js'
 import { isPushedSince } from '../../shared/items.js'
-import type { DeliverOutcome } from '../../app/targets.js'
+import { deliverToTarget, type DeliverOutcome } from '../../app/targets.js'
+import { bindSlackDelivery, deliverForSlack } from '../../connectors/slack/runtime.js'
+import * as targets from '../../app/targets.js'
+import './arm-gate.js'
+import { STATE_DIR } from '../../infra/config.js'
+import { rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+
+bindSlackDelivery(targets)
 
 const NOW = 1_800_000_000_000
 const PR = 'https://github.com/o/r/pull/42'
@@ -56,7 +64,7 @@ const deliver = async ({ to }: { to: string }): Promise<DeliverOutcome> => {
 
 const webDeps = (over: Partial<MergeDeps> = {}): MergeDeps => ({
   board: async () => ({ merges: [{ thread: 't-kid', need: 'kid-need', url: PR, words: '' }] }) as never,
-  say: async thread => { told.push(thread) },
+  say: async thread => { told.push(thread); return true },
   gql: async q => {
     if (q.startsWith('mutation')) { pr = { ...pr, state: 'closed', merged: true }; return { data: {} } }
     return { data: { repository: { viewerDefaultMergeMethod: 'SQUASH', pullRequest: { id: 'P', title: 'Fix', body: '', state: pr.merged ? 'MERGED' : 'OPEN', isDraft: false, mergeable: 'MERGEABLE', headRefOid: 'aaa', baseRefName: 'main', additions: 1, deletions: 1, changedFiles: 1, reviewThreads: { nodes: [] }, commits: { nodes: [] } } } } }
@@ -72,7 +80,7 @@ beforeEach(() => {
   pr = { state: 'open', title: 'Fix', head: { sha: 'aaa' } }
   prWatchDeps.api = async endpoint => endpoint.endsWith('pulls/42') ? pr : endpoint.includes('check-runs') ? { check_runs: [] } : endpoint.endsWith('/status') ? { statuses: [] } : []
   _setPortsForTesting({ deliver, onWatchRemoved: () => {} })
-  bindItemClosers({ deliver, readHead: () => new Promise((resolve, reject) => heads.push({ resolve: (sha, at = NOW) => resolve({ sha, at }), fail: () => reject(new Error('down')) })) })
+  bindItemClosers({ deliver, readHead: () => new Promise((resolve, reject) => heads.push({ resolve: (sha, at = NOW) => resolve({ sha, at, title: 'Fix', state: pr.merged ? 'MERGED' : pr.state === 'closed' ? 'CLOSED' : 'OPEN' }), fail: () => reject(new Error('down')) })) })
   offs = [on('pr:observed', e => { observed.push(e) }, 'test'), on('operator:replied', e => { replied.push(e) }, 'test'), on('items:closed', e => { ended.push(e.items.map(i => i.key)) }, 'test')]
 })
 afterEach(() => { _unbindItemClosersForTesting(); for (const off of offs) off(); prWatchDeps.api = realApi; clear(); setSystemTime() })
@@ -109,14 +117,12 @@ test('a specialist is told once, though its watch names it and its ask names its
     expect(listWatches().map(w => w.to)).toEqual(['ops'])
     await _pollAllForTesting()
     expect([told, listWatches()]).toEqual([['t-kid'], []])
-    expect(await notifyPrEndedOnce({ prUrl: 'https://github.com/O/R/pull/42/files', how: 'merged', ownerThreadId: 't-kid' })).toBe(false)
+    expect(await notifyPrEndedOnce({ prUrl: 'https://github.com/O/R/pull/42/files', how: 'merged', to: 't-kid' })).toBe(false)
   } finally { removeSpecialist('ops') }
 })
 
 test('a PR closed, opened again and closed again is told both times', async () => {
   const s = session('kid')
-  // As app/targets.ts deliverVia: a key that landed is not delivered again. The ask's own notice has none, so it is made to fail.
-  _setPortsForTesting({ deliver: async (t, _text, o) => { if (checkIdempotency(o.idempotencyKey!).blocked) return landed(t.to); registerIdempotency(o.idempotencyKey!, '', 60_000, 'completed'); return deliver(t) }, onWatchRemoved: () => {} })
   for (let n = 1; n <= 2; n++) {
     pr = { ...pr, state: 'open' }
     say(s, merge)
@@ -164,7 +170,7 @@ test('one watch for a thread and a PR, however its address is spelled: one poll,
   autoWatch(s.sessionId, spelled)
   while (listWatches()[0]!.wakeOn) await Bun.sleep(1)
   await watchPr(`${spelled}/files`, s.sessionId, s.threadId, { wakeOn: ['close'] })
-  expect(listWatches().map(w => [w.to, w.wakeOn, w.prUrl])).toEqual([['t-kid', ['close'], PR]])
+  expect(listWatches().map(w => [w.to, w.wakeOn, w.prUrl])).toEqual([['t-kid', ['close'], spelled]])
   unwatchPr(PR)
   expect(listWatches()).toEqual([])
   for (const [name, url] of [['kid', PR], ['pm', spelled], ['peer', PR]] as const) await watchPr(url, session(name).sessionId, `t-${name}`, { wakeOn: ['close'] })
@@ -192,7 +198,7 @@ test('when Home could not tell the asker, hydra does, once, and its parent is st
   say(kid, merge)
   ensureMergeCloseWatch(PR, pm.sessionId, pm.threadId)
   let fail!: () => void
-  const merging = tap({ askId: ask(kid).askId }, webDeps({ say: () => new Promise((_, reject) => { fail = () => reject(new Error('gone')) }) }))
+  const merging = tap({ askId: ask(kid).askId }, webDeps({ say: () => new Promise<boolean>((_, reject) => { fail = () => reject(new Error('gone')) }) }))
   while (!fail) await settle()
   const poll = _pollAllForTesting()
   await settle()
@@ -263,12 +269,14 @@ test('the operator\'s message answers the questions of the session it reached, a
   say(host, { ...question, key: 'Later' })
   markOperatorDismissed(host, NOW); markOperatorTapped(host, NOW)
   expect([replied, lives(host)]).toEqual([[], ['open', 'open', 'open', 'open']])
-  markUserMessaged(host, true, NOW, 'm0', true)   // what Merge says for the operator
+  markUserMessaged(host, true, NOW, { id: 'm0', createdAt: new Date(NOW), tapped: true })   // what Merge says for the operator
   expect([replied, lives(host)]).toEqual([[], ['open', 'open', 'open', 'open']])
-  markUserMessaged(host, true, NOW, 'm1')
+  markUserMessaged(host, true, NOW + 20, { id: 'm1', createdAt: new Date(NOW) })   // held: it lands after 'Later' was asked
   expect(replied).toEqual([{ sessionId: 's-host', threadId: 't-host', messageId: 'm1', at: NOW }])
   expect([lives(host), lives(guest)]).toEqual([['answered', 'open', 'open', 'open'], ['open']])
-  markOperatorWrote(guest, NOW)
+  markOperatorWrote(guest, NOW)   // overheard: no words to it
+  expect(lives(guest)).toEqual(['open'])
+  markOperatorWrote(guest, NOW, { sentAt: NOW })
   expect([lives(host), lives(guest)]).toEqual([['answered', 'open', 'open', 'open'], ['answered']])
 })
 
@@ -312,4 +320,142 @@ test('a PR merged elsewhere after a later push is seen at the head that merged, 
   pr = { ...pr, state: 'closed', merged: true }
   await mergeAct('t-kid', { kind: 'merge', need: '', askId: ask(kid).askId, sha: 'old', base: 'main', url: PR, failed: false, open: 0 }, webDeps())
   expect(observed.map(o => o.sha)).toEqual(['aaa'])
+})
+
+// Guards: a PR told closed, reopened and watched again, then closed before any poll saw it open, ending its watch untold.
+test('a watch that starts on a reopened PR hears its next close', async () => {
+  const s = session('kid')
+  for (let n = 1; n <= 2; n++) {
+    pr = { ...pr, state: 'open' }
+    await watchPr(PR, s.sessionId, s.threadId)
+    pr = { ...pr, state: 'closed' }
+    await _pollAllForTesting()
+    expect([told.length, listWatches()]).toEqual([n, []])
+  }
+})
+
+// Guards: watch_pr after a merge ask answering "already watching" and leaving a watch that hears no review.
+test('watch_pr widens the watch a merge ask made to the default one, from the newest comment on; one chosen close-only stays', async () => {
+  const s = session('kid'), pm = session('pm'), api = prWatchDeps.api
+  prWatchDeps.api = async e => e.includes('/comments?') ? [{ id: 9, created_at: '', updated_at: '' }] : api(e)
+  say(s, merge)
+  expect(await watchPr(PR, s.sessionId, s.threadId)).toContain('already watching')
+  expect(listWatches()).toMatchObject([{ lastReviewCommentId: 9, lastIssueCommentId: 9 }])
+  expect(listWatches().map(w => [w.wakeOn, w.auto])).toEqual([[undefined, undefined]])
+  await watchPr(PR, pm.sessionId, pm.threadId, { wakeOn: ['close'] })
+  await watchPr(PR, pm.sessionId, pm.threadId)
+  expect(listWatches().find(w => w.to === 't-pm')!.wakeOn).toEqual(['close'])
+})
+
+// Guards: a merge ask left open for ever, its asker never told, because its session stopped watching the PR.
+test('an open merge ask is polled for with no watch on its PR', async () => {
+  const s = session('kid')
+  say(s, merge)
+  unwatchPr(PR)
+  pr = { ...pr, head: { sha: 'bbb' } }
+  await _pollAllForTesting()
+  expect(ask(s)).toMatchObject({ headSha: 'bbb' })
+  pr = { ...pr, state: 'closed', merged: true }
+  await _pollAllForTesting()
+  expect([told, lives(s)]).toEqual([['t-kid'], ['merged']])
+  observed = []
+  await _pollAllForTesting()
+  expect(observed).toEqual([])
+})
+
+// Guards: an ask for a PR its session was told is closed ending with no word.
+test('asked again while the PR is still closed, the ask ends at once and its session is told again', async () => {
+  const s = session('kid')
+  pr = { ...pr, state: 'closed' }
+  for (let n = 1; n <= 2; n++) {
+    say(s, merge)
+    heads.at(-1)!.resolve('aaa')
+    await settle()
+    expect([told.length, lives(s)]).toEqual([n, ['pr_closed']])
+  }
+})
+
+// Guards: one failed read of the head leaving "(pushed since)" off for the life of the ask.
+test('an ask whose own read of the head failed covers the one the next poll sees', async () => {
+  const s = session('kid')
+  say(s, merge)
+  heads[0]!.fail()
+  await settle()
+  await _pollAllForTesting()
+  expect(ask(s)).toMatchObject({ askedSha: 'aaa', headSha: 'aaa' })
+  setSystemTime(NOW + 10)
+  pr = { ...pr, head: { sha: 'bbb' } }
+  await _pollAllForTesting()
+  expect([ask(s), isPushedSince(sessionItemsOf(s)[0]!)]).toMatchObject([{ askedSha: 'aaa', headSha: 'bbb' }, true])
+})
+
+// Guards: the end of a guest's ask told to its host's session, or the host's own telling standing for the guest's.
+test('a guest is told of its own ask, and its host only of the host\'s, from the poll and from Home', async () => {
+  const host = session('host'), guest = session('critic', { sessionType: 'thread_guest', threadId: 't-host' })
+  say(guest, merge)
+  expect(listWatches()).toEqual([])
+  await tap({ askId: ask(guest).askId })
+  expect([told, lives(guest)]).toEqual([['s-critic'], ['merged']])
+  clear(); told = []
+  for (const s of [host, guest]) registry.set(s.sessionId, s)
+  threadRegistry.threads.set('t-host', { threadId: 't-host', sessionHistory: [] } as unknown as ThreadMetadata); registry.setThread('t-host', 's-host')
+  delete guest.guestItems
+  say(host, merge); say(guest, merge)
+  pr = { ...pr, state: 'closed', merged: false }
+  await _pollAllForTesting()
+  expect(told.sort()).toEqual(['s-critic', 't-host'])
+})
+
+// Guards: the daemon's own delivery reading a guest's session id as a thread, which nothing is in.
+test('hydra\'s own notice reaches a guest by its session', async () => {
+  const got: string[] = []
+  session('critic', { sessionType: 'thread_guest', threadId: 't-host', adapter: { liveness: () => 'alive', isConnected: () => true, deliver: async (s: SessionInfo) => { got.push(s.sessionId); return { status: 'accepted', via: 'bridge-socket' } } } as never })
+  expect(await deliverToTarget({ to: 's-critic' }, 'x', { initiator: 'test' })).toMatchObject({ ok: false })
+  _unbindItemClosersForTesting()
+  expect(await notifyPrEndedOnce({ prUrl: PR, how: 'merged', to: 's-critic' })).toBe(true)
+  expect(got).toEqual(['s-critic'])
+})
+
+// Guards: a merge from Home recorded as told when its message was posted and no session took it.
+test('when the asker\'s session did not take what Home said, hydra tells it, or its watch does later', async () => {
+  const s = session('kid')
+  say(s, merge)
+  refuse = 2   // what closed the ask, and Home after it
+  expect(await tap({ askId: ask(s).askId }, webDeps({ say: async () => false }))).toBe('Merged, but the session was not told: it did not take the message')
+  expect(told).toEqual([])
+  await _pollAllForTesting()
+  expect([told, listWatches()]).toEqual([['t-kid'], []])
+})
+
+// Guards: the told record kept for less than the week a PR's other watchers and asks can take to see its end.
+test('who was told is remembered for 7 days', async () => {
+  const end = { prUrl: PR, how: 'merged', to: 't-kid' } as const, day = 24 * 60 * 60_000
+  expect(await notifyPrEndedOnce(end)).toBe(true)
+  setSystemTime(NOW + 7 * day - 1)
+  expect(await notifyPrEndedOnce(end)).toBe(false)
+  setSystemTime(NOW + 7 * day + 1)
+  expect(await notifyPrEndedOnce(end)).toBe(true)
+})
+
+// Guards: two spellings of a PR on disk loading as two watches, or a watch losing the address as it was written.
+test('watches saved under two spellings of one PR load as one, its address as written', () => {
+  const file = join(STATE_DIR, 'pr-watches.json'), cased = 'https://github.com/Org/MyRepo/pull/42'
+  const saved = (prUrl: string) => ({ prUrl, owner: 'Org', repo: 'MyRepo', prNumber: 42, to: 't-kid', threadId: 't-kid', createdAt: 1 })
+  writeFileSync(file, JSON.stringify([saved(cased.toLowerCase()), saved(cased)]))
+  try { _loadForTesting() } finally { rmSync(file) }
+  expect(listWatches().map(w => w.prUrl)).toEqual([cased])
+  unwatchPr(cased.toLowerCase())
+  expect(listWatches()).toEqual([])
+})
+
+// Guards: a Slack message the session only overheard closing its questions, or one to it counting from when it landed.
+test('what the operator writes in Slack answers only when it was to the session, and what it had asked by then', async () => {
+  const s = session('kid', { threadId: '1234567890', adapter: { liveness: () => 'alive', isConnected: () => true, deliver: async () => ({ status: 'accepted', via: 'bridge-socket' }) } as never })
+  say(s, question)
+  setSystemTime(NOW + 10)
+  say(s, { ...question, key: 'Later' })
+  expect(await deliverForSlack({ to: '1234567890' }, 'to a colleague', 'k1', true)).toMatchObject({ ok: true })
+  expect([lives(s), s.lastOperatorMessageAt]).toEqual([['open', 'open'], NOW + 10])
+  await deliverForSlack({ to: '1234567890' }, 'to the app', 'k2', true, NOW + 5)
+  expect(lives(s)).toEqual(['answered', 'open'])
 })

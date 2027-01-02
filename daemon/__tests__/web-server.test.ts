@@ -317,6 +317,26 @@ test('what a tap tells the session goes once for two devices, and a tap it could
   expect(heard).toEqual([['Merged', 'phone', true]])   // and not as the operator's own words, which would answer its open questions
 })
 
+// Guards: a merge from Home counted as told because it was posted, when no session took it.
+test('what a tap says reports whether the session took it, not that it was posted', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const told: boolean[] = []
+  const sends = webSends(web.page, {
+    sentFile: join(mkdtempSync(join(tmpdir(), 'web-sends-')), 'sent.json'),
+    board: async () => { throw new Error('not asked') },
+    takes: () => true, settled: () => true, conversationOf: () => undefined, lastIn: () => undefined, revive: async () => undefined,
+    act: async (to, act, _user, { say }) => { told.push(await say(to, (act as { id: string }).id, 'Merged')); return undefined },
+  })
+  const outcomes = [{ took: Promise.resolve(true) }, { took: Promise.resolve(false) }, undefined]
+  for (const [i, outcome] of outcomes.entries()) {
+    web.onMessage(async () => outcome)
+    await sends.act(thread, `k${i}`, { kind: 'answer', id: `q${i}`, choice: 'a' }, 'phone')
+  }
+  web.onMessage(async () => { throw new Error('down') })
+  await sends.act(thread, 'k3', { kind: 'answer', id: 'q3', choice: 'a' }, 'phone')
+  expect(told).toEqual([true, false, false, false])
+})
+
 test('the page hears its key back, deletes, and that main got a message', async () => {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   web.onMessage(async () => {})

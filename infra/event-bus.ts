@@ -43,7 +43,7 @@ export interface EventMap {
   'items:closed': { threadId: string; sessionId?: string; items: ThreadItem[] }
   // What GitHub said of a PR: its head while open, or that it ended. `at`: when it was asked, ms.
   'pr:observed': { prUrl: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; sha?: string; title?: string; at: number }
-  // The operator's own message reached a session (infra/home-status.ts markOperatorWrote): not Done, nor what a tap says for them (a decision card, Merge).
+  // The operator's own message to a session reached it (infra/home-status.ts markOperatorWrote): not Done, nor what a tap says for them (a decision card, Merge), nor one it overheard. `at`: when it was sent, ms.
   'operator:replied': { sessionId: string; threadId: string; messageId?: string; at: number }
   // A session was woken by an inbound message while waiting (sessions/message-tally.ts).
   'session:woken': { sessionId: string; wokenAt: number }

@@ -895,7 +895,7 @@ export class ThreadRegistry {
 export const threadRegistry = new ThreadRegistry()
 export const ownerHoldsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): readonly Hold[] | undefined => info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)?.holds  // thread_guest shares a host thread and never owns or inherits its holds
 export const ownerWaitsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): readonly Wait[] | undefined => info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)?.waits  // likewise: a guest never owns its host thread's waits
-export const ownerItemsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): readonly ThreadItem[] | undefined => info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)?.items  // likewise
+const ownerItemsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): readonly ThreadItem[] | undefined => info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)?.items  // likewise
 export const sessionItemsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId' | 'guestItems'>): readonly ThreadItem[] => (info.sessionType === 'thread_guest' ? info.guestItems : ownerItemsOf(info)) ?? []  // the session's own items: a guest's are on its record, an owner's on its thread
 /** The one writer of a death (markRevived is its undoing): `deadAt` on the record and `endedAt` on its history entry, together, with how it ended (`ended`, said at every call; null for a kept-record end nobody classified, which records none). Keeps the first stamp. Returns true on the alive -> dead transition. */
 export function markDead(info: SessionInfo, ended: SessionEnd | null, at = nowMs()): boolean {

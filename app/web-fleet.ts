@@ -20,6 +20,7 @@ import { nowDate, nowMs } from '../shared/clock.js'
 import { nextSlot } from '../shared/cron-local.js'
 import { DAY_MS, dayOf, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
 import { needsOf, turnsUnder } from '../shared/home-board.js'
+import { prKey } from '../shared/pr-url.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
 import { oneLine } from '../shared/untrusted-text.js'
 import { lanesOf, MAIN_EMOJI, type FleetResponse, type SinceChange, type SinceResponse, type Watching } from '../shared/web-fleet.js'
@@ -93,9 +94,9 @@ export function fleetNow(): FleetResponse {
   const prs = new Map<string, FleetResponse['prs'][number]>()
   for (const w of listWatches()) {
     // A watch that only waits for the close never learns the checks.
-    const known = prs.get(w.prUrl)
+    const known = prs.get(prKey(w.prUrl))
     const by = [...new Map([...known?.by ?? [], ...watchers(w)].map(s => [s.name, s])).values()]
-    prs.set(w.prUrl, { number: w.prNumber, repo: w.repo, ...(w.title && { title: w.title }), url: w.prUrl, check: w.lastCheckStatus === 'unknown' ? known?.check ?? 'unknown' : w.lastCheckStatus, by })
+    prs.set(prKey(w.prUrl), { number: w.prNumber, repo: w.repo, ...(w.title && { title: w.title }), url: w.prUrl, check: w.lastCheckStatus === 'unknown' ? known?.check ?? 'unknown' : w.lastCheckStatus, by })
   }
   const coming = clockJobs(STATE_DIR, currentHydraConfig())
     .flatMap(j => { const next = j.paused ? undefined : nextSlot(j.schedule, nowDate(), j.timezone); return next ? [{ name: j.name, at: next.at.getTime() }] : [] })

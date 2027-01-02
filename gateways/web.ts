@@ -187,8 +187,8 @@ export class WebGateway implements ChatGateway {
       void this.handlers.message!({
         id, channelId: thread, authorId: operator, authorUsername: operator, content: text, isDM: true, isThread, isBot: false, byHand: true,
         parentChannelId: isThread ? dmId(operator) : null, hasExistingThread: false, existingThreadId: null, referenceMessageId: null,
-        effectiveThreadId: isThread ? thread : null, attachments: attached.map((f, i) => ({ id: String(i), name: f.name, contentType: f.type, size: f.size, url: '' })), createdAt: at, sentFrom, ...(tapped && { tapped }),
-      }).catch(err => process.stderr.write(`web gateway: message ${id} in ${thread} was not delivered: ${err}\n`))
+        effectiveThreadId: isThread ? thread : null, attachments: attached.map((f, i) => ({ id: String(i), name: f.name, contentType: f.type, size: f.size, url: '' })), createdAt: at, sentFrom, ...(tapped && { tapped: true }),
+      }).then(out => typeof out === 'object' && out.took).catch(err => { process.stderr.write(`web gateway: message ${id} in ${thread} was not delivered: ${err}\n`); return false }).then(took => tapped?.(took))
       this.hear({ type: 'message', thread, message: { id, at: at.toISOString(), from: { who: 'operator' }, text, files: attached.map(f => f.name), ...(command && { command }) }, key })
       return id
     },

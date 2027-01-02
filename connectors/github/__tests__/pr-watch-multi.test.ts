@@ -12,7 +12,7 @@ import { advanceSince, earliestSince } from '../pr-feedback.js'
 import { handleUnwatchIntercept } from '../../../app/commands/watch.js'
 import type { DeliverOutcome } from '../../../app/targets.js'
 import { registry } from '../../../sessions/registry.js'
-import { clearIdempotency, prEndedKey } from '../../../infra/idempotency.js'
+import { clearIdempotency, listIdempotencyEntries } from '../../../infra/idempotency.js'
 import { STATE_DIR, gateway } from '../../../infra/config.js'
 
 process.stderr.write = (() => true) as any
@@ -61,7 +61,7 @@ beforeEach(() => {
 
 afterEach(() => {
   unwatchPr(URL)
-  for (const th of ['th-parent', 'th-builder', 'th-board']) clearIdempotency(prEndedKey(URL, 'merged', th))   // each test merges the PR anew
+  for (const e of listIdempotencyEntries()) clearIdempotency(e.key)   // each test merges the PR anew
   Object.assign(prWatchDeps, { api: real.api })
   Object.assign(gateway as any, { send: real.send, pin: real.pin, unpin: real.unpin })
   for (const id of ['s-parent', 's-builder', 's-board']) registry.delete(id)

@@ -1299,10 +1299,6 @@
       "infra_util"
     ],
     [
-      "connectors_github_pr-watch",
-      "infra_idempotency"
-    ],
-    [
       "app_dashboard",
       "infra_config"
     ],

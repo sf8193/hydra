@@ -28,7 +28,7 @@ beforeAll(async () => {
   spies.push(spyOn(gateway, 'react').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: false, isDM: false, parentId: null })) as any))
   spies.push(setHydra({ operators: [OP], channels: { [CHAN]: { requireMention: false } } }))
-  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') delivered.push({ to, chat_id: m.meta.chat_id, bot_tagged: m.meta.bot_tagged }) }) as any))
+  spies.push(spyOn(transport, 'deliver').mockImplementation((async (to: string, m: any) => { if (m.type === 'notification') delivered.push({ to, chat_id: m.meta.chat_id, bot_tagged: m.meta.bot_tagged }); return { status: 'accepted', via: 'bridge-socket' } }) as any))
   ;(await import('../../app/router.js')).bindRouter()
   const info = { sessionId: 'acorn-id', tmuxName: 'acorn', topic: 't', threadId: HOME, createdAt: Date.now(), lastActive: Date.now(), listening: false, engine: 'claude', sessionType: 'thread_owner', parentId: null,
     adapter: Object.assign(new ClaudeEngine(transport), { liveness: () => 'alive' }) } as unknown as SessionInfo

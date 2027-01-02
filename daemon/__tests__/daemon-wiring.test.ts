@@ -30,7 +30,7 @@ test('daemon.ts calls bindDaemon() before any engine starts, and bindDaemon() bi
   expect(daemon.search(/^  bindDaemon\(\)$/m)).toBeGreaterThan(-1)
   expect(daemon.search(/^  bindDaemon\(\)$/m)).toBeLessThan(start)
   const bind = readFileSync(join(import.meta.dir, '..', '..', 'app', 'bind.ts'), 'utf8')
-  for (const name of ['bindPreviewConfig', 'bindLinkIcons', 'bindVoiceConfig', 'bindSpecialistPointers', 'bindToolSurface', 'bindRestrictedLog', 'bindDeliveryNotice', 'bindPiggybackCleanup', 'bindRouter', 'bindCliIdempotency', 'bindPermissionCleanup', 'bindReplyGuard', 'bindSpecialistThreadDrop', 'bindTypedDeliveryFlush', 'bindDecisionWithdrawals']) {
+  for (const name of ['bindPreviewConfig', 'bindLinkIcons', 'bindVoiceConfig', 'bindSpecialistPointers', 'bindToolSurface', 'bindRestrictedLog', 'bindDeliveryNotice', 'bindPiggybackCleanup', 'bindRouter', 'bindCliIdempotency', 'bindPermissionCleanup', 'bindReplyGuard', 'bindSpecialistThreadDrop', 'bindTypedDeliveryFlush', 'bindDecisionWithdrawals', 'bindItemClosers']) {
     expect(bind).toMatch(new RegExp(`^  ${name}\\(\\)$`, 'm'))
   }
 })

@@ -46,7 +46,7 @@ import { isPreludeWord, isTypedCommand, refuseLateCommand } from './typed-comman
 import { reportError, safeSend } from '../infra/util.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
-import type { ProviderId } from '../engines/engine-adapter.js'
+import type { DeliveryResult, ProviderId } from '../engines/engine-adapter.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { listTemplates, getTemplate, parseTemplateCommand } from './templates.js'
 import { markUserMessaged } from '../infra/home-status.js'
@@ -160,7 +160,7 @@ function heardWithoutAsking(info: SessionInfo, msg: InboundMessage): boolean {
     || msg.content.toLowerCase().startsWith(info.tmuxName) || gateway.isReplyToUs(msg)
 }
 
-async function deliverToSession(msg: InboundMessage, targetSessionId: string, before?: Promise<unknown>): Promise<void> {
+async function deliverToSession(msg: InboundMessage, targetSessionId: string, before?: Promise<unknown>): Promise<boolean> {
   // Nothing here may yield before enqueueUserMessage: its ingress slot is reserved synchronously.
   void gateway.typing(msg.channelId).catch(() => {})
   const ack = ackReactionOf()
@@ -170,7 +170,7 @@ async function deliverToSession(msg: InboundMessage, targetSessionId: string, be
 
   const sessionInfo = registry.get(targetSessionId)
   if (sessionInfo) {
-    markUserMessaged(sessionInfo, fromOperator(msg), undefined, msg.id, msg.tapped)
+    markUserMessaged(sessionInfo, fromOperator(msg), undefined, msg)
     registry.debouncedPersist()
 
     const links = extractContextLinks(msg.content)
@@ -190,20 +190,21 @@ async function deliverToSession(msg: InboundMessage, targetSessionId: string, be
 /**
  * Reserve the session's ingress slot synchronously, then enrich and deliver
  * as a distinct next turn. `before` (a `!` interrupt) is awaited inside the
- * slot so the stripped message is admitted only after the interrupt settles.
+ * slot so the stripped message is admitted only after the interrupt settles. Whether the session took it, or holds it for its next idle.
  */
-function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId: string, before?: Promise<unknown>): Promise<void> {
+function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId: string, before?: Promise<unknown>): Promise<boolean> {
   noteHeard(registry.get(targetSessionId)?.threadId)   // in use: boot recovery measures idle from this
+  let sent: Promise<DeliveryResult> | undefined
   return reserveUserIngress(targetSessionId, async () => {
     const { content, meta } = await buildNotificationPayload(msg, chatId, targetSessionId)
     // Trusted senders may be pasted or held (typed-delivery.ts) to avoid the harness's mid-turn "not from your user" warning.
     // A pasted or held message does not reach the bridge now, so the reply guard is armed here for every outcome.
-    await deliverUserMessage(targetSessionId, content, meta, () => transport.sendOrQueue(targetSessionId, {
+    await deliverUserMessage(targetSessionId, content, meta, () => { sent = transport.deliver(targetSessionId, {
       type: 'notification', content, allowPiggyback: true,
       deferUntilTurnComplete: true, meta,
-    }))
+    }) })
     notePendingReply(transport.current(targetSessionId), meta)   // relaunched for the tools since it was picked: the new launch owes it
-  }, { before })
+  }, { before }).then(async () => !sent || (await sent).status === 'accepted')
 }
 
 // ---------------------------------------------------------------------------
@@ -663,7 +664,7 @@ export function bindRouter(): void {
         const holding = holdingFor(resolvedThreadId)
         if (holding) {
           holdForSpecialist(resolvedThreadId, holding.specialist, msg, holding.conversationId)
-          return
+          return { took: Promise.resolve(true) }   // kept on disk, and the thread is told if it never lands
         }
 
         // Pane-probe temporary intercept: "approve" / "reject" for plan-mode stuck sessions.
@@ -773,8 +774,7 @@ export function bindRouter(): void {
             if (heardWithoutAsking(info, msg) || await mentionsUs(msg)) {
               info.lastActive = nowMs()
               registry.debouncedPersist()
-              void deliverToSession(msg, mappedSession)
-              return
+              return { took: deliverToSession(msg, mappedSession) }
             }
 
             return
@@ -875,7 +875,7 @@ export function bindRouter(): void {
       const owner = targetSessionId === 'main' && isAllowed ? whoseThread(rtid) : undefined
       if (owner) {
         holdForSpecialist(rtid, owner.specialist, msg, owner.conversationId)
-        return
+        return { took: Promise.resolve(true) }
       }
     }
     const heldHearer = targetSessionId === 'main' ? relaunchHeld(inbound, true) : undefined   // a chat its relaunched hearer hears: waits, not main

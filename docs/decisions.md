@@ -91,3 +91,11 @@ One tap per close; a why said before a later answer changed the choice no longer
 A decision card waiting on the operator is a need of its session on the Home board (Discord's `/action_items`): in 🫵 On you, or else in its row (never in On me or On others, which list items held by someone), and the session reads *Needs you*; `hydra list` and `list_sessions` say the same. Hydra reads it from the log: a card still open. The Slack Home tab shows them when `[home.slack]` is set (the tab is then built from this board, past its row cap too). The classic tab, the default, reads its statuses elsewhere and shows none. A guest in a thread shows only the cards it asked itself. [home-board-language.md](home-board-language.md).
 
 ![The Home board with two open cards on one session: 2 on you, and the session reads Needs you](images/decision-home.png)
+
+## Why hydra tells the builder that a PR ended, and not its parent
+
+Decided by the operator on 2027-01-01 (decision `05c5b31432`). The session that asked for the merge (the builder) is told, once, that its PR merged or closed. Rejected: telling the parent only, and telling both.
+
+- **A merge from Home.** The builder is told. The automatic watch of a session above it ends without a word: hydra knows who asked, and the parent hears the outcome from its builder, so its own notice would be the same news twice. A watch someone asked for (`watch_pr`) still tells its session.
+- **A merge on GitHub.** Every watch on the PR tells its session, a parent's automatic one included: nobody tapped Merge for a known builder, so hydra silences none.
+- **Until sessions write items.** A merge ask is what makes hydra follow a PR for a builder that has no watch on it, and no session writes one until Step 6 of the items work. Until then, a builder with no watch does not hear of a merge on GitHub.

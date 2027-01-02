@@ -15,7 +15,7 @@ beforeAll(async () => {
   spies.push(spyOn(gateway, 'onMessage').mockImplementation(((cb: any) => { onMessage = cb }) as any))
   spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
   spies.push(setHydra({ operators: [OP] }))
-  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') delivered.push(to) }) as any))
+  spies.push(spyOn(transport, 'deliver').mockImplementation((async (to: string, m: any) => { if (m.type === 'notification') delivered.push(to); return { status: 'accepted', via: 'bridge-socket' } }) as any))
   gateway.noSessionFor = thread => { told.push(thread) }
   ;(await import('../../app/router.js')).bindRouter()
 })

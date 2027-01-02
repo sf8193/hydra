@@ -2,10 +2,10 @@
 
 import { githubGql, mergePr, readPr, type Gql } from '../connectors/github/pr-merge.js'
 import { recordMergedPr } from '../connectors/github/merged-prs.js'
+import { prEndedTold, tellPrEndedOnce } from '../connectors/github/pr-end.js'
 import { endWatchesAbove } from '../connectors/github/pr-watch.js'
 import { emit } from '../infra/event-bus.js'
 import { standingProgress } from '../infra/home-status.js'
-import { prEndedTold, tellPrEndedOnce } from '../infra/idempotency.js'
 import { registry, type SessionProgress } from '../sessions/registry.js'
 import { openMergeAsks } from '../sessions/items.js'
 import { nowMs } from '../shared/clock.js'
@@ -17,8 +17,8 @@ import { notifyPrEndedOnce } from './item-closers.js'
 
 export type MergeDeps = {
   board: () => Promise<BoardResponse>
-  /** Says `text` in the chat as the operator; the same `key` says it once. */
-  say: (thread: string, key: string, text: string) => Promise<void>
+  /** Says `text` in the chat as the operator; the same `key` says it once. Whether its session took it: posted is not delivered. */
+  say: (thread: string, key: string, text: string) => Promise<boolean>
   gql?: Gql
 }
 
@@ -68,10 +68,10 @@ export async function prState(url: string, gql: Gql = githubGql): Promise<MergeC
   return [await card('', url, gql)]
 }
 
-/** Told in the thread that asked, wherever the operator tapped. */
-const askOf = (askId: string): { thread: string; url: string } | undefined => {
+/** Told in the thread that asked, wherever the operator tapped, or to the guest that did. */
+const askOf = (askId: string): { thread: string; guest?: string; url: string } | undefined => {
   const ask = openMergeAsks().find(a => a.askId === askId)
-  return ask && { thread: ask.threadId, url: ask.prUrl }
+  return ask && { thread: ask.threadId, guest: ask.sessionId, url: ask.prUrl }
 }
 
 type Tapped = Extract<Act, { kind: 'merge' }>
@@ -90,7 +90,7 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
   // Nothing here throws: a thrown act would answer every retry of its key with the same failure.
   try {
     // Looked up again now: the question may have closed since it was shown.
-    const asked = act.askId ? askOf(act.askId) : asksIn(await deps.board(), thread).find(m => m.need === act.need)
+    const asked: ReturnType<typeof askOf> = act.askId ? askOf(act.askId) : asksIn(await deps.board(), thread).find(m => m.need === act.need)
     if (!asked) return 'Nobody is asking for this merge any more'
     // The tap holds its place by the address it came with (`running`).
     if (prKey(asked.url) !== prKey(act.url)) return 'It changed since you looked'
@@ -110,16 +110,17 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
     // The title is its author's words sent in the operator's name: quoted so it cannot end its own quote.
     recordMergedPr({ prUrl: pr.facts.url, ...(pr.facts.title && { title: pr.facts.title }), threadId: asked.thread, at: nowMs() })
     endWatchesAbove(pr.facts.url, asked.thread)
-    const told = tellPrEndedOnce(pr.facts.url, 'merged', asked.thread, () =>
-      deps.say(asked.thread, `merge ${asked.url} ${act.sha}`, `Merged: ${attr(pr.facts.title)} (${pr.facts.repo}#${pr.facts.number})`).then(() => true))
-    // Only once the telling is under way: what closes the ask tells its thread too, unless someone is.
+    const end = { prUrl: pr.facts.url, how: 'merged' as const, to: asked.guest ?? asked.thread }
+    let failed = 'it did not take the message'
+    // A guest has no chat of its own, so hydra tells it, below.
+    const told = asked.guest ? undefined : tellPrEndedOnce(end, () =>
+      deps.say(asked.thread, `merge ${asked.url} ${act.sha}`, `Merged: ${attr(pr.facts.title)} (${pr.facts.repo}#${pr.facts.number})`)).catch(err => { failed = why(err) })
+    // Only once the telling is under way: what closes the ask tells its session too, unless someone is.
     emit('pr:observed', { prUrl: pr.facts.url, state: 'MERGED', title: pr.facts.title, sha: pr.facts.sha, at: nowMs() })
-    try { await told }
-    catch (err) {
-      // Then hydra tells it, unless what closed the ask is doing so already.
-      await notifyPrEndedOnce({ prUrl: pr.facts.url, how: 'merged', ownerThreadId: asked.thread, title: pr.facts.title })
-      if (!prEndedTold(pr.facts.url, 'merged', asked.thread)) return `Merged, but the session was not told: ${why(err)}`
-    }
+    await told
+    // Not told in the chat, hydra tells it, unless what closed the ask has.
+    await notifyPrEndedOnce({ ...end, title: pr.facts.title })
+    if (!prEndedTold(end)) return `Merged, but the session was not told: ${failed}`
     return undefined
   } catch (err) {
     return `Couldn't confirm the merge: ${why(err)}`

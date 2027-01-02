@@ -3,41 +3,55 @@
 
 import { githubGql, readPr } from '../connectors/github/pr-merge.js'
 import { isMergedPr, recordMergedPr } from '../connectors/github/merged-prs.js'
+import { forgetPrClosed, tellPrEndedOnce, type PrEnd } from '../connectors/github/pr-end.js'
 import { ensureMergeCloseWatch } from '../connectors/github/pr-watch.js'
-import { on, type EventMap } from '../infra/event-bus.js'
-import { forgetPrClosed, tellPrEndedOnce } from '../infra/idempotency.js'
+import { emit, on, type EventMap } from '../infra/event-bus.js'
 import { closeAnswerItems, closeItemsByPr, openMergeAsks, setMergedPrLookup, stampMergeSha } from '../sessions/items.js'
 import { registry } from '../sessions/registry.js'
 import { nowMs } from '../shared/clock.js'
+import type { PrFacts } from '../shared/web-api.js'
 import { canonicalPr } from '../shared/pr-url.js'
 import { attr } from '../shared/untrusted-text.js'
-import { deliverToTarget, type DeliverOpts, type DeliverOutcome } from './targets.js'
+import { deliverToTarget, toSession, type DeliverOpts, type DeliverOutcome } from './targets.js'
 
 export type CloserPorts = {
+  /** `to`: a thread, or a guest's session. */
   deliver(t: { to: string }, text: string, opts: DeliverOpts): Promise<DeliverOutcome>
-  /** A PR's head on GitHub, and when GitHub was asked. */
-  readHead(prUrl: string): Promise<{ sha: string; at: number }>
+  /** A PR as GitHub has it, and when GitHub was asked. */
+  readHead(prUrl: string): Promise<Pick<PrFacts, 'sha' | 'state' | 'title'> & { at: number }>
 }
-const live: CloserPorts = { deliver: deliverToTarget, readHead: async url => { const at = nowMs(); return { sha: (await readPr(url, githubGql)).facts.sha, at } } }
+const live: CloserPorts = {
+  deliver: (t, text, opts) => { const guest = registry.get(t.to); return guest ? toSession(guest, text, opts) : deliverToTarget(t, text, opts) },
+  readHead: async url => { const at = nowMs(); return { ...(await readPr(url, githubGql)).facts, at } },
+}
 let ports = live
 
-type PrEndedNotice = { prUrl: string; how: 'merged' | 'closed'; ownerThreadId: string; title?: string }
-
-/** Tells the thread that asked for the merge, never its parent, that the PR ended. False: it had been told already, or this did not land (its watch tells it then). */
-export const notifyPrEndedOnce = ({ prUrl, how, ownerThreadId, title }: PrEndedNotice): Promise<boolean> =>
-  tellPrEndedOnce(prUrl, how, ownerThreadId, async () => {
+/** Tells the session that asked for the merge, never its parent or its host, that the PR ended. False: it had been told already, or this did not land (its watch tells it then; a guest has none). */
+export const notifyPrEndedOnce = ({ title, ...end }: PrEnd & { title?: string }): Promise<boolean> =>
+  tellPrEndedOnce(end, async () => {
+    const { prUrl, how, to } = end
     const note = `[PR] ${prUrl}${title ? ` ${attr(title)}` : ''} was ${how === 'merged' ? 'merged' : 'closed without merging'}. Your ask to merge it is closed. Do what comes next.`
-    const r = await ports.deliver({ to: ownerThreadId }, note, { initiator: 'item-closers', source: 'pr-watch', queue: true })
-    if (!r.ok) process.stderr.write(`daemon: items: ${ownerThreadId} was not told that ${prUrl} was ${how}: ${r.failure.reason}\n`)
+    const r = await ports.deliver({ to }, note, { initiator: 'item-closers', source: 'pr-watch', queue: true })
+    if (!r.ok) process.stderr.write(`daemon: items: ${to} was not told that ${prUrl} was ${how}: ${r.failure.reason}\n`)
     return r.ok
   })
 
+/** The asks whose own read of the PR's head is under way, by id and rev. */
+const reading = new Set<string>()
+
 function onMergeAsked({ threadId, sessionId, asks }: EventMap['items:merge-asked']): void {
-  const asker = sessionId ?? registry.getByThread(threadId)
+  // A guest's watch would be its host's: the poll covers its ask without one.
+  const asker = sessionId ? undefined : registry.getByThread(threadId)
   for (const { askId, rev, prUrl } of asks) {
+    const read = `${askId} ${rev}`
+    forgetPrClosed(prUrl)   // asked for while closed, it is told so again
     if (asker) ensureMergeCloseWatch(prUrl, asker, threadId)
-    ports.readHead(prUrl).then(head => { stampMergeSha(askId, rev, head.sha, false, head.at) },
-      err => process.stderr.write(`daemon: items: the head of ${prUrl} was not read for ${askId}: ${err instanceof Error ? err.message : err}\n`))
+    reading.add(read)
+    ports.readHead(prUrl).then(({ sha, state, title, at }) => {
+      stampMergeSha(askId, rev, sha, false, at)
+      emit('pr:observed', { prUrl, state, sha, title, at })
+    }).catch(err => process.stderr.write(`daemon: items: the head of ${prUrl} was not read for ${askId}, so the next poll gives it: ${err instanceof Error ? err.message : err}\n`))
+      .finally(() => reading.delete(read))
   }
 }
 
@@ -46,13 +60,14 @@ async function onPrObserved({ prUrl: seen, state, sha, title, at }: EventMap['pr
   if (!prUrl) return
   if (state === 'OPEN') {
     forgetPrClosed(prUrl)
-    if (sha) for (const ask of openMergeAsks()) if (ask.prUrl === prUrl) stampMergeSha(ask.askId, ask.rev, sha, true, at)
+    // An ask whose own read failed covers the first head a poll sees: a push in between is missed, every later one shows.
+    if (sha) for (const ask of openMergeAsks()) if (ask.prUrl === prUrl) stampMergeSha(ask.askId, ask.rev, sha, reading.has(`${ask.askId} ${ask.rev}`), at)
     return
   }
   const closed = closeItemsByPr(prUrl, state === 'MERGED' ? 'merged' : 'pr_closed', at)
-  const owners = [...new Set(closed.map(c => c.threadId))]
-  if (state === 'MERGED') for (const threadId of owners.length ? owners : [undefined]) recordMergedPr({ prUrl, title, threadId, at })
-  await Promise.all(owners.map(ownerThreadId => notifyPrEndedOnce({ prUrl, how: state === 'MERGED' ? 'merged' : 'closed', ownerThreadId, title })))
+  if (state === 'MERGED') for (const threadId of closed.length ? closed.map(c => c.threadId) : [undefined]) recordMergedPr({ prUrl, title, threadId, at })
+  const askers = new Set(closed.map(c => c.sessionId ?? c.threadId))
+  await Promise.all([...askers].map(to => notifyPrEndedOnce({ prUrl, how: state === 'MERGED' ? 'merged' : 'closed', to, title })))
 }
 
 let offs: Array<() => void> = []
