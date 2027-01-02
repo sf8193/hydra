@@ -31,7 +31,7 @@ const REQUIRED_WIRING: Record<string, Record<string, number>> = {
   // reviveThread, the one cascade every resume, respawn, recover and refill runs: the dead session's bucket,
   // into tryResume (tier 1), the shared tier opts (fork, respawn; `respawn` hands it down as inheritedLabel),
   // and a new thread opened for a specialist whose thread is gone.
-  'recovery.ts': {
+  'revive-thread.ts': {
     'const label = deadSessionLabel(entry, dead)': 1,
     'model, label,': 1,
     '{ inheritedLabel: label } : { label }': 1,

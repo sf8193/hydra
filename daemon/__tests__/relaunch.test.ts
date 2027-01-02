@@ -417,6 +417,33 @@ describe('a relaunch asked for', () => {
   test('of a session that left its thread does nothing', async () => {
     expect(await relaunchInThread({ tmuxName: 'x', sessionId: 'no-such', threadId: 'no-thread' }, 'r', 'quiet')).toEqual({ ok: false, reason: 'the session was no longer in its thread' })
   })
+  // Guards: reportTools keeping its single thread line (with dropped count) and not double-posting on UnconfirmedStopError.
+  test('whose new launch throws UnconfirmedStopError posts one reportTools thread line, notifies parent, skips duplicate DM, and clears due', async () => {
+    const { spyOn } = await import('bun:test')
+    const { UnconfirmedStopError } = await import('../../engines/engine-adapter.js')
+    const { LOCAL_HOST } = await import('../../shared/host-protocol.js')
+    const access = await import('../../sessions/access.js')
+    const notifySpy = spyOn(access, 'notifyOperator').mockResolvedValue(true)
+    const parent = mk('rl-up')
+    const s = mk('rl-unstop', { parentId: parent.sessionId, originType: 'spawn' }); inThread(s)
+    _setRecoveryDeps({
+      tryResume: (async () => null) as any,
+      doSpawnSession: (async () => { throw new UnconfirmedStopError('fork stop failed', { tmuxName: 'rl-stuck', host: LOCAL_HOST }) }) as any,
+    })
+    try {
+      markDue(s)
+      await relaunchWaiting()
+      await until(() => sent.some(m => m.to === parent.threadId))
+      expect(sent.filter(m => m.to === s.threadId)).toHaveLength(1)
+      expect(sent.find(m => m.to === s.threadId)!.text).toContain("tmux kill-session -t '=rl-stuck:'")
+      expect(sent.find(m => m.to === s.threadId)!.text).toContain('did not start again')
+      expect(sent.find(m => m.to === parent.threadId)!.text).toContain('`rl-unstop` killed by hydra')
+      expect(notifySpy).not.toHaveBeenCalled()
+      expect(relaunchDue(s.sessionId)).toBe(false)
+    } finally {
+      notifySpy.mockRestore()
+    }
+  })
   // Guards: a session relaunching one it did not spawn, which a kill would refuse.
   test('by a session answers to the gates of a kill: only one it spawned, never itself', () => {
     const parent = mk('rl-p2')

@@ -321,7 +321,7 @@ describe('a policy change starts fresh', () => {
     seedDead({ policy: opsPolicy() })
     use(DESK)
     const r = await revive()
-    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('no longer declares it') })
+    expect(r).toMatchObject({ ok: false, failure: { kind: 'refused', reason: expect.stringContaining('no longer declares it') } })
     expect(launches).toHaveLength(0)
   })
 })
@@ -776,7 +776,7 @@ describe('a launch path that passes nothing for a specialist session: restricted
   test('a revive (every tier) with an unreadable stored policy fails and says so in the thread; nothing launches', async () => {
     seedDead({ policy: { ...opsPolicy(), tools: undefined } as any })
     const r = await revive()
-    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('cannot be read') })
+    expect(r).toMatchObject({ ok: false, failure: { kind: 'refused', reason: expect.stringContaining('cannot be read') } })
     expect(launches).toHaveLength(0)
     expect(told.filter(t => t.includes('cannot be read'))).toHaveLength(1)   // three tiers refused for one cause, and the thread heard it once
   })

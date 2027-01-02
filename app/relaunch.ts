@@ -24,7 +24,7 @@ import { holdThread, type HoldOutcome } from '../sessions/relaunch-hold.js'
 import { UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import { nowMs } from '../shared/clock.js'
 import type { LiveState } from '../engines/engine-adapter.js'
-import { reviveThread } from './recovery.js'
+import { reviveThread, warnUnstoppedPane, wasTornDown } from './revive-thread.js'
 import { movePendingReplies, restorePendingReplies, sessionsWithPendingReplies, takePendingReplies } from './reply-guard.js'
 import { killsInProgress } from './lifecycle/kill.js'
 import { deliveryBlocked } from './restricted.js'
@@ -94,10 +94,12 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
       if (!out.ok && killing) return { ok: false, reason: BEING_KILLED }
       if (!out.ok && lastWord) return { ok: false, reason: lastWord, busy: true }
       if (!out.ok) {
-        if (!retired) return { ok: false, reason: out.reason, ...(out.tornDown && { tornDown: true as const }) }
+        const tornDown = wasTornDown(out.failure)
+        if (when !== 'tools' && out.failure.kind === 'unstopped-pane') await warnUnstoppedPane(p.threadId, out.failure)
+        if (!retired) return { ok: false, reason: out.failure.reason, ...(tornDown && { tornDown: true as const }) }
         // Refused before the kill: it runs on, with its queue and what it owed. Torn down and not started: what waited for it goes nowhere.
-        if (!out.tornDown) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId); return { ok: false, reason: out.reason } }
-        return dropAll(out.reason)
+        if (!tornDown) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId); return { ok: false, reason: out.failure.reason } }
+        return dropAll(out.failure.reason)
       }
       if (retired) {
         transport.moveQueue(p.sessionId, out.result.sessionId)

@@ -406,10 +406,12 @@ describe('handleResumeIntercept — Codex', () => {
       })
       expect(out1.ok).toBe(false)
       if (!out1.ok) {
-        expect(out1.refused).toBe(true)
-        expect(out1.backoff).toBeUndefined()
-        expect(out1.tornDown).toBeUndefined()
-        expect(out1.reason).toContain('does not support --no-daemon')
+        expect(out1.failure.kind).toBe('preflight')
+        if (out1.failure.kind === 'preflight') {
+          expect(out1.failure.transient).toBe(false)
+          expect(out1.failure.backoff).toBeUndefined()
+        }
+        expect(out1.failure.reason).toContain('does not support --no-daemon')
       }
       expect(beforeTearDownCalled).toBe(false)
       expect(registry.get(orphan.sessionId)?.deadAt).toBeUndefined()
@@ -428,10 +430,12 @@ describe('handleResumeIntercept — Codex', () => {
       })
       expect(out2.ok).toBe(false)
       if (!out2.ok) {
-        expect(out2.refused).toBeUndefined()
-        expect(out2.tornDown).toBeUndefined()
-        expect(out2.backoff).toBeDefined()
-        expect(out2.reason).toContain('exited 1')
+        expect(out2.failure.kind).toBe('preflight')
+        if (out2.failure.kind === 'preflight') {
+          expect(out2.failure.transient).toBe(true)
+          expect(out2.failure.backoff).toBeDefined()
+        }
+        expect(out2.failure.reason).toContain('exited 1')
       }
       expect(beforeTearDownCalled).toBe(false)
       expect(registry.get(orphan.sessionId)?.deadAt).toBeUndefined()
@@ -516,9 +520,9 @@ describe('handleResumeIntercept — Codex', () => {
       })
       expect(out.ok).toBe(false)
       if (!out.ok) {
-        expect(out.refused).toBe(true)
-        expect(out.tornDown).toBeUndefined()
-        expect(out.reason).toContain('runs only on local')
+        expect(out.failure.kind).toBe('preflight')
+        if (out.failure.kind === 'preflight') expect(out.failure.transient).toBe(false)
+        expect(out.failure.reason).toContain('runs only on local')
       }
       expect(beforeTearDownCalled).toBe(false)
       expect(registry.get(orphan.sessionId)?.deadAt).toBeUndefined()
@@ -529,7 +533,7 @@ describe('handleResumeIntercept — Codex', () => {
     }
   })
 
-  test('UnconfirmedStopError halts cascade, marks stopUncertain, and surfaces warning in resumeThread', async () => {
+  test('UnconfirmedStopError halts cascade, reports unstopped-pane, and surfaces warning in resumeThread', async () => {
     const fake = withFakeTmux()
     const dead = seedDead('codex', { codexHomeName: 'r16stop' })
     const { UnconfirmedStopError } = await import('../../engines/engine-adapter.js')
@@ -544,8 +548,13 @@ describe('handleResumeIntercept — Codex', () => {
       expect(out.ok).toBe(false)
       expect(attempted).toStrictEqual([{ kind: 'resume-session', fromSessionId: dead.sessionId }])
       if (!out.ok) {
-        expect(out.stopUncertain).toBe(true)
-        expect(out.reason).toContain('stop unconfirmed')
+        expect(out.failure.kind).toBe('unstopped-pane')
+        if (out.failure.kind === 'unstopped-pane') {
+          expect(out.failure.fresh).toBe(true)
+          expect(out.failure.tornDown).toBe(false)
+        }
+        expect(out.failure.reason).toContain('stop unconfirmed')
+        expect(out.failure.reason).toContain("tmux kill-session -t '=")
       }
       sent = []
       const err = await handleResumeIntercept(msg())
@@ -602,7 +611,7 @@ describe('handleResumeIntercept — Codex', () => {
       const out = await reviveThread({ thread: threadRegistry.get(THREAD)!, dead: registry.get(dead.sessionId)! })
       fake.unhang()
       expect(out.ok).toBe(false)
-      if (!out.ok) { expect(out.stopUncertain).toBe(true); expect(out.reason).toContain(`tmux kill-session -t '=${dead.tmuxName}:'`) }
+      if (!out.ok) { expect(out.failure.kind).toBe('unstopped-pane'); expect(out.failure.reason).toContain(`tmux kill-session -t '=${dead.tmuxName}:'`) }
       expect(codex.started).toStrictEqual([dead.tmuxName])
     } finally {
       codex.restore()
@@ -706,7 +715,7 @@ describe('handleResumeIntercept — Codex', () => {
       expect(backoffRefusal(key)?.reason).toContain(`tmux kill-session -t '=${dead.tmuxName}:'`)
       const second = await reviveThread({ thread: threadRegistry.get(THREAD)!, dead: registry.get(dead.sessionId)!, backoffKey: key })
       expect(second.ok).toBe(false)
-      if (!second.ok) expect(second.reason).toContain('which an earlier resume started, could not be stopped: it is still running.')
+      if (!second.ok) expect(second.failure.reason).toContain('which an earlier resume started, could not be stopped: it is still running.')
       expect(codex.started).toStrictEqual([dead.tmuxName])
     } finally {
       ;(threadRegistry as any).persist = savedPersist

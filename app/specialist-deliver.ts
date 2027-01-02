@@ -2,7 +2,7 @@ import { registry } from '../sessions/registry.js'
 import { repointChildren } from '../sessions/lineage.js'
 import type { SessionConversation, SessionInfo } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
-import { backoffRefusal, reviveDeps, reviveSpecialist } from './recovery.js'
+import { backoffRefusal, reviveDeps, reviveFailureExit, reviveSpecialist } from './recovery.js'
 import { contestedReason, lastOwnSession, lastThreadOf } from './revive-identity.js'
 import { backoffClock, getBackoff } from '../infra/recovery-backoff.js'
 import { liveOccupant } from '../sessions/session-reachability.js'
@@ -61,7 +61,7 @@ async function fill(name: string, specialist: Specialist, initiator: string | un
       : `specialist "${name}" has no thread and no channel to open one in`, 3)
   }
   const outcome = await reviveSpecialist(name, specialist, onPlatform, { initiator, key, ignoreBackoff: opts.ignoreBackoff, unstored: opts.unstored, conversation: opts.conversation })
-  if (!outcome.ok) throw new SpecialistError(`specialist "${name}": ${outcome.reason}`, outcome.heldIn || outcome.contested ? 3 : outcome.busy ? 5 : 6)
+  if (!outcome.ok) throw new SpecialistError(`specialist "${name}": ${outcome.failure.reason}`, reviveFailureExit(outcome.failure))
   const result = outcome.result
   const info = registry.get(result.sessionId)
   if (!info) throw new Error(`specialist "${name}": spawned session ${result.sessionId} is gone before delivery`)

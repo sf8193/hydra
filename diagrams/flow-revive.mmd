@@ -93,6 +93,7 @@ flowchart TD
     DB -- no --> DE{"threadExists"}
     DE -- "gone (10003)" --> D3b["exit 3: gone"]
     DE -- yes --> DR["reviveThread(thread or a stub for an unknown one,<br/>backoffKey = T)"]
+    DR -- "contested / held-elsewhere" --> D3c[exit 3]
     DR -- "busy" --> D5[exit 5]
     DR -- "fail" --> D6[exit 6]
     DR -- ok --> DQ2["revived: true"]

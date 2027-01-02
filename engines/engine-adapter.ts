@@ -15,7 +15,7 @@ import type { HostName, LaunchSignInVia, SessionLiveness } from '../shared/host-
 import type { EngineName } from '../shared/engines/index.js'
 import { metered } from '../shared/loop-watch.js'
 /**
- * Thrown when a failed launch/resume could not confirm its pane stopped; halts recovery cascades so tier 3 cannot spawn a duplicate.
+ * Thrown when a failed launch/resume/fork/respawn could not confirm its pane stopped; halts recovery immediately so no further tier spawns a duplicate.
  * `pane` is the one left running: the revive keeps it on the thread's record (`unstoppedPane`), and the next revive stops it first.
  */
 export class UnconfirmedStopError extends Error {
