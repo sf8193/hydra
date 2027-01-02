@@ -378,6 +378,61 @@ describe('handleResumeIntercept — Codex', () => {
     }
   })
 
+  test('revive leaves a live orphan intact when local codex preflight fails (deterministic and transient)', async () => {
+    const fake = withFakeTmux()
+    const orphan = seedDead('codex', { codexHomeName: 'r16orph', deadAt: undefined })
+    const dir = join(tmpdir(), `codex-orph-${++seq}`)
+    mkdirSync(dir, { recursive: true })
+    const bin = join(dir, 'codex')
+    const prevBin = process.env.HYDRA_CODEX_BIN
+    process.env.HYDRA_CODEX_BIN = bin
+    let beforeTearDownCalled = false
+    try {
+      // Deterministic missing --no-daemon: refused, orphan kept, beforeTearDown not called.
+      writeFileSync(bin, '#!/bin/sh\necho "usage: codex"\n', { mode: 0o755 })
+      const out1 = await reviveThread({
+        thread: threadRegistry.get(THREAD)!,
+        orphan: { info: orphan, reason: 'stale' },
+        beforeTearDown: async () => { beforeTearDownCalled = true; return undefined },
+      })
+      expect(out1.ok).toBe(false)
+      if (!out1.ok) {
+        expect(out1.refused).toBe(true)
+        expect(out1.tornDown).toBeUndefined()
+        expect(out1.reason).toContain('does not support --no-daemon')
+      }
+      expect(beforeTearDownCalled).toBe(false)
+      expect(registry.get(orphan.sessionId)?.deadAt).toBeUndefined()
+      expect(launches).toHaveLength(0)
+
+      // Transient --help crash: not marked refused, orphan still kept, backoff recorded when backoffKey is set.
+      writeFileSync(bin, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+      const { utimesSync } = await import('fs')
+      const later = new Date(Date.now() + 2_000)
+      utimesSync(bin, later, later)
+      const out2 = await reviveThread({
+        thread: threadRegistry.get(THREAD)!,
+        orphan: { info: orphan, reason: 'stale' },
+        backoffKey: `bk-orph-${seq}`,
+        beforeTearDown: async () => { beforeTearDownCalled = true; return undefined },
+      })
+      expect(out2.ok).toBe(false)
+      if (!out2.ok) {
+        expect(out2.refused).toBeUndefined()
+        expect(out2.backoff).toBeDefined()
+        expect(out2.reason).toContain('exited 1')
+      }
+      expect(beforeTearDownCalled).toBe(false)
+      expect(registry.get(orphan.sessionId)?.deadAt).toBeUndefined()
+    } finally {
+      if (prevBin === undefined) delete process.env.HYDRA_CODEX_BIN
+      else process.env.HYDRA_CODEX_BIN = prevBin
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(codexStateFile(orphan.sessionId), { force: true })
+      fake.restore()
+    }
+  })
+
   test('a dead-on-resume Codex session falls back to respawn once and never loops claiming full context restored', async () => {
     const fake = withFakeTmux()
     const dead = seedDead('codex', { codexHomeName: 'r16loop' })

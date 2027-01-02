@@ -232,6 +232,35 @@ describe('CodexEngineAdapter real paths', () => {
     expect(classifyPersisted({ engine: 'codex', codexThreadId: 'T-1' }, true)).toBe('live')
   })
 
+  test('waitForResumeHook surfaces and logs non-stopped outcomes on timeout', async () => {
+    const fake = withFakeTmux()
+    const sid = 'cx-wait-stop-1'
+    const priorSid = 'cx-wait-prior-1'
+    seedState(priorSid)
+    const dir = tempDir()
+    const pb = new CodexPiggyback(join(dir, 'pb.json'))
+    const adapter = new CodexEngineAdapter(
+      { liveness: () => 'alive', stop: async () => ({ status: 'stopped' }), peek: async () => '', surface: () => null, sendKeys: async () => ({ queued: false }), interrupt: async () => {} } as any,
+      pb, registry, { install: () => {} }, { pollMs: 1, resumeStartMs: 5 },
+    )
+    const hostStop = spyOn(hosts.local, 'stop').mockResolvedValue('still-running' as any)
+    const warns: string[] = []
+    const stderrSpy = spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => { warns.push(String(chunk)); return true }) as any)
+    try {
+      fake.alive('cx-t')
+      await expect(adapter.launch({
+        sessionId: sid, tmuxName: 'cx-t', host: LOCAL_HOST, cwd: dir, originalCwd: dir, model: 'gpt-5.6-luna', prompt: 'hi',
+        continuation: { kind: 'resume-session', fromSessionId: priorSid },
+      })).rejects.toThrow('(stop returned still-running)')
+      expect(hostStop).toHaveBeenCalledWith('cx-t')
+      expect(warns.some(w => w.includes('returned still-running'))).toBe(true)
+    } finally {
+      stderrSpy.mockRestore()
+      hostStop.mockRestore()
+      fake.restore()
+    }
+  })
+
   test('codexNoDaemonRefusal distinguishes deterministic missing-flag vs transient exit errors, handles short flags/stderr/TTL, and doSpawnSession refuses old binaries', async () => {
     const dir = tempDir()
     const bin = join(dir, 'codex-fake')

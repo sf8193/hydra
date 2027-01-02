@@ -227,6 +227,18 @@ export class CodexEngineAdapter implements EngineAdapter {
     }
   }
 
+  private async stopResumePane(input: LaunchInput, reason: string): Promise<string> {
+    try {
+      const outcome = await hosts.of(input).stop(input.tmuxName)
+      if (outcome === 'stopped') return ''
+      process.stderr.write(`daemon: codex resume stop for ${input.tmuxName} returned ${outcome} (${reason})\n`)
+      return ` (stop returned ${outcome})`
+    } catch (err) {
+      process.stderr.write(`daemon: codex resume stop for ${input.tmuxName} failed (${reason}): ${err}\n`)
+      return ` (stop failed: ${err})`
+    }
+  }
+
   /** Wait until a resumed Codex writes its first hook event for `expectedThreadId`, or fail if the pane exits, switches thread, or times out. */
   private async waitForResumeHook(input: LaunchInput, expectedThreadId: string): Promise<void> {
     const deadline = nowMs() + this.resumeStartMs
@@ -234,8 +246,8 @@ export class CodexEngineAdapter implements EngineAdapter {
       const hook = codexHookState(input.sessionId)
       if (hook) {
         if (hook.threadId !== expectedThreadId) {
-          await hosts.of(input).stop(input.tmuxName).catch(() => {})
-          throw new Error(`codex resume for ${input.tmuxName} opened thread ${hook.threadId} instead of ${expectedThreadId}`)
+          const stopNote = await this.stopResumePane(input, `opened thread ${hook.threadId} instead of ${expectedThreadId}`)
+          throw new Error(`codex resume for ${input.tmuxName} opened thread ${hook.threadId} instead of ${expectedThreadId}${stopNote}`)
         }
         return
       }
@@ -243,8 +255,8 @@ export class CodexEngineAdapter implements EngineAdapter {
         throw new Error(`codex resume for ${input.tmuxName} exited before reporting a session`)
       }
       if (nowMs() >= deadline) {
-        await hosts.of(input).stop(input.tmuxName).catch(() => {})
-        throw new Error(`codex resume for ${input.tmuxName} did not report a session within ${Math.round(this.resumeStartMs / 1000)}s`)
+        const stopNote = await this.stopResumePane(input, `timed out after ${Math.round(this.resumeStartMs / 1000)}s`)
+        throw new Error(`codex resume for ${input.tmuxName} did not report a session within ${Math.round(this.resumeStartMs / 1000)}s${stopNote}`)
       }
       await Bun.sleep(this.pollMs)
     }

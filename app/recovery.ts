@@ -21,6 +21,8 @@ import { notifyOperator } from '../sessions/access.js'
 import { deadSessionLabel, recoveryEntry, recoveryModel } from '../infra/recovery-selection.js'
 import { recoveryEngine } from '../engines/history.js'
 import { engineOfModel, parseIdleTtl } from '../shared/constants.js'
+import { engineProfile } from '../shared/engines/index.js'
+import { localEngineRefusal } from './placement.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
 import { activeBackoff, clearBackoff, recordFailure, type Backoff } from '../infra/recovery-backoff.js'
@@ -164,14 +166,6 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // Nothing of the conversation's folder is left to resume or fork in: only a fresh start (in req.cwd) runs.
   const freshOnly = place.kind === 'fresh'
 
-  if (req.orphan) {
-    const notNow = await req.beforeTearDown?.()
-    if (notNow) return { ok: false, lastTmuxName, reason: notNow }
-    process.stderr.write(`daemon: revive: tearing down orphaned ${req.orphan.info.tmuxName} first\n`)
-    await killSession(req.orphan.info, req.orphan.reason, { ended: req.orphan.ended ?? 'died from crash', skipWorktreeDestroy: true, keepWatches: true, ...(req.silent && { silent: true }) })
-    markDead(req.orphan.info, req.orphan.ended ?? 'died from crash')
-  }
-
   const engine = req.engine ?? recoveryEngine(entry, dead, req.declaredEngine)
   const label = deadSessionLabel(entry, dead)
   const claudeSessionId = entry?.claudeSessionId ?? dead?.claudeSessionId
@@ -192,6 +186,19 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   if (foreignModel) process.stderr.write(`daemon: revive ${lastTmuxName}: model ${wanted} belongs to the ${modelEngine} engine and this conversation runs on ${engine}, so it was not sent\n`)
   const askedModel = foreignModel ? undefined : wanted
   const model = askedModel ?? recoveryModel(entry?.model ?? dead?.sessionMetadata?.model)
+  if (req.orphan) {
+    // Check local binary compatibility before tearing down a live orphan so a missing/old CLI leaves it intact.
+    const preflight = !engineProfile(engine).runsOnOtherHost ? localEngineRefusal(engine, model) : undefined
+    if (preflight) {
+      const backoff = req.backoffKey && preflight.transient ? recordFailure(req.backoffKey, preflight.refusal) : undefined
+      return { ok: false, lastTmuxName, reason: `start failed: ${preflight.refusal}`, ...(preflight.transient ? {} : { refused: true as const }), ...(backoff && { backoff }) }
+    }
+    const notNow = await req.beforeTearDown?.()
+    if (notNow) return { ok: false, lastTmuxName, reason: notNow }
+    process.stderr.write(`daemon: revive: tearing down orphaned ${req.orphan.info.tmuxName} first\n`)
+    await killSession(req.orphan.info, req.orphan.reason, { ended: req.orphan.ended ?? 'died from crash', skipWorktreeDestroy: true, keepWatches: true, ...(req.silent && { silent: true }) })
+    markDead(req.orphan.info, req.orphan.ended ?? 'died from crash')
+  }
   // The kickoff the conversation was born under, from its record or (a kill deleted that) its history entry. Carried by a resume or fork.
   const bornKickoff = dead?.kickoffHash ?? entry?.kickoffHash
   // A specialist's session answers to nobody and owes no report: it is the stable address a sender means, not a child of whoever opened its
