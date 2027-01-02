@@ -18,6 +18,9 @@ export const reopenedSince = (prUrl: string, at: number): boolean => at < (openA
 
 export const prEndedTold = (end: PrEnd): boolean => checkIdempotency(keyOf(end)).blocked
 
+/** The telling of `end` under way, if any: whether it lands. A poll that finds one shares its failure, and the next poll tries again. */
+export const prEndTelling = (end: PrEnd): Promise<boolean> | undefined => telling.get(keyOf(end))?.done
+
 /** Runs `tell` unless `to` has been told. Another caller telling it now is waited for, and its failure leaves this one to tell. `at`: when GitHub was asked, so an older answer is known as one however long `tell` takes. True: `tell` landed. */
 export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean>, at = nowMs()): Promise<boolean> {
   const key = keyOf(end)

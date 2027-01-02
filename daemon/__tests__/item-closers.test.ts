@@ -8,6 +8,7 @@ import { isMergedPr, listRecentMergedPrs, recordMergedPr, _resetMergedPrsForTest
 import { tellPrEndedOnce } from '../../connectors/github/pr-end.js'
 import { autoWatch, ensureMergeCloseWatch, listWatches, prWatchDeps, unwatchPr, watchPr, _loadForTesting, _pollAllForTesting, _setPortsForTesting } from '../../connectors/github/pr-watch.js'
 import { emit, on, type EventMap } from '../../infra/event-bus.js'
+import * as idempotency from '../../infra/idempotency.js'
 import { clearIdempotency, listIdempotencyEntries } from '../../infra/idempotency.js'
 import { applySessionItems, dismissItems, moveItems, stampMergeSha } from '../../sessions/items.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -100,15 +101,19 @@ test('a PR merged on GitHub closes its ask, is remembered as merged, and its ask
   expect(listRecentMergedPrs(0, NOW)[0]!.threadIds).toEqual(['t-kid'])
 })
 
-test('a notice that did not land is told by the watch, now or at a later poll', async () => {
-  const s = session('kid')
-  say(s, merge)
-  pr = { ...pr, state: 'closed' }
-  refuse = 2   // the closer's try, and the watch's own after it
-  await _pollAllForTesting()
-  expect([told, listWatches().length, lives(s)]).toEqual([[], 1, ['pr_closed']])
-  await _pollAllForTesting()
-  expect([told, listWatches()]).toEqual([['t-kid'], []])
+// Guards: one poll trying twice, by the ask it closed and then by the watch, or ending the watch though nobody was told.
+test('a notice that did not land is tried once in a poll, and told by the watch at the next', async () => {
+  for (const merged of [false, true]) {
+    clear(); told = []
+    const s = session('kid')
+    say(s, merge)
+    pr = { ...pr, state: 'closed', merged }
+    refuse = 1
+    await _pollAllForTesting()
+    expect([told, refuse, listWatches().length, lives(s)]).toEqual([[], 0, 1, [merged ? 'merged' : 'pr_closed']])
+    await _pollAllForTesting()
+    expect([told, listWatches()]).toEqual([['t-kid'], []])
+  }
 })
 
 test('a specialist is told once, though its watch names it and its ask names its thread', async () => {
@@ -131,6 +136,7 @@ test('a PR closed, opened again and closed again is told both times', async () =
     await _pollAllForTesting()
     pr = { ...pr, state: 'closed' }
     refuse = 1
+    await _pollAllForTesting()
     await _pollAllForTesting()
     expect(told.length).toBe(n)
   }
@@ -402,6 +408,35 @@ test('a guest is told of its own ask, and its host only of the host\'s, from the
   pr = { ...pr, state: 'closed', merged: false }
   await _pollAllForTesting()
   expect(told.sort()).toEqual(['s-critic', 't-host'])
+})
+
+// Guards: a guest's merge from Home ending, untold, the watch of a thread above its host.
+test('a guest\'s merge from Home leaves the watches above its host, which hear of it', async () => {
+  const pm = session('pm')
+  session('host', { parentId: 's-pm' })
+  const guest = session('critic', { sessionType: 'thread_guest', threadId: 't-host' })
+  say(guest, merge)
+  ensureMergeCloseWatch(PR, pm.sessionId, pm.threadId)
+  await tap({ askId: ask(guest).askId })
+  expect([told, listWatches().map(w => w.to)]).toEqual([['s-critic'], ['t-pm']])
+  await _pollAllForTesting()
+  expect([told, listWatches()]).toEqual([['s-critic', 't-pm'], []])
+})
+
+// Guards: a full disk, once the tap was answered, leaving no word that who was told was not saved.
+test('a record of who was told that cannot be saved is logged, though the tap was answered', async () => {
+  const s = session('kid')
+  say(s, merge)
+  let take!: (took: boolean) => void
+  const wait = spyOn(globalThis, 'setTimeout').mockImplementation(((done: () => void) => { queueMicrotask(done) }) as never)
+  try { expect(await tap({ askId: ask(s).askId }, webDeps({ say: () => new Promise(r => { take = r }) }))).toBeUndefined() } finally { wait.mockRestore() }
+  const save = spyOn(idempotency, 'registerIdempotency').mockImplementation(() => { throw new Error('ENOSPC') })
+  const log = spyOn(process.stderr, 'write').mockReturnValue(true)
+  try {
+    take(false)
+    await settle(); await settle()
+    expect(log.mock.calls.filter(([l]) => String(l).includes('was not saved: ENOSPC'))).toHaveLength(1)
+  } finally { log.mockRestore(); save.mockRestore() }
 })
 
 // Guards: the daemon's own delivery reading a guest's session id as a thread, which nothing is in.

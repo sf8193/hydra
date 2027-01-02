@@ -27,7 +27,7 @@ import { openMergeAsks } from '../../sessions/items.js'
 import { isThreadAbove } from '../../sessions/lineage.js'
 import { fetchCommentsForGroup, type CommentLookup } from './pr-comments.js'
 import { recordMergedPr } from './merged-prs.js'
-import { forgetPrClosed, reopenedSince, tellPrEndedOnce } from './pr-end.js'
+import { forgetPrClosed, prEndTelling, reopenedSince, tellPrEndedOnce } from './pr-end.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 export {
@@ -332,7 +332,9 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed', at:
   if (wakesOn(entry, 'close')) {
     const note = `[PR Watch] ${entry.owner}/${entry.repo}#${entry.prNumber} was ${reason === 'merged' ? 'merged' : 'closed without merging'} (${entry.prUrl}), and is no longer watched. Clear any ask about it from your progress, then do what comes next.`
     // Keyed by the thread it lands in: a specialist's watch names the specialist, the ask that closed names the thread.
-    await tellPrEndedOnce({ prUrl: entry.prUrl, how: reason, to: watchThreadTarget(entry) }, async () => {
+    const end = { prUrl: entry.prUrl, how: reason, to: watchThreadTarget(entry) }, other = prEndTelling(end)
+    if (other) owed = !await other   // such as the ask this same poll closed
+    else await tellPrEndedOnce(end, async () => {
       if (!stands()) return false
       const { outcome, transient, changed } = await deliverToWatchThread(entry, undefined, note)
       owed = transient || changed
@@ -346,9 +348,7 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed', at:
 
 function endWatch(entry: WatchEntry, reason: 'merged' | 'closed'): void {
   process.stderr.write(`daemon: pr-watch: #${entry.prNumber} ${reason} (→ ${spelledBare(entry.to)}), auto-unwatching\n`)
-  watches.delete(watchKey(entry.prUrl, entry.to))
-  persist()
-  unpinWatch(entry)
+  dropWatch(entry)
   if (watchesForPr(entry.prUrl).length === 0) ports.onWatchRemoved(entry)
 }
 

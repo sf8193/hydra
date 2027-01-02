@@ -112,7 +112,7 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
     }
     // The title is its author's words sent in the operator's name: quoted so it cannot end its own quote.
     recordMergedPr({ prUrl: pr.facts.url, ...(pr.facts.title && { title: pr.facts.title }), threadId: asked.thread, at: nowMs() })
-    endWatchesAbove(pr.facts.url, asked.thread)
+    if (!asked.guest) endWatchesAbove(pr.facts.url, asked.thread)   // a guest's own ask: its host was not told, so those above it still are
     const end = { prUrl: pr.facts.url, how: 'merged' as const, to: asked.guest ?? asked.thread }
     let failed = 'it did not take the message'
     // A guest has no chat of its own, so hydra tells it, below.
@@ -121,11 +121,16 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
     // Only once the telling is under way: what closes the ask tells its session too, unless someone is.
     emit('pr:observed', { prUrl: pr.facts.url, state: 'MERGED', title: pr.facts.title, sha: pr.facts.sha, at: nowMs() })
     const settled = (async () => {
-      // Not told in the chat, hydra tells it: asked for now, this shares the notice of what closed the ask.
-      await Promise.all([told, notifyPrEndedOnce({ ...end, title: pr.facts.title })])
-      if (prEndedTold(end)) return undefined
-      process.stderr.write(`daemon: web: ${end.prUrl} merged, but ${end.to} was not told: ${failed}\n`)   // the tap may have been answered by now
-      return `Merged, but the session was not told: ${failed}`
+      try {
+        // Not told in the chat, hydra tells it: asked for now, this shares the notice of what closed the ask.
+        await Promise.all([told, notifyPrEndedOnce({ ...end, title: pr.facts.title })])
+        if (prEndedTold(end)) return undefined
+        process.stderr.write(`daemon: web: ${end.prUrl} merged, but ${end.to} was not told: ${failed}\n`)   // the tap may have been answered by now
+        return `Merged, but the session was not told: ${failed}`
+      } catch (err) {   // only the record of who was told throws: the disk is full, say
+        process.stderr.write(`daemon: web: ${end.prUrl} merged, but whether ${end.to} was told was not saved: ${why(err)}\n`)
+        return `Merged, but whether the session was told was not saved: ${why(err)}`
+      }
     })()
     const { promise: late, resolve } = Promise.withResolvers<undefined>()
     const timer = setTimeout(resolve, TOLD_WAIT_MS, undefined)

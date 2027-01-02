@@ -271,7 +271,7 @@ function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: Read
     kids: kids.map(boardKid),
     known,
     shown,
-    ci: new Map([r, ...kids].flatMap(k => k.watches.map(w => [w.prUrl, w.lastCheckStatus] as const))),
+    ci: new Map([r, ...kids].flatMap(k => k.watches.filter(w => w.lastCheckStatus !== 'unknown').map(w => [w.prUrl, w.lastCheckStatus] as const))),
   }
 }
 const boardKid = (k: SessionRow): BoardKid => {
@@ -297,6 +297,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
     return { ...rest, ...(waitLine ? { waitLine } : {}) }
   }
   const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !(stated && overview?.groups.some(g => g.items.length)) && !listed.has(selfListedKey(r.sessionId)) ? { self: selfOf(it.self) } : {}) }
+  const watches = [r, ...kids].flatMap(k => k.watches)
   return {
     sessionId: r.sessionId,
     ...(own ? { own: true as const } : {}),
@@ -314,7 +315,8 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
         // Newest artifacts first, as `links` has them.
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts.toReversed()],
         // The PRs a folded session watches are the row's too: no item holding one leaves it in this line, since that session has no row.
-        ci: [...new Map([...r.watches, ...kids.flatMap(k => k.watches)].map(w => [linkKey(w.prUrl), w] as const)).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
+        // The last one in wins, so those that know the checks go in again: a watch that only waits for the close never learns them.
+        ci: [...new Map([...watches, ...watches.filter(w => w.lastCheckStatus !== 'unknown')].map(w => [linkKey(w.prUrl), w] as const)).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         ...(p && r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
         ...board,
       },
