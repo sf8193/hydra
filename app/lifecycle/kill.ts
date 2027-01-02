@@ -14,6 +14,7 @@ import { emojiOf, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { unwatchBySession } from '../../connectors/github/pr-watch.js'
 import { emit } from '../../infra/event-bus.js'
 import { clearInterceptsForSession } from '../pane-probe.js'
+import { unstoppedPaneAtKill } from '../unstopped-pane.js'
 import { sessionsNaming, worktreeSuccession } from '../session-worktrees.js'
 import { runKillHook } from '../../infra/hooks.js'
 import { nowMs } from '../../shared/clock.js'
@@ -200,6 +201,8 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     // Stop learns a missing native id first where the provider can (Claude: pane discovery).
     const stopped = replaced ? undefined : await info.adapter.stop(info)
     if (stopped?.status === 'uncertain') process.stderr.write(`daemon: stop ${tmuxName}: uncertain (${stopped.reason}); the deferred kill will try again\n`)
+    const leftRunning = await unstoppedPaneAtKill(info, stopped)   // a pane an earlier revive in this thread left running goes too, or the thread is told
+    if (leftRunning) warn(leftRunning)
 
     transport.disconnect(info.sessionId)
     clearPhaseBudget(info.sessionId)

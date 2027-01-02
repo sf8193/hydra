@@ -236,7 +236,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     }
     if (reason !== undefined) {
       process.stderr.write(`daemon: codex resume stop for ${input.tmuxName} unconfirmed (${message}): ${reason}\n`)
-      throw new UnconfirmedStopError(`${message} (stop unconfirmed: ${reason})`)
+      throw new UnconfirmedStopError(`${message} (stop unconfirmed: ${reason})`, { tmuxName: input.tmuxName, host: input.host })
     }
     throw new Error(message)
   }

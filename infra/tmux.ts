@@ -7,6 +7,7 @@
 import { execFileSync, execFile } from 'child_process'
 import { NEW_SESSION_TIMEOUT_MS, TmuxEnvSweepError, tmuxNewSession } from './tmux-session.js'
 import { exactTarget } from './tmux-target.js'
+import { shq } from './exported-file.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { nowMs } from '../shared/clock.js'
 import { metered } from '../shared/loop-watch.js'
@@ -112,6 +113,12 @@ export function tmuxSessionState(name: string, opts: { ignoreHold?: boolean } = 
     return exitedWithStatus(err) ? 'dead' : 'not responding'
   }
 }
+
+/**
+ * The command a person types to end the tmux session `name`, and only that one: an exact target (a bare name takes any session that starts
+ * with it), in single quotes (zsh expands a word that starts with `=`).
+ */
+export const killSessionCommand = (name: string): string => `tmux kill-session -t ${shq(exactTarget(name))}`
 
 /** A session's liveness as tmux reports it: a tmux that does not answer is 'unreachable', not 'dead'. */
 export function tmuxLiveness(name: string, opts: { ignoreHold?: boolean } = {}): SessionLiveness {

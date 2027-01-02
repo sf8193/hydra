@@ -11,6 +11,9 @@ flowchart TD
         leftDead["left dead, listed once<br/><i>a bare recover lists it;<br/>recover idle or recover &lt;name&gt; brings it back</i>"]
     end
 
+    stray{"a pane an earlier<br/>resume left running?<br/><i>stop it first</i>"}
+    refused["<b>refuse</b><br/><i>kill it by hand, then resume</i>"]
+
     subgraph primitives["Shared Primitives<br/><i>session-lifecycle.ts</i>"]
         tryResume["<b>tryResume</b><br/>drives T1 + T2"]
         tryRespawn["<b>tryRespawn</b><br/>drives T3"]
@@ -36,18 +39,22 @@ flowchart TD
         crashed["name crashed → resume"]
     end
 
-    resume --> tryResume
-    recover --> tryResume
+    resume --> stray
+    recover --> stray
     auto --> idle
-    idle -- yes --> tryResume
+    idle -- yes --> stray
     idle -- no --> leftDead
-    respawn --> tryRespawn
+    respawn --> stray
+    stray -- "still running or not answering" --> refused
+    stray -- "none, or stopped now" --> tryResume
+    stray -- "none, or stopped now<br/>(respawn)" --> tryRespawn
 
     tryResume --> t1
     tryResume --> t2
 
     t1 -- ok --> waitForBridge
     t1 -- fail --> t2
+    t1 -- "its pane could not be stopped:<br/>kept on the record" --> fail
     t2 -- ok --> waitForBridge
     t2 -- fail --> tryRespawn
 
@@ -60,4 +67,4 @@ flowchart TD
     waitForBridge -- healthy --> thread
 
     detect --> check --> crashed
-    crashed --> tryResume
+    crashed --> stray

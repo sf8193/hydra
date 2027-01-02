@@ -82,8 +82,9 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
     lines: [
       "deadAt?: number",
       "givenUp: !!info.deadAt,",
-      "if (!info.deadAt) return false",
-      "for (const s of records) if (s.sessionId !== info.sessionId && s.tmuxName === info.tmuxName && !s.deadAt) return true",
+      "return !!info.deadAt && nameHeldLive(info.tmuxName, records, info.sessionId)",
+      "export function nameHeldLive(name: string, records: Iterable<Pick<OccupancySubject, 'sessionId' | 'tmuxName' | 'deadAt'>> = registry.values(), except?: string): boolean {",
+      "for (const s of records) if (s.sessionId !== except && s.tmuxName === name && !s.deadAt) return true",
     ],
   },
   'sessions/session-reachability.ts': {
