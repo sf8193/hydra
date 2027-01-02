@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { CodexEngineAdapter, writeCodexHooks } from '../../engines/codex-engine-adapter.js'
+import { CodexEngineAdapter, assertCodexNoDaemon, writeCodexHooks } from '../../engines/codex-engine-adapter.js'
 import * as codexRollout from '../../engines/codex-rollout.js'
 import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { readMark } from '../../engines/codex-mark.js'
@@ -226,5 +226,17 @@ describe('CodexEngineAdapter real paths', () => {
   test('classifyPersisted uses tmux liveness for codex just like every other engine', () => {
     expect(classifyPersisted({ engine: 'codex', codexThreadId: 'T-1' }, false)).toBe('dead')
     expect(classifyPersisted({ engine: 'codex', codexThreadId: 'T-1' }, true)).toBe('live')
+  })
+
+  test('assertCodexNoDaemon rejects old codex binaries without --no-daemon and accepts current ones', () => {
+    const dir = tempDir()
+    const oldBin = join(dir, 'codex-old')
+    const newBin = join(dir, 'codex-new')
+    writeFileSync(oldBin, '#!/bin/sh\necho "usage: codex [options]"\n')
+    writeFileSync(newBin, '#!/bin/sh\necho "      --no-daemon"\n')
+    chmodSync(oldBin, 0o755)
+    chmodSync(newBin, 0o755)
+    expect(() => assertCodexNoDaemon(oldBin)).toThrow('does not support --no-daemon')
+    expect(() => assertCodexNoDaemon(newBin)).not.toThrow()
   })
 })

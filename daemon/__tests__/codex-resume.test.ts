@@ -64,7 +64,7 @@ describe('CodexEngineAdapter.launch', () => {
       expect(cmd).toContain('--dangerously-bypass-approvals-and-sandbox')
       expect(cmd).toContain('--dangerously-bypass-hook-trust')
       expect(cmd).toContain('--no-daemon')
-      expect(r.identity.codexThreadId).toBeUndefined()
+      expect(r.identity.codexThreadId).toBe('T-hook-orig')
       expect(r.identity.codexHomeName).toBe('oldhome')
 
       // Another owner refuses.
@@ -95,6 +95,29 @@ describe('CodexEngineAdapter.launch', () => {
       expect(cmd).toContain(`export CODEX_HOME='${codexHomeDir('newname')}'`)
       expect(cmd).not.toContain('codex resume')
       expect('codexHomeName' in r.identity).toBe(false)
+    } finally { fake.restore() }
+  })
+
+  test('resumeSession falls back to carried history identity when prior session died before its first hook event', async () => {
+    const fake = withFakeTmux()
+    const installer = fakeInstaller()
+    const deadSid = 'dead-no-hook'
+    const adapter = new CodexEngineAdapter(
+      {} as any,
+      {} as any,
+      { values: () => [].values(), get: () => undefined },
+      installer,
+      {},
+      (tid, sid) => tid === 'th-no-hook' && sid === deadSid ? { codexThreadId: 'T-carried', codexHomeName: 'carriedhome', tmuxName: 'oldtmux' } : undefined,
+    )
+    try {
+      expect(adapter.recoveryPlan({ tmuxName: 'oldtmux', sessionId: deadSid, codexThreadId: 'T-carried', codexHomeName: 'carriedhome' }).resume)
+        .toEqual({ kind: 'at-launch', resumeSession: { fromSessionId: deadSid } })
+      const r = await adapter.launch({ ...baseInput, threadId: 'th-no-hook', continuation: { kind: 'resume-session', fromSessionId: deadSid } })
+      const cmd = fake.calls().findLast(c => c.startsWith('new-session'))!
+      expect(cmd).toContain(`codex resume 'T-carried' -m 'gpt'`)
+      expect(cmd).toContain(`export HYDRA_CODEX_HOME_NAME='carriedhome'`)
+      expect(r.identity).toEqual({ codexThreadId: 'T-carried', codexHomeName: 'carriedhome' })
     } finally { fake.restore() }
   })
 })
