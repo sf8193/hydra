@@ -951,6 +951,10 @@ test('Done that leaves nothing to answer says so once', () => {
     // An item left of its own is not a line to answer; another line is.
     expect(toldOf({ progress: { ...lines, at: 9, overview: item } })).toBe(1)
     expect(toldOf({ progress: { ...lines, needsYou: ['Ship?', 'Which?'] } })).toBe(0)
+    // Its turn ends with an item left, or said at a time the clock has since gone back from.
+    const turn = { ...lines, needsYou: [], holder: 'you', next: 'Ship?' }
+    expect(toldOf({ progress: { ...turn, at: 9, overview: item } })).toBe(1)
+    expect(toldOf({ progress: { ...turn, at: Date.now() + 60_000 } })).toBe(1)
     told.length = 0
     const called = asker(7, { attentionAt: 5 })
     for (let i = 0; i < 2; i++) markOperatorDismissed(called as never)

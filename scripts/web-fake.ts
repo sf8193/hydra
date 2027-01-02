@@ -354,7 +354,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
           // The answers of dismissAsks (app/web-quiet.ts), from what the fake holds.
           const asks = new Map(asksNow().map(a => [a.askId, a])), ids = new Set(change.targets.map(t => t.askId))
           const no = (error: string) => Response.json({ error }, { status: 409 }), changed = 'It changed since you looked', notDone = 'This item cannot be cleared with Done'
-          const asksInWords = (s: BoardSession) => asksNow().some(a => a.sessionId === s.sessionId && a.kind === 'said')
+          const asksInWords = (s: BoardSession) => [...asks.values()].some(a => a.sessionId === s.sessionId && (a.kind === 'said' || a.kind === 'item'))
           for (const { askId, rev } of change.targets) {
             const ask = asks.get(askId)
             if (isAttentionAsk(askId)) {
@@ -366,12 +366,16 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
             } else if (!ask?.canDone) return no(notDone)
             else if (ask.rev !== rev) return no(changed)
           }
+          const cleared = new Set([...ids].map(id => asks.get(id)?.sessionId))
           for (let i = asked.length; i--;) if (ids.has(asked[i]!.askId!)) asked.splice(i, 1)
           for (const s of flat(sessions)) {
             const self = s.progress?.self, turn = self?.holder === 'you' && ids.has(saidAskId(s.sessionId, self.move))
             if (turn) s.progress = { ...s.progress!, self: { ...self, holder: 'me' } }
             // With nothing left that it asks, a card or a merge too, hydra's call ends with it.
-            if (ids.has(troubleAskId(s.sessionId, 'attention')) || ([...ids].some(id => asks.get(id)?.sessionId === s.sessionId) && !asksNow().some(a => a.sessionId === s.sessionId && a.kind !== 'trouble'))) Object.assign(s, { holds: false, ...(s.status.state === 'needs_you' && { status: { ...s.status, state: 'idle' } }) })
+            const asksStill = !!cards[threads.get(s.sessionId) ?? '']?.length || asksNow().some(a => a.sessionId === s.sessionId && a.kind !== 'trouble')
+            if (!ids.has(troubleAskId(s.sessionId, 'attention')) && (asksStill || !cleared.has(s.sessionId))) continue
+            s.holds = false
+            if (s.status.state === 'needs_you') s.status = { ...s.status, state: 'idle' }
           }
           quiet = quietAfter(quiet, { kind: 'snooze', askIds: [...ids], until: 0 }, Date.now())
         }

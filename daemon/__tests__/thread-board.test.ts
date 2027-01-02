@@ -146,7 +146,7 @@ test('an item asks its child\'s turn only where that turn is an ask', async () =
   expect(await both()).toEqual([turn, turn])
   _setHydraConfigForTesting({ ...EMPTY_CONFIG, decisions: { enabled: true } } as never)
   appendLog(STATE_DIR, { event: 'asked', kind: 'ask', id: 'card-1', session: 'kid', thread: 't-kid', messageId: 'm', question: 'Which?', options: ['x', 'y'], pick: 'a', at: new Date(NOW).toISOString() } as never)
-  try { expect(await both()).toEqual([['card-1'], ['card-1']]) } finally { rmSync(join(STATE_DIR, DECISIONS_LOG)) }
+  try { expect([await both(), lendersOf([kid], [], NOW)[0]!.turn]).toEqual([[['card-1'], ['card-1']], undefined]) } finally { rmSync(join(STATE_DIR, DECISIONS_LOG)) }
   // A guest's card is not its own, and at a dialog the turn is hydra's word: lent as ever.
   const lent = (by: string, status?: 'plan_mode') => lenderOf(kid, effectiveTurnOf(kid, status, NOW), new Map([['t-kid', [{ session: by } as never]]])).turn?.holder
   expect([lent('kid'), lent('guest'), lent('kid', 'plan_mode')]).toEqual([undefined, 'you', 'you'])

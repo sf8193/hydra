@@ -157,7 +157,7 @@ export function dismissSaid(info: SessionInfo, ids: ReadonlySet<string>, stillAs
     for (const i of p.overview?.items ?? []) if (i.holder === 'you' && ids.has(saidItemId(info.sessionId, i.key))) i.dismissed = now
     p.needsYou = p.needsYou.filter(line => !cleared(line))
     if (!stillAsks(ended ? { ...info, progress: { ...p, holder: undefined } } : info)) markAnswered(info, now, { dismissed: true })
-    else if (ended && p.holder === 'you') delete p.holder
+    if (ended && p.holder === 'you') delete p.holder
   })
 }
 
