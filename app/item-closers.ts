@@ -79,8 +79,8 @@ function onMergeAsked({ threadId, sessionId, asks }: EventMap['items:merge-asked
 async function onPrObserved({ prUrl: seen, state, sha, title, at }: EventMap['pr:observed']): Promise<void> {
   const prUrl = canonicalPr(seen)?.prUrl
   if (!prUrl) return
+  if (state !== 'CLOSED') forgetPrClosed(prUrl, at)   // merged, it was opened again after any close
   if (state === 'OPEN') {
-    forgetPrClosed(prUrl, at)
     // An ask whose own read failed covers the first head a poll sees: a push in between is missed, every later one shows.
     if (sha) for (const ask of openMergeAsks()) if (ask.prUrl === prUrl) stampMergeSha(ask.askId, ask.rev, sha, reading.has(`${ask.askId} ${ask.rev}`), at)
     return

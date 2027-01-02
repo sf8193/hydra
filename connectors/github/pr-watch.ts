@@ -324,24 +324,24 @@ export function endWatchesAbove(prUrl: string, askerThreadId: string): void {
   for (const entry of watchesForPr(prUrl)) if (entry.auto && isThreadAbove(watchThreadTarget(entry), askerThreadId)) endWatch(entry, 'merged')
 }
 
-async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed'): Promise<void> {
-  if (!hasWatch(entry)) return
+/** `at`: when GitHub was asked. */
+async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed', at: number): Promise<void> {
+  // Asked again after each wait: the watch may have ended, or the PR been opened again, which leaves the watch to the next poll.
+  const stands = (): boolean => hasWatch(entry) && !(reason === 'closed' && reopenedSince(entry.prUrl, at))
+  let owed = false
   if (wakesOn(entry, 'close')) {
     const note = `[PR Watch] ${entry.owner}/${entry.repo}#${entry.prNumber} was ${reason === 'merged' ? 'merged' : 'closed without merging'} (${entry.prUrl}), and is no longer watched. Clear any ask about it from your progress, then do what comes next.`
-    let owed = false
     // Keyed by the thread it lands in: a specialist's watch names the specialist, the ask that closed names the thread.
     await tellPrEndedOnce({ prUrl: entry.prUrl, how: reason, to: watchThreadTarget(entry) }, async () => {
-      if (!hasWatch(entry)) return false   // ended while another was telling
+      if (!stands()) return false
       const { outcome, transient, changed } = await deliverToWatchThread(entry, undefined, note)
       owed = transient || changed
       return outcome.ok
     })
-    if (owed || !hasWatch(entry)) return
   }
+  if (owed || !stands()) return
   endWatch(entry, reason)
-  if (reason === 'merged') {
-    recordMergedPr({ prUrl: entry.prUrl, ...(entry.title && { title: entry.title }), threadId: entry.to, at: nowMs() })
-  }
+  if (reason === 'merged') recordMergedPr({ prUrl: entry.prUrl, ...(entry.title && { title: entry.title }), threadId: entry.to, at: nowMs() })
 }
 
 function endWatch(entry: WatchEntry, reason: 'merged' | 'closed'): void {
@@ -455,7 +455,7 @@ async function pollPrGroup(prUrl: string, group: WatchEntry[]): Promise<void> {
     if (reason || sha) emit('pr:observed', { prUrl, state: reason === 'merged' ? 'MERGED' : reason ? 'CLOSED' : 'OPEN', ...(sha && { sha }), ...(prData?.title && { title: prData.title }), at })
     if (reason) {
       // Not waited for: a notice can take minutes, and every other PR is polled after this one.
-      for (const entry of live) if (!ending.has(entry)) ending.set(entry, handlePrEnded(entry, reason).catch(err => {
+      for (const entry of live) if (!ending.has(entry)) ending.set(entry, handlePrEnded(entry, reason, at).catch(err => {
         process.stderr.write(`daemon: pr-watch: end delivery failed for ${prUrl} → ${spelledBare(entry.to)}: ${err}\n`)
       }).finally(() => ending.delete(entry)))
       return

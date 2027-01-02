@@ -572,6 +572,30 @@ test('however many polls see a PR ended while its watch is being told, it is tol
   expect(tries).toBe(1)
 })
 
+// Guards: a slow notice of a close ending the watch of a PR opened again meanwhile, so its session never hears that it merged.
+test('a PR opened again, or merged, while its close is being told keeps its watch, which hears the merge', async () => {
+  for (const between of ['open', 'merged']) {
+    clear(); told = []
+    const s = session('kid')
+    let land!: () => void
+    _setPortsForTesting({ onWatchRemoved: () => {}, deliver: async t => { await new Promise<void>(r => { land = r }); return deliver(t) } })
+    pr = { ...pr, state: 'open', merged: false }
+    await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['close'] })
+    setSystemTime(Date.now() + 10)
+    pr = { ...pr, state: 'closed' }
+    const polls = [_pollAllForTesting()]; await settle(); await settle()
+    setSystemTime(Date.now() + 10)
+    pr = between === 'open' ? { ...pr, state: 'open' } : { ...pr, merged: true }
+    polls.push(_pollAllForTesting()); await settle(); await settle()
+    land(); await Promise.all(polls)
+    expect([between, told.length, listWatches().length]).toEqual([between, 1, 1])
+    pr = { ...pr, state: 'closed', merged: true }
+    const last = _pollAllForTesting(); await settle(); await settle()
+    land(); await last
+    expect([between, told.length, listWatches().length]).toEqual([between, 2, 0])
+  }
+})
+
 // Guards: a watch on an open PR ended, and its session told, by an answer from before the PR was opened again.
 test('a poll answered late with CLOSED ends no watch of a PR opened since', async () => {
   const s = session('kid'), api = prWatchDeps.api
