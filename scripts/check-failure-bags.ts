@@ -64,6 +64,23 @@ function classifyBoolNode(node: ts.TypeNode | undefined): 'bool' | 'nullish' | '
   return 'other'
 }
 
+function unwrapTransparent(node: ts.TypeNode): ts.TypeNode | null {
+  if (ts.isParenthesizedTypeNode(node)) return node.type
+  if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) return node.type
+  if (ts.isArrayTypeNode(node)) return node.elementType
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && UNWRAP_WRAPPERS.has(node.typeName.text) && node.typeArguments?.length === 1) {
+    return node.typeArguments[0]
+  }
+  return null
+}
+
+function isOkFalseProperty(m: ts.TypeElement): boolean {
+  if (!ts.isPropertySignature(m) || !m.name || m.questionToken || !m.type) return false
+  if (propName(m.name) !== 'ok') return false
+  const t = unwrapParens(m.type)
+  return ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.FalseKeyword
+}
+
 /** Expand a TypeNode into union arms of intersected member sets (resolving same-file aliases and wrappers). */
 function expandType(
   node: ts.TypeNode,
@@ -72,23 +89,24 @@ function expandType(
   consumedLiterals: Set<ts.TypeLiteralNode>,
   recordConsumed: boolean,
 ): { arms: Arm[]; overflow: boolean } {
-  const cur = unwrapParens(node)
-  if (ts.isTypeLiteralNode(cur)) {
-    if (recordConsumed) consumedLiterals.add(cur)
-    return { arms: [[cur.members]], overflow: false }
+  const inner = unwrapTransparent(node)
+  if (inner) return expandType(inner, byName, visiting, consumedLiterals, recordConsumed)
+  if (ts.isTypeLiteralNode(node)) {
+    if (recordConsumed) consumedLiterals.add(node)
+    return { arms: [[node.members]], overflow: false }
   }
-  if (ts.isUnionTypeNode(cur)) {
+  if (ts.isUnionTypeNode(node)) {
     const arms: Arm[] = []
-    for (const part of cur.types) {
+    for (const part of node.types) {
       const res = expandType(part, byName, visiting, consumedLiterals, recordConsumed)
       if (res.overflow) return res
       arms.push(...res.arms)
     }
     return { arms, overflow: false }
   }
-  if (ts.isIntersectionTypeNode(cur)) {
+  if (ts.isIntersectionTypeNode(node)) {
     let arms: Arm[] = [[]]
-    for (const factor of cur.types) {
+    for (const factor of node.types) {
       const res = expandType(factor, byName, visiting, consumedLiterals, recordConsumed)
       if (res.overflow) return res
       const next: Arm[] = []
@@ -102,17 +120,8 @@ function expandType(
     }
     return { arms, overflow: false }
   }
-  if (ts.isTypeOperatorNode(cur) && cur.operator === ts.SyntaxKind.ReadonlyKeyword) {
-    return expandType(cur.type, byName, visiting, consumedLiterals, recordConsumed)
-  }
-  if (ts.isArrayTypeNode(cur)) {
-    return expandType(cur.elementType, byName, visiting, consumedLiterals, recordConsumed)
-  }
-  if (ts.isTypeReferenceNode(cur) && ts.isIdentifier(cur.typeName)) {
-    const name = cur.typeName.text
-    if (UNWRAP_WRAPPERS.has(name) && cur.typeArguments?.length === 1) {
-      return expandType(cur.typeArguments[0], byName, visiting, consumedLiterals, recordConsumed)
-    }
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+    const name = node.typeName.text
     const def = byName.get(name)
     if (def && !visiting.has(name)) {
       visiting.add(name)
@@ -131,14 +140,10 @@ function analyzeArm(arm: Arm): { isOkFalse: boolean; optFields: string[]; optBoo
   let isOkFalse = false
   for (const members of arm) {
     for (const m of members) {
-      if (!ts.isPropertySignature(m) || !m.name) continue
+      if (isOkFalseProperty(m)) isOkFalse = true
+      if (!ts.isPropertySignature(m) || !m.name || !m.questionToken) continue
       const name = propName(m.name)
       if (!name) continue
-      if (name === 'ok' && !m.questionToken && m.type) {
-        const t = unwrapParens(m.type)
-        if (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.FalseKeyword) isOkFalse = true
-      }
-      if (!m.questionToken) continue
       const isBool = classifyBoolNode(m.type) === 'bool'
       optMap.set(name, (optMap.get(name) ?? false) || isBool)
     }
@@ -150,30 +155,27 @@ function analyzeArm(arm: Arm): { isOkFalse: boolean; optFields: string[]; optBoo
   }
 }
 
-/** True when a type node (or a same-file alias/interface it references) contains a required `ok: false` property. */
+/** True when a top-level composition (same rules as expandType, without descending into property values) has a direct required `ok: false`. */
 function mentionsOkFalse(
   node: ts.TypeNode | ts.InterfaceDeclaration,
   byName: ReadonlyMap<string, TypeDef>,
   visited: Set<string>,
 ): boolean {
-  let found = false
-  const visit = (n: ts.Node) => {
-    if (found) return
-    if (ts.isPropertySignature(n) && n.name && !n.questionToken && propName(n.name) === 'ok' && n.type) {
-      const t = unwrapParens(n.type)
-      if (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.FalseKeyword) { found = true; return }
-    }
-    if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName)) {
-      const def = byName.get(n.typeName.text)
-      if (def && !visited.has(def.name)) {
-        visited.add(def.name)
-        if (mentionsOkFalse(def.node, byName, visited)) { found = true; return }
-      }
-    }
-    ts.forEachChild(n, visit)
+  if (ts.isInterfaceDeclaration(node)) return node.members.some(isOkFalseProperty)
+  const inner = unwrapTransparent(node)
+  if (inner) return mentionsOkFalse(inner, byName, visited)
+  if (ts.isTypeLiteralNode(node)) return node.members.some(isOkFalseProperty)
+  if (ts.isUnionTypeNode(node) || ts.isIntersectionTypeNode(node)) {
+    return node.types.some(t => mentionsOkFalse(t, byName, visited))
   }
-  visit(node)
-  return found
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+    const def = byName.get(node.typeName.text)
+    if (def && !visited.has(def.name)) {
+      visited.add(def.name)
+      return mentionsOkFalse(def.node, byName, visited)
+    }
+  }
+  return false
 }
 
 export type FailureBagHit = {
@@ -251,7 +253,7 @@ export function scanFailureBags(
       let cur = start
       while (cur.parent && ts.isTypeNode(cur.parent)) {
         const p = cur.parent
-        if (ts.isParenthesizedTypeNode(p) || ts.isIntersectionTypeNode(p) || ts.isUnionTypeNode(p)) {
+        if (ts.isIntersectionTypeNode(p) || ts.isUnionTypeNode(p) || unwrapTransparent(p) === cur) {
           cur = p
           continue
         }

@@ -97,10 +97,12 @@ describe('scripts/check-failure-bags.ts', () => {
         'type Extra = { b?: true }',
         'export function dist(): ({ ok: true } | { ok: false; a?: true }) & Extra { throw new Error("x") }',
         'export function distOnce(): ({ ok: true } | { ok: false; a?: true; b?: true }) & { c?: string } { throw new Error("x") }',
+        'export function wrappedBoth(): Readonly<{ ok: false; a?: true }> & Readonly<{ b?: true }> { throw new Error("x") }',
+        'export function wrappedOnce(): Readonly<{ ok: false; a?: true; b?: true }> & { c?: string } { throw new Error("x") }',
         'export type Outer = { ok: true; inner: { ok: false; a?: string; b?: string; c?: string } }',
         'export type OptionalOk = { ok?: false; a?: true; b?: true }',
         'type U = { a: 1 } | { a: 2 } | { a: 3 } | { a: 4 }',
-        'export type NonFailureBig = U & U & U & ({ x: 1 } | { x: 2 })',
+        'export type NonFailureBig = { onError?: (r: { ok: false; reason: string }) => void } & U & U & U & ({ x: 1 } | { x: 2 })',
         'function* g() { const re = yield /foo { ok: false; a?: true; b?: true }/; return re }',
         'export type Clean = { ok: false; reason: string; fn?: Map<string, () => boolean>; meta?: { a?: true; b?: true; c?: true } }',
         'export type OkWithOpts = { ok: true; a?: string; b?: string; c?: string }',
@@ -112,9 +114,11 @@ describe('scripts/check-failure-bags.ts', () => {
       { path: 'app/inline.ts', line: 2, optFields: ['a', 'b'], optBools: ['a', 'b'] },
       { path: 'app/inline.ts', line: 4, optFields: ['a', 'b'], optBools: ['a', 'b'] },
       { path: 'app/inline.ts', line: 5, optFields: ['a', 'b', 'c'], optBools: ['a', 'b'] },
-      { path: 'app/inline.ts', line: 6, optFields: ['a', 'b', 'c'], optBools: [] },
+      { path: 'app/inline.ts', line: 6, optFields: ['a', 'b'], optBools: ['a', 'b'] },
+      { path: 'app/inline.ts', line: 7, optFields: ['a', 'b', 'c'], optBools: ['a', 'b'] },
+      { path: 'app/inline.ts', line: 8, optFields: ['a', 'b', 'c'], optBools: [] },
     ])
-    expect(violations(files)).toHaveLength(4)
+    expect(violations(files)).toHaveLength(6)
 
     const overflowFail = [{
       path: 'app/overflow.ts',
