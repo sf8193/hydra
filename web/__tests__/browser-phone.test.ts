@@ -238,6 +238,7 @@ describeBrowser('the page in a browser: phone', (h) => {
 
   // Guards: Later under one card putting off cards not yet seen.
   test('Later under a card puts off that card alone, and the next comes up', async () => {
+    const clearLater = () => fetch(`${h.fake.url}/api/quiet`, { method: 'POST', body: JSON.stringify({ kind: 'later', thread: 'web-pixel', asks: ['First?'], until: 0 }) })
     try {
       for (const [hash, box, later] of [['#/turn', '.qa', '.rest'], ['#/s/web-pixel', '.pin', '.pin']] as const) {
         await threeCards(hash)
@@ -246,11 +247,11 @@ describeBrowser('the page in a browser: phone', (h) => {
         await until(`document.querySelector('${later}').textContent.includes('In 2 hours')`)
         await click(`${later} .btn`, 'In 2 hours')
         await onCard(box, 'Second?', '1 of 2')
-        const { quiet } = await (await fetch(`${h.fake.url}/api/board`)).json() as { quiet: { later: Record<string, object> } }
-        expect(Object.keys(quiet.later['web-pixel']!)).toEqual(['First?'])
-        await fetch(`${h.fake.url}/api/quiet`, { method: 'POST', body: JSON.stringify({ kind: 'later', thread: 'web-pixel', asks: ['First?'], until: 0 }) })
+        await waitFor(() => Object.keys(h.fake.later['web-pixel'] ?? {}).length > 0, 'Later to reach the server')
+        expect(Object.keys(h.fake.later['web-pixel']!)).toEqual(['First?'])
+        await clearLater()
       }
-    } finally { await make('answered?id=pixel') }
+    } finally { await clearLater(); await make('answered?id=pixel') }
   }, 20_000)
 
   // Guards: an answer by keyboard dropping the focus to the page, or onto an answer the next Enter would give.
