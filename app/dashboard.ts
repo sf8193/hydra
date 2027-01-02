@@ -266,14 +266,13 @@ const CI_WATCHES_MAX = 10
 const PROGRESS_STALE_MS = 30 * 60_000
 
 /** What a row's overview draws of the sessions folded into it, and the CI of the PRs it and they watch. */
-function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: ReadonlySet<string>, known: readonly BoardKid[]): OverviewContext {
-  const watches = [r, ...kids].flatMap(k => k.watches), checkOf = checksOf(watches)
+function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: ReadonlySet<string>, known: readonly BoardKid[], ci: OverviewContext['ci']): OverviewContext {
   return {
     ...(r.statusNeed && !r.turnCarried ? { statusNeed: true as const } : {}),
     kids: kids.map(boardKid),
     known,
     shown,
-    ci: new Map(watches.map(w => [prKey(w.prUrl), checkOf(w.prUrl)])),
+    ci,
   }
 }
 const boardKid = (k: SessionRow): BoardKid => {
@@ -292,14 +291,14 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
   // A decision card is an item whether or not the session sent progress: a row with cards and no progress still draws them.
   const it = itemsOf(r)
   const stated = !!it.stated
-  const overview = p || it.items.length ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(itemMark(r.sessionId, i)), overviewContext(r, kids, shown, known), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
+  const watches = [r, ...kids].flatMap(k => k.watches), checkOf = checksOf(watches)
+  const overview = p || it.items.length ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(itemMark(r.sessionId, i)), overviewContext(r, kids, shown, known, new Map(watches.map(w => [prKey(w.prUrl), checkOf(w.prUrl)]))), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
   const selfOf = (own: OwnItem): OwnItem => {
     const { waitUntil, wokenAt, ...rest } = own
     const waitLine = waitStatusText(waitUntil, wokenAt, r.now)
     return { ...rest, ...(waitLine ? { waitLine } : {}) }
   }
   const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !(stated && overview?.groups.some(g => g.items.length)) && !listed.has(selfListedKey(r.sessionId)) ? { self: selfOf(it.self) } : {}) }
-  const watches = [r, ...kids].flatMap(k => k.watches), checkOf = checksOf(watches)
   return {
     sessionId: r.sessionId,
     ...(own ? { own: true as const } : {}),

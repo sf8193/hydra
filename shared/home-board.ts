@@ -626,9 +626,10 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
     const w = waitMark(i.since ?? i.seen, now)
     const wl = waitStatusText(waitUntil, wokenAt, now)
     // A line draws each URL once: a link equal to the key's, the move's, the direct link's or the chip's (a thread the chip already opens) is not drawn again, nor is one sent twice.
-    const marked = (url: string): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ctx.ci.get(ciKey(url)) ?? '') ? { mark: ciMark(ctx.ci.get(ciKey(url))!) } : {}) })
+    const markOf = (url: string): string => ciMark(ctx.ci.get(ciKey(url)) ?? '')
+    const marked = (url: string): BoardItemLink => ({ url, label: linkLabel(url), ...(markOf(url) ? { mark: markOf(url) } : {}) })
     const shownLinks = dropRepeats(links ?? [], [i.url, i.moveUrl, direct, chip?.url, live?.url]).map(marked)
-    const moveMark = i.moveUrl ? ciMark(ctx.ci.get(ciKey(i.moveUrl)) ?? '') : ''
+    const moveMark = i.moveUrl ? markOf(i.moveUrl) : ''
     return { ...rest, ...(moveMark ? { moveMark } : {}), ...(direct ? { direct: marked(direct) } : {}), ...(w ? { wait: w } : {}), ...(wl ? { waitLine: wl } : {}), ...(shownLinks.length ? { links: shownLinks } : {}), ...(chip ? { chip } : {}) }
   }
   // The top On you lists an item held by you: its row says how many, and keeps only the ones the top could not list.

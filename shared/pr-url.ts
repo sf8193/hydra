@@ -22,5 +22,5 @@ export function canonicalPr(raw: string): { prUrl: string; prNumber: number } | 
 /** One name for a PR however its address is spelled; any other address is its own. */
 export const prKey = (url: string): string => canonicalPr(url)?.prUrl ?? url
 
-/** Whether an address is the PR's own page, or its /files: not a comment or a commit in it. */
-export const isPrPage = (url: string): boolean => /\/pull\/\d+(\/files)?\/*$/.test(url)
+/** Whether an address is the PR's own page, or its /files, whatever its query: not a comment or a commit in it. */
+export const isPrPage = (url: string): boolean => /\/pull\/\d+(\/files)?\/*(\?[^#]*)?$/.test(url)

@@ -242,8 +242,8 @@ describe('the sessions under an overview-sending one are rolled into its items',
   test('a watch on a PR\'s /files marks the item that links the PR, and no comment in it', () => {
     const rows = (link: string) => edit(pmRows().map(r => ({ ...r, watches: [] })), 'pm', { watches: [{ prUrl: `${pr(1949)}/files`, prNumber: 1949, lastCheckStatus: 'success' }] as never, progress: { ...pmRows()[0]!.progress!, overview: { items: [{ key: 'K', move: 'm', holder: 'me', seen: NOW, links: [link] }] } } as never })
     const drawn = (link: string) => { const p = board(rows(link)).sessions.find(s => s.name === 'pm')!.progress!; return [p.overview!.groups.flatMap(g => g.items.flatMap(i => i.links?.map(l => !!l.mark) ?? [])), looseCi(p.ci, p.overview!.groups).length] }
-    for (const page of [pr(1949), `${pr(1949)}/files`]) expect(drawn(page)).toEqual([[true], 0])
-    expect(drawn(`${pr(1949)}#issuecomment-1`)).toEqual([[false], 1])
+    for (const page of [pr(1949), `${pr(1949)}/files`, `${pr(1949)}/files?w=1`]) expect(drawn(page)).toEqual([[true], 0])
+    for (const inside of ['#issuecomment-1', '?w=1#issuecomment-1']) expect(drawn(pr(1949) + inside)).toEqual([[false], 1])
   })
 
   test('a named builder in trouble is a chip that says so', () => {
