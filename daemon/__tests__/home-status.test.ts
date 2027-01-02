@@ -56,9 +56,8 @@ describe('needsOperator', () => {
     expect(needsOperator(info, [])).toBe(true)
   })
   // Guards: a teammate's message in a listening thread clearing the row while the operator had still not answered.
-  test("anyone else's message answers nothing", () => {
-    // A record this build makes starts at 0 (doSpawnSession); only an older build's has no mark, and is answered by anyone's, below.
-    const info: Info = { threadId: 't1', progress: progress(['pick a name'], 200), lastOperatorMessageAt: 0 }
+  test("anyone else's message answers nothing, on a record the operator never wrote to", () => {
+    const info: Info = { threadId: 't1', progress: progress(['pick a name'], 200) }
     markUserMessaged(info, false, 300)
     expect(info.lastUserMessageAt).toBe(300)
     expect(needsOperator(info, [])).toBe(true)
@@ -95,13 +94,6 @@ describe('needsOperator', () => {
     const info: Info = { threadId: 't1' }
     expect(markAttention(info, 'elsewhere', 500)).toBe(false)
     expect(needsOperator(info, [])).toBe(false)
-  })
-  // Guards: deploy day, when no record has lastOperatorMessageAt yet, lighting up every need ever answered.
-  test('a record from before lastOperatorMessageAt is answered by its last message from anyone', () => {
-    expect(needsOperator({ progress: progress(['pick a name'], 200), lastUserMessageAt: 300 }, [])).toBe(false)
-    expect(needsOperator({ progress: progress(['pick a name'], 400), lastUserMessageAt: 300 }, [])).toBe(true)
-    // Once the operator has written under this build, only their messages count.
-    expect(needsOperator({ progress: progress(['pick a name'], 400), lastUserMessageAt: 500, lastOperatorMessageAt: 300 }, [])).toBe(true)
   })
 })
 

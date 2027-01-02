@@ -24,7 +24,7 @@ const expired = (e: EndedProgress): boolean => nowMs() - e.endedAt >= ENDED_PROG
 export function keepEndedProgress(
   all: Iterable<ThreadMetadata>,
   thread: ThreadMetadata,
-  info: Pick<SessionInfo, 'progress' | 'lastOperatorMessageAt' | 'lastUserMessageAt' | 'artifacts' | 'contextLinks'>,
+  info: Pick<SessionInfo, 'progress' | 'lastOperatorMessageAt' | 'artifacts' | 'contextLinks'>,
   endedAt: number,
 ): void {
   if (drawsChats() && (info.artifacts?.length || info.contextLinks?.length)) thread.links = { artifacts: mergeArtifacts(thread.links?.artifacts, info.artifacts ?? []).next, contextLinks: mergeArtifacts(thread.links?.contextLinks, info.contextLinks ?? []).next }
