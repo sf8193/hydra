@@ -4,7 +4,7 @@ import { answeredAt, cardsOf, dismissSaid, markOperatorDismissed } from '../infr
 import { on } from '../infra/event-bus.js'
 import { changeQuiet, unsnooze } from '../infra/web-quiet.js'
 import { nowMs } from '../shared/clock.js'
-import { isSaidAsk, isTroubleAsk, saidAskId, saidLinePrefix, troubleAskId } from '../shared/home-board.js'
+import { isAttentionAsk, isSaidAsk, isTroubleAsk, saidAskId, saidLinePrefix, troubleAskId } from '../shared/home-board.js'
 import { isQuietTime, LATER_MAX_MS } from '../shared/quiet.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { dismissItems, isItemAsk } from '../sessions/items.js'
@@ -37,10 +37,11 @@ export function dismissAsks(targets: readonly DoneTarget[], now = nowMs()): stri
   // A merge, a question, or an item whose card is open: each ends where it is answered.
   if (items.some(t => asks.get(t.askId)?.canDone === false)) return NOT_DONE
   for (const { askId, rev } of others) {
-    const info = [...registry.values()].find(s => troubleAskId(s.sessionId, 'attention') === askId)
-    if (info) {
-      if ((info.attentionAt ?? 0) <= answeredAt(info)) continue
-      if ((info.attentionAt ?? 0) > rev) return CHANGED
+    if (isAttentionAsk(askId)) {
+      const info = [...registry.values()].find(s => troubleAskId(s.sessionId, 'attention') === askId)
+      // Its session ended, or it was answered: gone already.
+      if (!info || (info.attentionAt ?? 0) <= answeredAt(info)) continue
+      if (info.attentionAt !== rev) return CHANGED
       // Asked since the call, and the page showed the call alone: closing it would close that unread.
       if ((info.progress?.at ?? 0) >= rev && progressAsks(info)) return CHANGED
       called.add(info)

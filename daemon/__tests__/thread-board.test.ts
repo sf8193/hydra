@@ -29,7 +29,7 @@ import { killsInProgress } from '../../sessions/kills.js'
 import { countDelivery } from '../../sessions/message-tally.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
 import { discord } from '../../shared/gateways/discord.js'
-import { saidItemId } from '../../shared/home-board.js'
+import { saidAskId, saidItemId } from '../../shared/home-board.js'
 import { MAX_OPEN_ITEMS } from '../../shared/items.js'
 import type { ProgressEntry } from '../../shared/progress-log.js'
 import { sanitizeStoredWaits } from '../../shared/waits.js'
@@ -128,6 +128,18 @@ test('an item that follows a child by `progress` is no ask of the parent\'s own'
   session('pm', { progress: { inFlight: 'x', next: 'y', needsYou: [], holder: 'me', at: NOW, overview: { at: NOW, items: [{ key: 'K', move: 'fix', builder: 'kid', seen: NOW }] } } })
   session('kid', { parentId: 's-pm', progress: { inFlight: 'x', next: 'y', needsYou: [], holder: 'me', at: NOW } })
   expect(asksNow()).toEqual([])
+})
+
+// Guards: a parent's item asking its child's turn by an id no ask has, where the child's own overview speaks for that turn.
+test('an item asks its child\'s turn only where that turn is an ask', async () => {
+  session('pm', { progress: { inFlight: 'x', next: 'y', needsYou: [], holder: 'me', at: NOW, overview: { at: NOW, items: [{ key: 'K', move: 'fix', builder: 'kid', seen: NOW }] } } })
+  const kid = session('kid', { parentId: 's-pm', progress: { inFlight: 'x', next: 'Merge PR #7', needsYou: [], holder: 'you', at: NOW, overview: { at: NOW, items: [{ key: 'L', move: 'tests', holder: 'me', seen: NOW }] } } })
+  const both = async () => [(await board()).onYou?.needs.map(n => n.askId) ?? [], asksNow().map(a => a.askId)]
+  expect(await both()).toEqual([[], []])
+  // Said after the overview, it is an ask again.
+  kid.progress!.at = NOW + 1
+  const turn = [saidAskId('s-kid', 'Merge PR #7')]
+  expect(await both()).toEqual([turn, turn])
 })
 
 // Guards: an ask gone from Home because its session crashed, or because the parent whose item shows it did.

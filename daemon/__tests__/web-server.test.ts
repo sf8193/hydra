@@ -12,7 +12,7 @@ import * as lifecycle from '../../app/session-lifecycle.js'
 import { filesOf } from '../../infra/web-files.js'
 import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
-import { dismissSaid, markOperatorWrote, needsOperator, openNeed } from '../../infra/home-status.js'
+import { dismissSaid, markOperatorDismissed, markOperatorWrote, needsOperator, openNeed } from '../../infra/home-status.js'
 import { changeQuiet, readQuiet, unsnooze } from '../../infra/web-quiet.js'
 import { asksNow } from '../../app/thread-board.js'
 import { bindWebQuiet } from '../../app/web-quiet.js'
@@ -924,11 +924,38 @@ test('Done is refused where the session has asked something else since', async (
     expect([await press(call, 5), needsOperator(info, [])]).toEqual([200, false])
     // Answered already, whatever the page had of it.
     expect(await press(call, 4)).toBe(200)
+    // Made up: no page was shown a call hydra has not made.
+    const later = asker(9, { attentionAt: 5, progress: { ...said('New?'), at: 10 } })
+    expect([await press(call, 999), needsOperator(later, [])]).toEqual([409, true])
+    registry.delete('done-9')
+    expect([await press(call, 5), await press(troubleAskId('done-9', 'login_required'), 5)]).toEqual([200, 409])
+    registry.set('done-9', info as never)
+    // A line that ends as the id of a call does is a line.
+    info.progress = { ...said('Fix:attention'), at: Date.now() + 1000 }
+    expect([await press(saidAskId('done-9', 'Fix:attention'), Bun.hash.crc32('Fix:attention')), needsOperator(info, [])]).toEqual([200, false])
     expect(await press(saidAskId('done-9', 'Which one?'), 1)).toBe(200)
     // Named by its key, an item gone is done, whatever else is asked.
     info.progress = { ...said('Else?'), at: Date.now() + 1000 }
     expect(await press(saidItemId('done-9', 'K'), 1)).toBe(200)
   } finally { persist.mockRestore(); registry.delete('done-9') }
+})
+
+// Guards: Done on a session's only line telling nobody, so its other lines stay put off and Home is not drawn again; or telling it twice.
+test('Done that leaves nothing to answer says so once', () => {
+  const told: string[] = [], off = on('session:need-answered', ev => { told.push(ev.sessionId) }, 'test'), line = new Set([saidAskId('done-7', 'Ship?')])
+  const lines = { inFlight: '', needsYou: ['Ship?'], next: '', at: 5 }, item = { at: 5, items: [{ key: 'K', move: 'fix', holder: 'you' as const, seen: 1 }] }
+  const toldOf = (over: object) => { told.length = 0; dismissSaid(asker(7, over) as never, line, openNeed); return told.length }
+  try {
+    expect([{}, { attentionAt: 5 }].map(more => toldOf({ progress: structuredClone(lines), ...more }))).toEqual([1, 1])
+    expect(toldOf({ progress: { ...lines, holder: 'you', next: 'Ship?' } })).toBe(1)
+    // An item left of its own is not a line to answer; another line is.
+    expect(toldOf({ progress: { ...lines, at: 9, overview: item } })).toBe(1)
+    expect(toldOf({ progress: { ...lines, needsYou: ['Ship?', 'Which?'] } })).toBe(0)
+    told.length = 0
+    const called = asker(7, { attentionAt: 5 })
+    for (let i = 0; i < 2; i++) markOperatorDismissed(called as never)
+    expect(told).toHaveLength(1)
+  } finally { off(); registry.delete('done-7') }
 })
 
 // Guards: a session's last item cleared and hydra's call or a turn answered long ago left up, or a turn it has said since closed unseen with it.

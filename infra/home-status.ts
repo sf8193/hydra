@@ -128,8 +128,15 @@ type OperatorMarkTarget = ReplyMarks & WaitFields & Partial<Pick<SessionInfo, 's
 const waitsForAnswer = (info: OperatorMarkTarget): boolean =>
   standingProgress(info)?.holder === 'you' || openLines(info) || (info.attentionAt ?? 0) > answeredAt(info)
 
+/** Makes `change`, and says once if it left nothing that waits for an answer. */
+function closing(info: OperatorMarkTarget, change: () => void): void {
+  const waited = waitsForAnswer(info)
+  change()
+  if (waited && !waitsForAnswer(info) && info.sessionId) emit('session:need-answered', { sessionId: info.sessionId })
+}
+
 /** The operator's message, or what a tap says for them, by any path: it answers what waits on them (needsOperator) and ends a standing "you" turn once per turn. The questions asked in words are closed by operatorReplied. */
-export const markOperatorWrote = (info: OperatorMarkTarget, now = nowMs(), message?: string): void => markAnswered(info, now, { message })
+export const markOperatorWrote = (info: OperatorMarkTarget, now = nowMs(), message?: string): void => closing(info, () => markAnswered(info, now, { message }))
 
 /** The session took words the operator wrote to it: they answer the questions it had asked by `sentAt`, which may be well before they landed. */
 export const operatorReplied = ({ sessionId, threadId }: Pick<SessionInfo, 'sessionId' | 'threadId'>, sentAt: number, messageId?: string): void =>
@@ -137,7 +144,7 @@ export const operatorReplied = ({ sessionId, threadId }: Pick<SessionInfo, 'sess
 
 /** The operator cleared what waits on them with nothing sent (Done): it closes as a message closes it, and is not logged as an answer. */
 export function markOperatorDismissed(info: OperatorMarkTarget, now = nowMs()): void {
-  markAnswered(info, now, { dismissed: true })
+  closing(info, () => markAnswered(info, now, { dismissed: true }))
 }
 
 /** The operator's Done on asks of the session's `progress` (app/thread-board.ts saidAsks), by their ids. With nothing left that it asks (`stillAsks`), its turn of "you" and hydra's own call close too. */
@@ -146,15 +153,16 @@ export function dismissSaid(info: SessionInfo, ids: ReadonlySet<string>, stillAs
   if (!p) return
   // By its own words alone: a turn that stood behind cleared lines was not shown, so it comes up now.
   const ended = cleared(p.next)
-  for (const i of p.overview?.items ?? []) if (i.holder === 'you' && ids.has(saidItemId(info.sessionId, i.key))) i.dismissed = now
-  p.needsYou = p.needsYou.filter(line => !cleared(line))
-  if (!stillAsks(ended ? { ...info, progress: { ...p, holder: undefined } } : info)) markOperatorDismissed(info, now)
-  else if (ended && p.holder === 'you') delete p.holder
+  closing(info, () => {
+    for (const i of p.overview?.items ?? []) if (i.holder === 'you' && ids.has(saidItemId(info.sessionId, i.key))) i.dismissed = now
+    p.needsYou = p.needsYou.filter(line => !cleared(line))
+    if (!stillAsks(ended ? { ...info, progress: { ...p, holder: undefined } } : info)) markAnswered(info, now, { dismissed: true })
+    else if (ended && p.holder === 'you') delete p.holder
+  })
 }
 
 function markAnswered(info: OperatorMarkTarget, now: number, how: { message?: string; dismissed?: never } | { dismissed: true }): void {
   const p = info.progress
-  const waited = waitsForAnswer(info)
   const wasOnYou = !!p && p.holder === 'you' && p.at > answeredAt(info)
   // What this message answers.
   const asked = p?.needsYou?.length ? p.needsYou : p?.next ? [p.next] : []
@@ -163,7 +171,6 @@ function markAnswered(info: OperatorMarkTarget, now: number, how: { message?: st
   if (wasOnYou && p.at <= answeredAt(info) && info.sessionId && info.tmuxName && info.threadId) {
     emit('session:operator-answered', { sessionId: info.sessionId, tmuxName: info.tmuxName, threadId: info.threadId, at: now, ...(how.dismissed ? { dismissed: true } : { asks: asked, ...(how.message && { message: how.message }) }) })
   }
-  if (waited && !waitsForAnswer(info) && info.sessionId) emit('session:need-answered', { sessionId: info.sessionId })
 }
 
 /**

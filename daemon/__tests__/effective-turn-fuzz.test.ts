@@ -61,15 +61,17 @@ function generate(seed: number, withFacts: boolean): Gen {
   return { sessions, statuses, facts }
 }
 
-/** Main's turn of a session: the standing progress's holder, next and next_url. */
-const mainTurn = (s: SessionInfo) => { const p = standingProgress(s); return p ? { ...(p.holder ? { holder: p.holder } : {}), next: p.next, ...(p.nextUrl ? { next_url: p.nextUrl } : {}) } : {} }
+/** A session's own word on its turn: the standing progress, whose "you" is no turn where an overview sent with it or since speaks for it. */
+const ownWord = (s: SessionInfo) => { const p = standingProgress(s); return p?.holder === 'you' && p.overview && p.at <= p.overview.at ? { ...p, holder: undefined } : p }
+/** Main's turn of a session: its own word's holder, next and next_url. */
+const mainTurn = (s: SessionInfo) => { const p = ownWord(s); return p ? { ...(p.holder ? { holder: p.holder } : {}), next: p.next, ...(p.nextUrl ? { next_url: p.nextUrl } : {}) } : {} }
 
 /** What decides a session's turn, from the spec alone: status; then, unless it declared "you", a reply owed to the operator; then an ask made since it last declared; then its own word. */
 function decided(g: Gen, s: SessionInfo): { fact?: 'status' | 'reply' | 'ask'; turn: { holder?: unknown; next?: string; next_url?: string } } {
   const status = g.statuses.get(s.sessionId)!
   const move = homeStatusMove(status)
   if (move) return { fact: 'status', turn: { holder: 'you', next: move, next_url: s.threadUrl } }
-  const p = standingProgress(s)
+  const p = ownWord(s)
   if (p?.holder !== 'you') {
     if (g.facts.pending.has(s.sessionId)) return { fact: 'reply', turn: { holder: 'me', next: 'answer the operator' } }
     // The asks as they were made, in order: a question ends the asked session's own open ask of the asker, and asking again moves an ask to the end.
@@ -134,7 +136,7 @@ test('with facts, each session\'s turn is the first fact in the order, and a ses
         expect(row.statusNeed, `seed ${seed}`).toBeUndefined()
         if (fact) { counts[fact]++; if (row.progress) expect(row.progress.by, `seed ${seed}`).toBe(fact) } else { expect(row.progress, `seed ${seed}`).toEqual(standingProgress(s)); counts.noFact++ }
       }
-      if (fact === 'ask' || fact === 'reply') expect(standingProgress(s)?.holder, `seed ${seed}: a declared "you" is never replaced by these`).not.toBe('you')
+      if (fact === 'ask' || fact === 'reply') expect(ownWord(s)?.holder, `seed ${seed}: a declared "you" is never replaced by these`).not.toBe('you')
       if (g.facts.coworker.has(s.sessionId) && !g.facts.pending.has(s.sessionId)) counts.coworker++
       if (g.facts.owes.has(s.sessionId)) counts.owes++
       counts.sessions++; touched += fact ? 1 : 0

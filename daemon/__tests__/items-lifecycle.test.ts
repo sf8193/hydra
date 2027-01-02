@@ -278,7 +278,7 @@ test('after /clear or a silent relaunch the next message carries the open items 
   expect(s.stateUntold).toBeUndefined()
 })
 
-// Guards: the key that calls two sessions duplicates is coarse (a shared PR link), so a hold or an ask moved on it can land on other work.
+// Guards: the waits, holds or open items of a duplicate lost when recovery ends it, or left on both threads, where the one that goes on is the one to have them (Design v5 G4).
 test('a duplicate that recovery folds into another, live or dead, hands over its waits, holds and items', async () => {
   const artifacts = ['https://github.com/o/r/pull/9']
   const hold = { id: 'h-1', dont: 'deploy', until: 'Monday', by: 'you' as const, setAt: NOW, setBy: 'x' }

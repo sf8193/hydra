@@ -158,6 +158,7 @@ export const isSaidAsk = (askId: string): boolean => /^said(-item)?:/.test(askId
 /** What names a session's trouble, which nobody asked: `attention` is hydra's own call, the one Done clears. */
 export const troubleAskId = (sessionId: string, kind: HomeStatus | 'attention' | 'crashed'): string => `tr:${sessionId}:${kind}`
 export const isTroubleAsk = (askId: string): boolean => askId.startsWith('tr:')
+export const isAttentionAsk = (askId: string): boolean => isTroubleAsk(askId) && askId.endsWith(':attention')
 /** Words as compared: case and spacing apart. */
 export const plain = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 

@@ -4,7 +4,7 @@
 
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardGroup } from '../shared/session-group.js'
-import { saidAskId, saidItemId, troubleAskId, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
+import { isAttentionAsk, isSaidAsk, saidAskId, saidItemId, saidLinePrefix, troubleAskId, type BoardSession, type HomeBoard, type HomeStatus } from '../shared/home-board.js'
 import type { Act } from '../shared/acts.js'
 import { quietAfter } from '../shared/quiet.js'
 import type { ProjectedAsk } from '../shared/project-board.js'
@@ -351,11 +351,28 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         const change = await req.json() as QuietRequest
         if (change.kind !== 'done') quiet = quietAfter(quiet, change, Date.now())
         else {
+          // The answers of dismissAsks (app/web-quiet.ts), from what the fake holds.
           const asks = new Map(asksNow().map(a => [a.askId, a])), ids = new Set(change.targets.map(t => t.askId))
-          if (change.targets.some(t => asks.get(t.askId)?.canDone === false)) return Response.json({ error: 'This item cannot be cleared with Done' }, { status: 409 })
-          if (change.targets.some(t => asks.get(t.askId)?.rev !== t.rev)) return Response.json({ error: 'It changed since you looked' }, { status: 409 })
-          for (const s of flat(sessions)) if ([saidAskId(s.sessionId, s.progress?.self?.move ?? ''), troubleAskId(s.sessionId, 'attention')].some(id => ids.has(id))) Object.assign(s, { holds: false, progress: undefined, ...(s.status.state === 'needs_you' && { status: { ...s.status, state: 'idle' } }) })
+          const no = (error: string) => Response.json({ error }, { status: 409 }), changed = 'It changed since you looked', notDone = 'This item cannot be cleared with Done'
+          const asksInWords = (s: BoardSession) => asksNow().some(a => a.sessionId === s.sessionId && a.kind === 'said')
+          for (const { askId, rev } of change.targets) {
+            const ask = asks.get(askId)
+            if (isAttentionAsk(askId)) {
+              const s = flat(sessions).find(s => troubleAskId(s.sessionId, 'attention') === askId)
+              if (s && (s.holds || s.status.state === 'needs_you') && (ask?.rev !== rev || asksInWords(s))) return no(changed)
+            } else if (!ask && isSaidAsk(askId)) {
+              const lines = saidLinePrefix(askId)
+              if (lines && [...asks.keys()].some(id => id.startsWith(lines))) return no(changed)
+            } else if (!ask?.canDone) return no(notDone)
+            else if (ask.rev !== rev) return no(changed)
+          }
           for (let i = asked.length; i--;) if (ids.has(asked[i]!.askId!)) asked.splice(i, 1)
+          for (const s of flat(sessions)) {
+            const self = s.progress?.self, turn = self?.holder === 'you' && ids.has(saidAskId(s.sessionId, self.move))
+            if (turn) s.progress = { ...s.progress!, self: { ...self, holder: 'me' } }
+            // With nothing left that it asks, hydra's call ends too.
+            if ([...ids].some(id => id === troubleAskId(s.sessionId, 'attention') || asks.get(id)?.sessionId === s.sessionId) && !asksInWords(s)) Object.assign(s, { holds: false, ...(s.status.state === 'needs_you' && { status: { ...s.status, state: 'idle' } }) })
+          }
           quiet = quietAfter(quiet, { kind: 'snooze', askIds: [...ids], until: 0 }, Date.now())
         }
         emit({ type: 'board' })

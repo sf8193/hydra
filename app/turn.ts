@@ -6,7 +6,7 @@ import { nextWait, type Wait } from '../shared/waits.js'
 import { listedHolds, toBoardHolds, type ListedHold } from '../shared/holds.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
 import { effectiveTurn, homeStatusMove, standingProgress, turnSeenOf, type EffectiveTurn } from '../infra/home-status.js'
-import { itemsFollowing, itemsOf, openItems, turnsUnder, type HomeStatus, type OverviewItem, type TurnLender } from '../shared/home-board.js'
+import { itemsFollowing, itemsOf, linesAreNeeds, openItems, turnsUnder, type HomeStatus, type OverviewItem, type TurnLender } from '../shared/home-board.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { owesReply } from './reply-guard.js'
@@ -43,8 +43,10 @@ function onWait(wait: Wait | undefined, p: SessionProgress | undefined): Session
 export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: number = nowMs()): EffectiveTurn {
   const wait = nextWait(ownerWaitsOf(info)), p = onWait(wait, standingProgress(info))   // items declare no turn
   const since = status ? statusSince(info.sessionId, status, now) : undefined
+  // A turn of "you" that an overview speaks for is no ask (linesAreNeeds), so no item that follows it may ask it.
+  const holder = p?.holder === 'you' && !linesAreNeeds(p) ? undefined : p?.holder
   return effectiveTurn({
-    declared: p ? { holder: p.holder, next: p.next, nextUrl: p.nextUrl, ...(p.act ? { act: p.act } : {}), ...(p.phase ? { phase: p.phase } : {}), ...(p.waitUntil !== undefined ? { waitUntil: p.waitUntil } : {}), ...(p.meanwhile ? { meanwhile: p.meanwhile } : {}), ...(p.wokenAt !== undefined ? { wokenAt: p.wokenAt } : {}), at: p.at, since: turnSeenOf(p) } : { ...(wait?.wokenAt !== undefined && { wokenAt: wait.wokenAt }) },
+    declared: p ? { holder, next: p.next, nextUrl: p.nextUrl, ...(p.act ? { act: p.act } : {}), ...(p.phase ? { phase: p.phase } : {}), ...(p.waitUntil !== undefined ? { waitUntil: p.waitUntil } : {}), ...(p.meanwhile ? { meanwhile: p.meanwhile } : {}), ...(p.wokenAt !== undefined ? { wokenAt: p.wokenAt } : {}), at: p.at, since: turnSeenOf(p) } : { ...(wait?.wokenAt !== undefined && { wokenAt: wait.wokenAt }) },
     threadUrl: sessionUrl(info),
     ...(wait ? { wait: wait.at } : {}),
     ...(status ? { status } : {}),
