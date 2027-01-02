@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { findFailureBags, scanFailureBags, violations } from '../../scripts/check-failure-bags.js'
+import { scanFailureBags, violations } from '../../scripts/check-failure-bags.js'
+
+const findFailureBags = (files: Array<{ path: string; text: string }>) => scanFailureBags(files).hits
 
 describe('scripts/check-failure-bags.ts', () => {
   // Guards: flat `{ ok: false }` failure bags regressing with >2 optional fields or >1 optional boolean, plus non-`ok` `false` properties.
@@ -171,22 +173,31 @@ describe('scripts/check-failure-bags.ts', () => {
         'export type Exact64Failure = D6',
         'export type BigUnionFailure = D6 | D6',
         'export type OrderIndependent = D6 | D6 | { ok: false; a?: true; b?: true }',
+        'export type OrderWrapped = D6 | D6 | Readonly<{ ok: false; a?: true; b?: true }>',
+        'export type OrderContainer = D6 | D6 | Promise<{ ok: false; a?: true; b?: true }>',
+        'export type OrderIntersect = D6 | D6 | ({ ok: false; a?: true; b?: true } & { c?: true })',
+        'export type OrderDistProm = (U & U & U & ({ x: 1 } | { x: 2 })) & (Promise<{ ok: false; a?: true; b?: true }> | { ok: true })',
         'type W = Promise<{ ok: false }>',
         'export type Unpoisoned = (U & U & U & ({ x: 1 } | { x: 2 }) & W) | W',
       ].join('\n'),
     }]
     expect(scanFailureBags(overflowCases)).toEqual({
-      hits: [],
+      hits: [
+        { path: 'app/overflow.ts', line: 18, optFields: ['a', 'b'], optBools: ['a', 'b'] },
+      ],
       overflows: [
         { path: 'app/overflow.ts', line: 6 },
         { path: 'app/overflow.ts', line: 7 },
         { path: 'app/overflow.ts', line: 13 },
         { path: 'app/overflow.ts', line: 14 },
+        { path: 'app/overflow.ts', line: 15 },
         { path: 'app/overflow.ts', line: 16 },
+        { path: 'app/overflow.ts', line: 17 },
+        { path: 'app/overflow.ts', line: 20 },
         { path: 'app/overflow.ts', line: 9 },
       ],
     })
-    expect(violations(overflowCases, ['app/overflow.ts: [<intersection-overflow>] bool:[]'])).toHaveLength(7)
+    expect(violations(overflowCases, ['app/overflow.ts: [<intersection-overflow>] bool:[]'])).toHaveLength(11)
   })
 
   // Guards: skip() filters, sorted line-independent multiset ALLOWED keys (decrementing one per hit), bool escalation, and stale entries.
