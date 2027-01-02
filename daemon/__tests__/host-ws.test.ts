@@ -784,13 +784,13 @@ describe('connectHost: what it refuses, and how it reconnects', () => {
 
   // Regression: the ack reset the backoff, so two workers with one name took the host from each other every second, forever.
   test('reconnects back off while connections do not last, and start over once one does', async () => {
-    const daemon = fakeDaemon(n => ({ code: WS_CLOSE_CODE.SUPERSEDED, ms: n === 6 ? 50 : 0 }))
+    const daemon = fakeDaemon(n => ({ code: WS_CLOSE_CODE.SUPERSEDED, ms: n === 6 ? 400 : 0 }))
     try {
-      workers.push(connectHost(opts({ url: daemon.url, ...quick(), initialBackoffMs: 30, maxBackoffMs: 60_000, stableResetMs: 30 })))
+      workers.push(connectHost(opts({ url: daemon.url, ...quick(), initialBackoffMs: 30, maxBackoffMs: 60_000, stableResetMs: 100 })))
       await until(() => daemon.dials.length >= 7)
       const gaps = daemon.dials.slice(1).map((t, i) => t - daemon.dials[i]!)
       expect(gaps[4]!).toBeGreaterThanOrEqual(450)   // the fifth wait: 30 ms doubled four times
-      expect(gaps[5]!).toBeLessThan(900)             // the sixth connection lasted: 30 ms again, not 960
+      expect(gaps[5]!).toBeLessThan(1_200)           // the sixth connection lasted its 400 ms, then 30 ms again, not 960
     } finally { daemon.stop() }
   })
 
