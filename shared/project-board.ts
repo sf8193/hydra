@@ -2,7 +2,7 @@
 // that follows a child's thread says what the child says. Pure: app/thread-board.ts takes the snapshots, and every surface reads the answer.
 
 import type { FeedState } from './feed.js'
-import { itemAskKey, type HomeStatus, type ProgressOverview, type SentItem } from './home-board.js'
+import { itemAskKey, troubleAskId, type HomeStatus, type ProgressOverview, type SentItem } from './home-board.js'
 import { isOpen, isPushedSince, linkOf, normalizeItemKey, openItems, type ItemHolder, type OperatorAskMeta, type ThreadItem } from './items.js'
 import type { Phase } from './phases.js'
 
@@ -14,7 +14,10 @@ export type BoardMember = {
 }
 /** An open decision card. `case`: the key of the item it is about. `sessionId`: who asked. */
 export type BoardChoice = { id: string; threadId: string; sessionId?: string; case?: string; question: string; askedAt: number; url?: string }
+/** What a session asks in its `progress`, which has no ids of its own (`saidAskId`). `rev` changes with its words. */
+export type BoardSaid = Pick<AskBase, 'askId' | 'rev' | 'text' | 'askedAt' | 'threadId' | 'sessionId' | 'canDone'> & { key?: string; prUrl?: string; contextMsgId?: string }
 export type BoardSnapshot = {
+  said?: readonly BoardSaid[]
   threads: readonly { threadId: string; items?: readonly ThreadItem[] }[]; sessions: readonly BoardMember[]; decisions?: readonly BoardChoice[]
   /** When each snoozed ask wakes, ms. */
   snoozedUntil?: Readonly<Record<string, number>>; now: number
@@ -23,7 +26,7 @@ export type BoardSnapshot = {
 type AskBase = {
   askId: string; rev: number; text: string; askedAt: number
   /** Where it was asked, and by whom; no session when nobody runs there. */
-  threadId: string; sessionId?: string
+  threadId: string; sessionId?: string; guest?: true
   /** The topmost item it belongs to, when that is not its own. */
   under?: { threadId: string; normKey: string }
   canDone: boolean; canSnooze: boolean
@@ -31,7 +34,8 @@ type AskBase = {
 type Context = Pick<OperatorAskMeta, 'contextMsgId' | 'contextMsgUrl'>
 export type ProjectedAsk = AskBase & (
   | { kind: 'item'; key: string; normKey: string; ask: 'answer' | 'do' } & Context
-  | { kind: 'item'; key: string; normKey: string; ask: 'merge'; prUrl: string; pushedSince: boolean } & Context
+  | { kind: 'item'; key: string; normKey: string; ask: 'merge'; prUrl: string; askedSha?: string; pushedSince: boolean } & Context
+  | { kind: 'said'; key?: string; prUrl?: string; contextMsgId?: string }
   | { kind: 'choice'; key?: string; normKey?: string; url?: string }
   | { kind: 'trouble'; troubleKind: HomeStatus | 'attention' })
 
@@ -107,7 +111,7 @@ function oncePerPr(asks: readonly ProjectedAsk[], saidAbove: ReadonlySet<string>
   return asks.filter(a => a.kind !== 'item' || a.ask !== 'merge' || first.get(a.prUrl) === a)
 }
 
-export function projectBoard({ threads, sessions, decisions = [], snoozedUntil = {}, now }: BoardSnapshot): ProjectedBoard {
+export function projectBoard({ threads, sessions, said = [], decisions = [], snoozedUntil = {}, now }: BoardSnapshot): ProjectedBoard {
   const running = sessions.filter(s => s.live)
   const liveIn = new Map(running.filter(s => !s.guest).map(s => [s.threadId, s])), byName = new Map(running.map(s => [s.name.toLowerCase(), s]))
   const guests = new Set(sessions.filter(s => s.guest).map(s => s.sessionId))
@@ -116,25 +120,30 @@ export function projectBoard({ threads, sessions, decisions = [], snoozedUntil =
     ...sessions.flatMap(({ guest, threadId, sessionId, guestItems }) => guest ? openItems(guestItems).map(item => ({ threadId, sessionId, guest, item })) : []),
   ]
   const { sameAs, topOf } = rollup(entries, sessions)
-  const placed = (threadId: string, sessionId: string | undefined, own?: Entry): Pick<AskBase, 'threadId' | 'sessionId' | 'under'> => {
+  const placed = (threadId: string, sessionId: string | undefined, own?: Entry): Pick<AskBase, 'threadId' | 'sessionId' | 'guest' | 'under'> => {
     const top = sessionId && guests.has(sessionId) ? undefined : topOf(threadId, own)
-    return { threadId, ...(sessionId && { sessionId }), ...(top && top !== own && { under: { threadId: top.threadId, normKey: top.item.normKey } }) }
+    return { threadId, ...(sessionId && { sessionId }), ...(sessionId && guests.has(sessionId) && { guest: true as const }), ...(top && top !== own && { under: { threadId: top.threadId, normKey: top.item.normKey } }) }
   }
 
   const saidAbove = new Set([...sameAs.keys()].flatMap(({ item: { on } }) => on.kind === 'operator' ? [on.askId] : []))
+  // An item whose card is open is that card's to answer: a guest's card its own, never its host's.
+  const caseOf = (by: { threadId: string; sessionId?: string }, key: string): string => `${guests.has(by.sessionId ?? '') ? by.sessionId : by.threadId}\n${normalizeItemKey(key)}`
+  const carded = new Set(decisions.flatMap(d => d.case ? caseOf(d, d.case) : []))
+  const isCarded = (by: { threadId: string; sessionId?: string }, key: string | undefined): boolean => key !== undefined && carded.has(caseOf(by, key))
   const allAsks = oncePerPr([
     ...entries.flatMap((e): ProjectedAsk[] => {
       const { key, normKey, rev, text, on } = e.item
       if (on.kind !== 'operator') return []
       const base = { kind: 'item' as const, key, normKey, rev, text: text || key, askId: on.askId, askedAt: on.askedAt, ...placed(e.threadId, e.sessionId, e), ...(on.contextMsgId && { contextMsgId: on.contextMsgId }), ...(on.contextMsgUrl && { contextMsgUrl: on.contextMsgUrl }), canSnooze: true }
-      return [on.ask === 'merge' ? { ...base, ask: on.ask, prUrl: on.prUrl, pushedSince: isPushedSince(e.item), canDone: false } : { ...base, ask: on.ask, canDone: on.ask === 'do' }]
+      return [on.ask === 'merge' ? { ...base, ask: on.ask, prUrl: on.prUrl, ...(on.askedSha && { askedSha: on.askedSha }), pushedSince: isPushedSince(e.item), canDone: false } : { ...base, ask: on.ask, canDone: on.ask === 'do' && !isCarded(e, key) }]
     }),
+    ...said.map((s): ProjectedAsk => ({ ...s, kind: 'said', ...placed(s.threadId, s.sessionId), canDone: s.canDone && !isCarded(s, s.key), canSnooze: true })),
     ...decisions.map((d): ProjectedAsk => {
       const normKey = d.case && normalizeItemKey(d.case)
       const about = entries.find(e => !e.guest && e.threadId === d.threadId && e.item.normKey === normKey)
       return { kind: 'choice', askId: d.id, rev: 1, text: d.question, askedAt: d.askedAt, ...placed(d.threadId, d.sessionId, about), ...(d.case && { key: d.case, normKey }), ...(d.url && { url: d.url }), canDone: false, canSnooze: true }
     }),
-    ...sessions.flatMap(({ sessionId, threadId, trouble: t }): ProjectedAsk[] => t ? [{ kind: 'trouble', troubleKind: t.kind, askId: `tr:${sessionId}:${t.kind}`, rev: t.since, text: t.text, askedAt: t.since, ...placed(threadId, sessionId), canDone: t.kind === 'attention', canSnooze: false }] : []),
+    ...sessions.flatMap(({ sessionId, threadId, trouble: t }): ProjectedAsk[] => t ? [{ kind: 'trouble', troubleKind: t.kind, askId: troubleAskId(sessionId, t.kind), rev: t.since, text: t.text, askedAt: t.since, ...placed(threadId, sessionId), canDone: t.kind === 'attention', canSnooze: false }] : []),
   ].sort((a, b) => a.askedAt - b.askedAt || a.askId.localeCompare(b.askId)), saidAbove)
 
   const asked = new Set(allAsks.map(a => a.askId)), childOf = new Map([...sameAs].map(([child, parent]) => [parent, child]))
@@ -176,18 +185,20 @@ function sentItem({ key, text, on, url, phase, since, childChip, note }: Project
   const builder = on.kind === 'outside' ? undefined : childChip?.name ?? (on.kind === 'session' ? on.name : undefined)
   const holder = on.kind === 'operator' ? 'you' : on.kind === 'outside' ? { external: on.name } : on.kind === 'session' && follows ? undefined : 'me'
   return {
-    key, move: text || key, since, seen: since, ...(phase && { phase }), ...(url && (on.kind === 'operator' ? { moveUrl: url } : { url })), ...(note && { label: note }),
+    key, move: text || key, since, seen: since, ...(on.kind === 'operator' && { askId: on.askId }), ...(phase && { phase }), ...(url && (on.kind === 'operator' ? { moveUrl: url } : { url })), ...(note && { label: note }),
     ...(on.kind === 'queued' ? { notStarted: true as const } : { ...(builder && { builder }), ...(holder && { holder }) }),
   }
 }
 
-/** `p` with these lines among its overview's items. `own`: the session's items, each in place of the one `p` has by that key, unless it ended before `p` had that one. */
+/** Whether one of a session's own items stands in place of what its `progress` has by that key: unless it ended before `progress` had that one. */
+export const replacedBy = (own: readonly ThreadItem[], i: SentItem): boolean => own.some(o => o.normKey === normalizeItemKey(i.key) && (isOpen(o) || o.updatedAt >= i.seen))
+
+/** `p` with these lines among its overview's items. `own`: the session's items, each in place of the one `p` has by that key (replacedBy). */
 export function withLines<P extends FeedState>(p: P, lines: readonly ProjectedItem[], own: readonly ThreadItem[], follows: (line: ProjectedItem) => boolean = () => true): P & { overview?: ProgressOverview } {
   const was: Partial<ProgressOverview> | undefined = p.overview
   if (!lines.length && !was) return p as P & { overview?: ProgressOverview }
-  const replaced = (i: SentItem): boolean => own.some(o => o.normKey === normalizeItemKey(i.key) && (isOpen(o) || o.updatedAt >= i.seen))
   const sent = lines.map(l => ({ l, item: sentItem(l, follows(l)) }))
   const askUrls = Object.fromEntries(sent.flatMap(({ l, item }) => l.on.kind === 'operator' && l.on.contextMsgUrl ? [[itemAskKey(item.key, item.move), l.on.contextMsgUrl]] : []))
   // `at`: as old as can be, so a `needs_you` line sent with no overview still stands beside these.
-  return { ...p, askUrls: { ...p.askUrls, ...askUrls }, overview: { at: 0, ...was, items: [...sent.map(s => s.item), ...(was?.items ?? []).filter(i => !replaced(i))] } }
+  return { ...p, askUrls: { ...p.askUrls, ...askUrls }, overview: { at: 0, ...was, items: [...sent.map(s => s.item), ...(was?.items ?? []).filter(i => !replacedBy(own, i))] } }
 }

@@ -3,15 +3,16 @@ import { afterEach, beforeEach, expect, jest, setSystemTime, spyOn, test } from 
 import { readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { isSessionComplete } from '../../app/auto-handoff.js'
-import { __test as dash, homeHoldersFor, needsHeld } from '../../app/dashboard.js'
+import { __test as dash, homeHoldersFor } from '../../app/dashboard.js'
 import { onThreadDeleted } from '../../app/destroy.js'
 import { _closeFeedWindowsForTesting, _resetFeedsForTesting, bindFeeds } from '../../app/feeds.js'
 import { __test as classic } from '../../app/home-classic.js'
 import { _unbindItemClosersForTesting, bindItemClosers } from '../../app/item-closers.js'
 import { _unbindProgressLogForTesting, bindProgressLog } from '../../app/progress-log.js'
+import { asksNow, boardNow } from '../../app/thread-board.js'
 import { moveKept, recordHome, unlinkRehomed } from '../../app/thread-kept.js'
-import { boardNow } from '../../app/thread-board.js'
-import { itemsListed, lendersOf, liveNamesOf, turnOf } from '../../app/turn.js'
+import { effectiveTurnOf, itemsListed, lenderOf, lendersOf, liveNamesOf, turnOf } from '../../app/turn.js'
+import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
 import { decisionsFrom } from '../../app/web-decisions.js'
 import { changesSince, fleetNow } from '../../app/web-fleet.js'
 import { panelOf } from '../../app/web-panel.js'
@@ -29,6 +30,7 @@ import { killsInProgress } from '../../sessions/kills.js'
 import { countDelivery } from '../../sessions/message-tally.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
 import { discord } from '../../shared/gateways/discord.js'
+import { saidAskId, saidItemId } from '../../shared/home-board.js'
 import { MAX_OPEN_ITEMS } from '../../shared/items.js'
 import type { ProgressEntry } from '../../shared/progress-log.js'
 import { sanitizeStoredWaits } from '../../shared/waits.js'
@@ -81,7 +83,7 @@ test('Home draws a followed child\'s ask once, on the parent\'s item, beside a g
   // With the other ask gone, the child's own row has no line: nothing stands in for the one drawn above.
   closeItemsByPr(PR, 'merged', NOW)
   expect(lines((await board('you')).onYou).sort()).toEqual(['Key: Paste it', 'undefined: Pay it?', 'wire: Resend it?'])
-  expect(needsHeld(NOW).map(n => n.text).sort()).toEqual(['Paste it', 'Pay it?', 'Resend it?'])
+  expect(asksNow().map(a => a.text).sort()).toEqual(['Paste it', 'Pay it?', 'Resend it?'])
 })
 
 // Guards: a session's own board empty while its status says it needs the operator, because a parent not on that board follows the ask.
@@ -99,7 +101,7 @@ test('the boards read from memory ask no session whether it runs', async () => {
   has.mockImplementation(() => false)
   const s = session('a', { adapter: fakeAdapter({ liveness: () => { asked++; return 'alive' } }) })
   say(s, null, question)
-  expect([await homeHoldersFor('', true), needsHeld(NOW).map(n => n.text), itemsListed(s, [], new Map()).items!.length, asked]).toEqual([['you'], ['Resend it?'], 1, 0])
+  expect([await homeHoldersFor('', true), asksNow().map(a => a.text), itemsListed(s, [], new Map()).items!.length, asked]).toEqual([['you'], ['Resend it?'], 1, 0])
 })
 
 // Guards: a board of one session's tree asking tmux about every session, for a guest it does not draw.
@@ -122,6 +124,34 @@ test('an item follows a child that speaks by `progress` through its turn, and an
   expect([lines({ items: held }), held[0]!.label]).toEqual([['Refund: the refund'], 'ended'])
 })
 
+// Guards: Done offered on a parent's item that says its stuck child's trouble, clearing the item while the child stays stuck.
+test('an item that follows a child by `progress` is no ask of the parent\'s own', () => {
+  session('pm', { progress: { inFlight: 'x', next: 'y', needsYou: [], holder: 'me', at: NOW, overview: { at: NOW, items: [{ key: 'K', move: 'fix', builder: 'kid', seen: NOW }] } } })
+  session('kid', { parentId: 's-pm', progress: { inFlight: 'x', next: 'y', needsYou: [], holder: 'me', at: NOW } })
+  expect(asksNow()).toEqual([])
+})
+
+// Guards: a parent's item asking its child's turn by an id no ask has, where the child's own overview or open card speaks for that turn.
+test('an item asks its child\'s turn only where that turn is an ask', async () => {
+  session('pm', { progress: { inFlight: 'x', next: 'y', needsYou: [], holder: 'me', at: NOW, overview: { at: NOW, items: [{ key: 'K', move: 'fix', builder: 'kid', seen: NOW }] } } })
+  const kid = session('kid', { parentId: 's-pm', progress: { inFlight: 'x', next: 'Merge PR #7', needsYou: [], holder: 'you', at: NOW, overview: { at: NOW, items: [{ key: 'L', move: 'tests', holder: 'me', seen: NOW }] } } })
+  const both = async () => [(await board()).onYou?.needs.map(n => n.askId) ?? [], asksNow().map(a => a.askId)]
+  expect(await both()).toEqual([[], []])
+  // Said after the overview, it is an ask again.
+  kid.progress!.at = NOW + 1
+  const turn = [saidAskId('s-kid', 'Merge PR #7')]
+  expect(await both()).toEqual([turn, turn])
+  // Its open card said again: the card is the ask.
+  kid.progress!.act = { verb: 'decide', via: 'card' }
+  expect(await both()).toEqual([turn, turn])
+  _setHydraConfigForTesting({ ...EMPTY_CONFIG, decisions: { enabled: true } } as never)
+  appendLog(STATE_DIR, { event: 'asked', kind: 'ask', id: 'card-1', session: 'kid', thread: 't-kid', messageId: 'm', question: 'Which?', options: ['x', 'y'], pick: 'a', at: new Date(NOW).toISOString() } as never)
+  try { expect([await both(), lendersOf([kid], [], NOW)[0]!.turn]).toEqual([[['card-1'], ['card-1']], undefined]) } finally { rmSync(join(STATE_DIR, DECISIONS_LOG)) }
+  // A guest's card is not its own, and at a dialog the turn is hydra's word: lent as ever.
+  const lent = (by: string, status?: 'plan_mode') => lenderOf(kid, effectiveTurnOf(kid, status, NOW), new Map([['t-kid', [{ session: by } as never]]])).turn?.holder
+  expect([lent('kid'), lent('guest'), lent('kid', 'plan_mode')]).toEqual([undefined, 'you', 'you'])
+})
+
 // Guards: an ask gone from Home because its session crashed, or because the parent whose item shows it did.
 test('an ask outlives its session and the parent that follows it, on Home', async () => {
   const pm = session('pm'), kid = session('kid', { parentId: 's-pm' })
@@ -131,7 +161,7 @@ test('an ask outlives its session and the parent that follows it, on Home', asyn
   kid.deadAt = NOW
   expect(lines((await board()).onYou)).toEqual(['Wire: Resend it?'])
   for (const t of ['t-pm', 't-kid']) threadRegistry.get(t)!.sessionHistory[0]!.endedAt = NOW
-  expect(needsHeld(NOW).map(n => n.text)).toEqual(['Resend it?'])
+  expect(asksNow().map(a => a.text)).toEqual(['Resend it?'])
 })
 
 // Guards: an unrelated session's item taking a grandchild's ask from the session at the top, because the parent between them ended.
@@ -374,7 +404,7 @@ test('Done on the last thing asked closes the turn, whatever an item has ended, 
   for (const asks of [false, true]) {
     const s = session('a', { threadId: thread, progress: { inFlight: '', next: 'File it', needsYou: [], holder: 'you', at: NOW - 5, overview: { at: NOW - 5, items: [{ key: 'wire', move: 'stale', holder: 'you', seen: 1 }, { key: 'Tax', move: 'file', holder: 'you', seen: 1 }] } } })
     say(s, null, { key: 'wire', on: 'me' }, ...(asks ? [question, { key: 'Q', on: 'you', ask: 'do', text: 'x' }] : [{ key: 'wire', on: 'done' }]))
-    await quietRoute(new Request('http://x', { method: 'POST', body: JSON.stringify({ kind: 'clear-item', thread, session: 's-a', key: 'Tax', ask: 'file' }) }), () => {})
+    await quietRoute(new Request('http://x', { method: 'POST', body: JSON.stringify({ kind: 'done', targets: asksNow().filter(a => a.askId === saidItemId('s-a', 'Tax')).map(({ askId, rev }) => ({ askId, rev })) }) }), () => {})
     expect([s.progress!.overview!.items[1]!.dismissed, s.lastOperatorMessageAt]).toEqual([NOW, asks ? undefined : NOW])
   }
 })

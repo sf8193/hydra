@@ -87,8 +87,8 @@ const LAYOUT_KEYS = new Set(['layout', 'nested', 'troubleOnly', 'line', 'agent',
 const isTrouble = (parent: unknown, k: string) => k === 'label' && typeof parent === 'object' && parent !== null && 'since' in parent && 'text' in parent && !('key' in parent)
 /** What a need gained for the small board: the emoji of the session its case rolls up to, the builder's items it stands for, and a card's case kept. Left out for the same reason. */
 const isSmallGain = (parent: unknown, k: string) => typeof parent === 'object' && parent !== null && 'since' in parent && 'text' in parent && (k === 'emoji' || k === 'folded' || (k === 'case' && 'decision' in parent))
-/** The id a need's `session` gained, for the web page to match a row by. Left out for the same reason. */
-const isNeedId = (parent: unknown, k: string) => k === 'sessionId' && typeof parent === 'object' && parent !== null && Object.keys(parent).join() === 'sessionId,name,url'
+/** The ids a need and its `session` gained, for the web page to name an ask and match a row by. Left out for the same reason. */
+const isNeedId = (parent: unknown, k: string) => k === 'askId' || (k === 'sessionId' && typeof parent === 'object' && parent !== null && Object.keys(parent).join() === 'sessionId,name,url')
 /** A need's mark that it is hydra's line on a state, not a question. */
 const isStateMark = (k: string, x: unknown) => k === 'state' && x === true
 const pinned = (v: unknown) => JSON.stringify(v, function (k, x) { return LAYOUT_KEYS.has(k) || isTrouble(this, k) || isSmallGain(this, k) || isNeedId(this, k) || isStateMark(k, x) ? undefined : x })

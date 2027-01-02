@@ -158,8 +158,7 @@ test('a board change makes the server look for something to alert, with no page 
   const before = reads
   await web.publishHomeTab()
   await Bun.sleep(20)
-  // Once for alerts, and once to note the merges asked (app/web-merge-heads.ts).
-  expect(reads).toBe(before + 2)
+  expect(reads).toBe(before + 1)
 })
 
 // Guards: another website reading or writing through the operator's phone, a listed page getting a device in that is not on the list, and a page
@@ -204,7 +203,7 @@ test('an open app that shows another hydra is still alerted by this one, and its
   let needs: object[] = [], pushes = 0
   const posted = spyOn(globalThis, 'fetch').mockImplementation(((url: string, init: RequestInit) => String(url).includes('push.apple.com') ? (pushes++, Promise.resolve(new Response('', { status: 201 }))) : real(url, init)) as unknown as typeof fetch)
   try {
-    const board = async () => ({ starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs } } }) as unknown as BoardResponse
+    const board = async () => ({ starting: [], crashed: [], threads: {}, board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs } } }) as unknown as BoardResponse
     const server = startWebServer(web.page, 0, '', { ...liveDeps, board, alertsFile: file }, { port: 0, login: () => LOGIN, devices: () => [PHONE], machine: async () => NAME, pages: () => pages, hydras: {} })
     stops.push(server.stop)
     const ask = (path: string, init: RequestInit = {}) => real(`http://127.0.0.1:${server.remotePort}${path}`, { ...init, headers: { ...theirs, origin: OTHER, 'content-type': 'application/json' } })
@@ -274,7 +273,7 @@ test('every message says whether a phone or a computer sent it', async () => {
     ...liveDeps, sentFile: join(dir, 'sent.json'), takes: () => true, isThreadId: () => true, revive: async () => undefined, settled: () => false,
     running: () => [{ name: 'main', thread }],
     board: async () => ({ board: { sessions: [], recent: [] }, threads, own: ['s1'], crashed: [], starting: [], mainThread: thread }) as unknown as BoardResponse,
-    act: async (to, act, _user, { say }) => { if (act.kind === 'merge') await say(to, `merge ${act.need}`, act.need); return undefined },
+    act: async (to, act, _user, { say }) => { if (act.kind === 'merge') await say(to, `merge ${act.askId}`, act.askId); return undefined },
   })
   stops.push(server.stop, () => rmSync(dir, { recursive: true }))
   const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1'
@@ -291,7 +290,7 @@ test('every message says whether a phone or a computer sent it', async () => {
   expect(await send(iphone, 'waited', 's1')).toBe(503)
   threads = { s1: thread }
   expect(await send(iphone, 'waited', 's1')).toBe(200)
-  const merge = (agent: string, need: string) => post(agent, `/api/chats/${thread}/act`, { key: need, act: { kind: 'merge', need, sha: 'a'.repeat(40), base: 'main', url: 'https://github.com/o/r/pull/1', failed: false, open: 0 } })
+  const merge = (agent: string, need: string) => post(agent, `/api/chats/${thread}/act`, { key: need, act: { kind: 'merge', askId: need, sha: 'a'.repeat(40), base: 'main', url: 'https://github.com/o/r/pull/1', failed: false, open: 0 } })
   await merge(iphone, 'merged on the phone')
   await merge(mac, 'merged on the mac')
   await post('BackgroundShortcutRunner/3607.0.2 CFNetwork/3826.500.131 Darwin/24.5.0', '/api/brief/tell', { name: 'main', text: 'spoken', key: 'v' })

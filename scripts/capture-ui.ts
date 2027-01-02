@@ -20,6 +20,8 @@ if (!chrome) { console.error('no Chrome found: set CHROME'); process.exit(1) }
 const outDir = resolve(outArg)
 mkdirSync(outDir, { recursive: true })
 const fake = await startFake(0)
+// What the boards of a day hold: a merge to choose, a card, an item to do, and one to answer.
+for (const what of ['merge', 'ask?id=pixel&text=Paste%20the%20API%20key&key=Key', 'ask?id=lead&text=Ship%20the%20smaller%20size%20today%3F&card&since=-5']) await fetch(`${fake.url}/_fake/${what}`, { method: 'POST' })
 let page: Awaited<ReturnType<typeof openBrowserPage>> | undefined
 try {
   page = await openBrowserPage({ chrome })

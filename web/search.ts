@@ -27,7 +27,7 @@ export function useSearch(typed: string, every: Row[], rowless: Waiting[], searc
   return {
     query,
     rows: query ? every.filter(r => `${r.s.name} ${r.s.description} ${doing(r.s)} ${r.status}`.toLowerCase().includes(query)) : every,
-    rowless: query ? rowless.filter(w => `${w.name} ${w.work} ${w.asks.join(' ')}`.toLowerCase().includes(query)) : rowless,
+    rowless: query ? rowless.filter(w => `${w.name} ${w.work} ${w.asks.map(a => a.text).join(' ')}`.toLowerCase().includes(query)) : rowless,
     ended: got?.query === query ? got.ended : undefined,
   }
 }

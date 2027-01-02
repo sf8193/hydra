@@ -135,6 +135,16 @@ test('a guest asks as its host does, in its own name', () => {
   expect(b.onYou.find(i => i.guest)).toMatchObject({ sessionId: 's-critic', key: 'Key' })
 })
 
+// Guards: a guest's open card refusing Done on its host's item or line of that key, or the host's card on a guest's.
+test('a card holds back only the item of who asked it', () => {
+  const host = item('K', ask('do')), own = item('K', ask('do')), members = [member('a'), member('g', undefined, { threadId: 't-a', guest: true, guestItems: [own] })]
+  const said = ['s-a', 's-g'].map(sessionId => ({ askId: `said-${sessionId}`, rev: 1, text: 'x', askedAt: 1, threadId: 't-a', sessionId, canDone: true, key: 'K' }))
+  for (const by of ['s-a', 's-g']) {
+    const b = board({ a: [host] }, members, { said, decisions: [{ id: 'd', threadId: 't-a', sessionId: by, case: 'K', question: 'Which?', askedAt: 1 }] })
+    expect(b.allAsks.filter(a => a.kind !== 'choice' && a.canDone).map(a => a.sessionId)).toEqual(Array(2).fill(by === 's-a' ? 's-g' : 's-a'))
+  }
+})
+
 // Guards: Done offered where it cannot clear, a card or trouble that can be snoozed wrongly, a push not told, a snoozed ask still active.
 test('each kind of ask says what the operator may do with it, and a snoozed one is not active', () => {
   const b = board({ a: [item('Wire', ask()), item('Do', ask('do')), item('PR', merge(++at, { askedSha: 'x', headSha: 'y' }))], pm: [item('W2', on('a'))] }, [member('pm'),

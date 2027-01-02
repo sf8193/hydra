@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { saidAskId } from '../../shared/home-board.js'
 import { LATER_MAX_MS } from '../../shared/quiet.js'
 import { describeBrowser } from './browser-harness.js'
 
@@ -89,7 +90,7 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     await press('Enter', 13)
     await until(`document.querySelector('.remind li')?.dataset.s === 'later'`)
     const sent = await js(`quiets`)
-    expect(sent).toEqual([{ kind: 'later', thread: 'web-pixel', asks: ['Review custom snooze'], until: target.ms }])
+    expect(sent).toEqual([{ kind: 'snooze', askIds: [saidAskId('pixel', 'Review custom snooze')], until: target.ms }])
     const backText = await js(`document.querySelector('.remind li').textContent`) as string
     expect(backText).toContain('Later, back')
     expect(backText).toContain(target.weekday)
@@ -102,7 +103,7 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     await until(`document.activeElement?.textContent === 'In 2 hours'`)
     await js(`document.querySelector('.send textarea').focus()`)
     const ext = await js(`Date.now() + 2 * 3600_000`) as number
-    await js(`fetch('/api/quiet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'later', thread: 'web-pixel', asks: ['External snooze check'], until: ${ext} }) })`)
+    await js(`fetch('/api/quiet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'snooze', askIds: [${JSON.stringify(saidAskId('pixel', 'External snooze check'))}], until: ${ext} }) })`)
     await until(`document.querySelector('.remind li')?.dataset.s === 'later'`)
     expect(await js(`document.activeElement === document.querySelector('.send textarea')`)).toBe(true)
 
@@ -115,7 +116,7 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     await until(`!document.querySelector('.later .btn.pri').disabled`)
     await click('.remind .btn', 'Set')
     await until(`document.querySelector('.remind li')?.dataset.s === 'later'`)
-    expect(await js(`quiets.at(-1)`)).toEqual({ kind: 'later', thread: 'web-pixel', asks: ['Direct set click'], until: target2.ms })
+    expect(await js(`quiets.at(-1)`)).toEqual({ kind: 'snooze', askIds: [saidAskId('pixel', 'Direct set click')], until: target2.ms })
     await make('answered?id=pixel')
   }, 20_000)
 

@@ -72,7 +72,7 @@ type SessionRow = {
   oauthUrl: string | null
   progress?: SessionProgress & { by?: TurnFact }
   /** What its status holds it on the operator for, and since when hydra first read it (OnYouRow.statusNeed). */
-  statusNeed?: { move: string; moveUrl?: string; since: number; /** The trouble it is, as a tag ("⚠ Login needed"). */ label?: string }
+  statusNeed?: { move: string; moveUrl?: string; since: number; kind: HomeStatus | 'crashed'; /** The trouble it is, as a tag ("⚠ Login needed"). */ label?: string }
   /** Its effective turn, when it has one: an overview item that names it as `builder` draws this (itemsOf). */
   /** What it lends an item that follows it (lenderOf), when its turn is read. */
   lender?: TurnLender
@@ -194,8 +194,8 @@ async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, 
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
       progress: withTurn(progressOf(s, items), turns[i]!),
-      lender: lenderOf(s, turns[i]!),
-      ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since!, label: homeTroubleLabel(statuses[i]!.status) } } : {}),
+      lender: lenderOf(s, turns[i]!, cards),
+      ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since!, kind: statuses[i]!.status, label: homeTroubleLabel(statuses[i]!.status) } } : {}),
       ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
       openLines: openLines(s),
       ...askedAbove(s, items),
@@ -250,7 +250,7 @@ function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (session
  */
 function unseenCrashes(include: (sessionId: string) => boolean = () => true, except?: string): OnYouEnded[] {
   const crashed = threadRegistry.unseenCrashes().filter(c => c.thread.threadId !== except && include(c.last.sessionId)).map(c => ({ last: c.last, url: c.thread.threadUrl ?? '' }))
-  const row = (sessionId: string, name: string, url: string, move: string, since: number): OnYouEnded => ({ sessionId, name, url, openLines: false, statusNeed: { move, ...(url ? { moveUrl: url } : {}), since, label: '⚠ Crashed' } })
+  const row = (sessionId: string, name: string, url: string, move: string, since: number): OnYouEnded => ({ sessionId, name, url, openLines: false, statusNeed: { move, ...(url ? { moveUrl: url } : {}), since, kind: 'crashed', label: '⚠ Crashed' } })
   // A host that went down ends every session at once: the ones a boot close recorded are one item, not a flood of them, unless the
   // drawing asks for each (`eachCrash`).
   const host = gateway.homeDrawing?.eachCrash ? [] : crashed.filter(c => c.last.hostDown)
@@ -425,7 +425,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const names = new Map(listed0.map(r => [r.name.toLowerCase(), r.url] as const))
   const withTrouble = (r: SessionRow): SessionRow => {
     const move = homeTroubleMove(r.status)
-    return { ...r, names, ...(opts.tickets ? { tickets: opts.tickets } : {}), ...(!tree && move && !r.statusNeed ? { statusNeed: { move, moveUrl: r.url, since: r.lastActive, label: homeTroubleLabel(r.status) } } : {}) }
+    return { ...r, names, ...(opts.tickets ? { tickets: opts.tickets } : {}), ...(!tree && move && !r.statusNeed ? { statusNeed: { move, moveUrl: r.url, since: r.lastActive, kind: r.status, label: homeTroubleLabel(r.status) } } : {}) }
   }
   const rows = withBuilderTurns(listed0).map(withTrouble)
   const nested = tree && !!opts.nests
@@ -601,8 +601,8 @@ function rowsHeld(now: number, held: (s: SessionInfo) => boolean, items: Project
       artifacts: [],
       sessionType: s.sessionType,
       progress: withTurn(saidOf(s, items), turn),
-      lender: lenderOf(s, turn),
-      ...(turn.fact === 'status' ? { statusNeed: { move: turn.next!, moveUrl: turn.nextUrl, since: turn.since!, label: homeTroubleLabel(status) } } : {}),
+      lender: lenderOf(s, turn, cards),
+      ...(turn.fact === 'status' ? { statusNeed: { move: turn.next!, moveUrl: turn.nextUrl, since: turn.since!, kind: status, label: homeTroubleLabel(status) } } : {}),
       openLines: openLines(s),
       ...askedAbove(s, items),
       decisions: toBoardDecisions(ownCards, s.tmuxName),
@@ -612,12 +612,6 @@ function rowsHeld(now: number, held: (s: SessionInfo) => boolean, items: Project
       ...(host && host !== s.sessionId ? { hostId: host } : {}),
     }
   })
-}
-
-/** What waits on the operator, as the board lists it, from `rowsHeld` alone. */
-export function needsHeld(now = nowMs()): BoardNeed[] {
-  const held = heldLive(), items = boardNow(undefined, held)
-  return onYouOf([...withBuilderTurns(rowsHeld(now, held, items)), ...endedAsks(items, held)], () => true, now, undefined, true).onYou?.needs ?? []
 }
 
 /**

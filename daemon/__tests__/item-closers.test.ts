@@ -4,6 +4,7 @@ import { bindItemClosers, notifyPrEndedOnce, _unbindItemClosersForTesting } from
 import { markOperatorDismissed, markOperatorWrote, operatorReplied } from '../../infra/home-status.js'
 import { actRequest } from '../../app/web-act.js'
 import { mergeAct, prState, type MergeDeps } from '../../app/web-merge.js'
+import { asksNow } from '../../app/thread-board.js'
 import { isMergedPr, listRecentMergedPrs, recordMergedPr, _resetMergedPrsForTesting } from '../../connectors/github/merged-prs.js'
 import { forgetPrClosed, tellPrEndedOnce } from '../../connectors/github/pr-end.js'
 import { autoWatch, ensureMergeCloseWatch, listWatches, prWatchDeps, retargetWatches, unwatchPr, watchPr, _loadForTesting, _pollAllForTesting, _setPortsForTesting, _setWatchForTesting, type WatchEntry } from '../../connectors/github/pr-watch.js'
@@ -66,7 +67,7 @@ const deliver = async ({ to }: { to: string }): Promise<DeliverOutcome> => {
 }
 
 const webDeps = (over: Partial<MergeDeps> = {}): MergeDeps => ({
-  board: async () => ({ merges: [{ thread: 't-kid', need: 'kid-need', url: PR, words: '' }] }) as never,
+  asks: () => [...asksNow(), { kind: 'said', askId: 'kid-need', threadId: 't-kid', prUrl: PR } as never],
   say: async thread => { told.push(thread); return true },
   gql: async q => {
     if (q.startsWith('mutation')) { pr = { ...pr, state: 'closed', merged: true }; return { data: {} } }
@@ -75,7 +76,7 @@ const webDeps = (over: Partial<MergeDeps> = {}): MergeDeps => ({
   ...over,
 })
 /** A tap on Merge in a chat (the parent's, unless named). */
-const tap = (by: { askId?: string; need?: string }, deps = webDeps(), thread = 't-pm') => mergeAct(thread, { kind: 'merge', need: '', sha: 'aaa', base: 'main', url: PR, failed: false, open: 0, ...by }, deps)
+const tap = (by: { askId: string }, deps = webDeps(), thread = 't-pm') => mergeAct(thread, { kind: 'merge', sha: 'aaa', base: 'main', url: PR, failed: false, open: 0, ...by }, deps)
 
 beforeEach(() => {
   setSystemTime(NOW); clear()
@@ -149,7 +150,7 @@ test('merged from Home, by its ask or the board\'s need, from its parent\'s chat
     const pm = session('pm'), kid = session('kid', { parentId: 's-pm' })
     say(kid, merge)
     ensureMergeCloseWatch(PR, pm.sessionId, pm.threadId)
-    expect(await (how === 'askId' ? tap({ askId: ask(kid).askId }) : tap({ need: 'kid-need' }, webDeps(), 't-kid'))).toBeUndefined()
+    expect(await (how === 'askId' ? tap({ askId: ask(kid).askId }) : tap({ askId: 'kid-need' }, webDeps(), 't-kid'))).toBeUndefined()
     expect(observed.map(o => [o.state, o.sha])).toEqual([['MERGED', 'aaa']])
     await _pollAllForTesting()
     expect([how, told, lives(kid), listWatches()]).toEqual([how, ['t-kid'], ['merged'], []])
@@ -168,7 +169,7 @@ test('a parent with no session now is left out too, and is not recorded as havin
 
 test('an ask by need, which no item holds, is told by hydra when the chat could not be', async () => {
   session('kid')
-  expect(await tap({ need: 'kid-need' }, webDeps({ say: async () => { throw new Error('gone') } }), 't-kid')).toBeUndefined()
+  expect(await tap({ askId: 'kid-need' }, webDeps({ say: async () => { throw new Error('gone') } }), 't-kid')).toBeUndefined()
   expect(told).toEqual(['t-kid'])
 })
 
@@ -223,12 +224,11 @@ test('an ask that closed, or never was, merges nothing; an ask id from outside i
   const kid = session('kid')
   say(kid, merge, question)
   const { askId } = ask(kid), other = ask(kid, 1).askId
-  expect(await mergeAct('t-kid', { kind: 'merge', need: '', askId, sha: 'aaa', base: 'main', url: 'https://github.com/o/r/pull/43', failed: false, open: 0 }, webDeps())).toBe('It changed since you looked')
+  expect(await mergeAct('t-kid', { kind: 'merge', askId, sha: 'aaa', base: 'main', url: 'https://github.com/o/r/pull/43', failed: false, open: 0 }, webDeps())).toBe('It changed since you looked')
   say(kid, { key: 'PR #42', on: 'done' })
   expect([await tap({ askId }), await tap({ askId: other }), told, pr.merged]).toEqual(['Nobody is asking for this merge any more', 'Nobody is asking for this merge any more', [], undefined])
-  const body = (id: unknown) => actRequest({ key: 'k', act: { kind: 'merge', need: '', askId: id, sha: 'a'.repeat(40), base: 'main', url: PR, failed: false, open: 0 } })
-  expect([body('a-1f')?.act, body('x'), body(7)]).toMatchObject([{ askId: 'a-1f' }, undefined, undefined])
-  expect(body(undefined)?.act).not.toHaveProperty('askId')
+  const body = (id: unknown) => actRequest({ key: 'k', act: { kind: 'merge', askId: id, sha: 'a'.repeat(40), base: 'main', url: PR, failed: false, open: 0 } })
+  expect([body('a-1f')?.act, body(''), body(7), body(undefined)]).toMatchObject([{ askId: 'a-1f' }, undefined, undefined, undefined])
 })
 
 test('asking for a merge never takes a wake away from a watch, and a close-only one gives way to a full one', async () => {
@@ -297,8 +297,8 @@ test('a PR known to have merged is asked for by no item, whatever became of the 
 })
 
 test('Done on several asks ends all or none, in one write for each thread', () => {
-  const a = session('a'), b = session('b')
-  say(a, question, { key: 'Form', on: 'you', ask: 'do' }, merge); say(b, question)
+  const a = session('a'), b = session('b'), todo = { ...question, ask: 'do' }
+  say(a, todo, { key: 'Form', on: 'you', ask: 'do' }, merge); say(b, todo)
   const t = (info: SessionInfo, n: number, expectedRev = 1) => ({ askId: ask(info, n).askId, expectedRev })
   for (const [bad, why] of [[t(b, 0, 9), 'stale_rev'], [t(a, 2), 'not_dismissible'], [{ askId: 'a-none', expectedRev: 1 }, 'not_found']] as const)
     expect(dismissItems([t(a, 0), bad], NOW)).toEqual({ failed: [{ askId: bad.askId, why }] })
@@ -323,7 +323,7 @@ test('a PR merged elsewhere after a later push is seen at the head that merged, 
   const kid = session('kid')
   say(kid, merge)
   pr = { ...pr, state: 'closed', merged: true }
-  await mergeAct('t-kid', { kind: 'merge', need: '', askId: ask(kid).askId, sha: 'old', base: 'main', url: PR, failed: false, open: 0 }, webDeps())
+  await mergeAct('t-kid', { kind: 'merge', askId: ask(kid).askId, sha: 'old', base: 'main', url: PR, failed: false, open: 0 }, webDeps())
   expect(observed.map(o => o.sha)).toEqual(['aaa'])
 })
 

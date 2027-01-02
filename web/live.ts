@@ -34,6 +34,8 @@ const PREFETCH_FRESH_MS = 15_000
 /** Chats read ahead once a hydra is on screen, and the time between them: the first paint is not competed with. */
 const WARM_CHATS = 3
 const WARM_STAGGER_MS = 150
+/** How long the page says that a change was not taken. */
+export const REFUSAL_MS = 6000
 
 /** `shown`: this hydra is the one on screen. `routed`: the chat the page is at. `warm`: chats may be read ahead unasked. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
 export function useLive(hydra: Hydra, shown: boolean, routed: string | undefined, warm: boolean, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>, reader: { sync: () => void; read: () => void }) {
@@ -174,6 +176,9 @@ export function useLive(hydra: Hydra, shown: boolean, routed: string | undefined
     else if (boardAsked.current) boardAgain.current = true
     else applyBoard(res)
   }
+  /** Why hydra refused the last change as out of date, for a while. */
+  const [refusal, setRefusal] = useState<string>(), refusalGone = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(refusalGone.current), [])
   /** One change at a time, so hydra takes them in the order they were pressed. */
   const sending = useRef<Promise<unknown>>(Promise.resolve())
   /** Later, Mute and Done: the board shows the change at once, and takes it back if hydra does not. */
@@ -186,11 +191,19 @@ export function useLive(hydra: Hydra, shown: boolean, routed: string | undefined
       // The read starts here, so it outranks every read that may have been answered before hydra took the change.
       () => {
         setOps(all => all.map(o => o === sent ? { op, taken: true as const } : o))
+        clearTimeout(refusalGone.current)
+        setRefusal(undefined)
         loadBoard()
       },
       (err: Error) => {
         setOps(all => all.filter(o => o !== sent))
-        if (!noteOff(err)) alert(`Not saved: ${err.message}`)
+        if (noteOff(err)) return
+        if (!(err instanceof Refused && err.status === 409)) return alert(`Not saved: ${err.message}`)
+        // Hydra has it otherwise than the page showed: what it has is shown, with nothing to press first.
+        setRefusal(`Not saved: ${err.message}`)
+        clearTimeout(refusalGone.current)
+        refusalGone.current = setTimeout(() => setRefusal(undefined), REFUSAL_MS)
+        loadBoard()
       })
   }
   /** `background`: nobody asked to see it. It leaves the chat and the screen's failure as they are unless it succeeds. */
@@ -392,7 +405,7 @@ export function useLive(hydra: Hydra, shown: boolean, routed: string | undefined
     loadEarlier,
     loadingEarlier,
     prefetch,
-    hush,
+    hush, refusal,
     /** Reads the board again, and this chat if it is on screen. */
     reread: (id?: string) => { loadBoard(); if (id !== undefined && open.current === id) loadChat(id) },
   }

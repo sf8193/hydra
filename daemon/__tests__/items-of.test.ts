@@ -1,5 +1,6 @@
 // itemsOf (shared/home-board.ts): every session's progress as items, the one adapter the default board and a session's own overview share.
 import { expect, test } from 'bun:test'
+import { saidAskId } from '../../shared/home-board.js'
 import { boardOverview, itemsOf, needsOf, type OverviewItem } from '../../shared/home-board.js'
 
 const NOW = 1_000_000
@@ -40,7 +41,7 @@ test('in flight or next alone is the own item; neither, none', () => {
 
 test('the top On you gets a derived need without a key, so it is never merged across sessions', () => {
   const row = { sessionId: 's', name: 'worker-b', url: 'u', openLines: true, progress: progress() }
-  expect(needsOf(row)).toEqual([{ text: 'pick the split', since: NOW }])
+  expect(needsOf(row)).toEqual([{ text: 'pick the split', askId: saidAskId('s', 'pick the split'), since: NOW }])
 })
 
 test('a group is oldest first by since ?? seen, equal times in the order sent', () => {
@@ -71,7 +72,7 @@ test('a declared holder is the session\'s own item: held by it, its move the nex
 test('holder "you" with an empty needs_you is one need, the next step, linked to the thread; an absent holder leaves the self item as it was', () => {
   const p = progress({ needsYou: [], holder: 'you', needsSeen: { tests: NOW - 7 } })
   expect(of(p).items).toEqual([])
-  expect(needsOf({ sessionId: 's', name: 'worker-b', url: THREAD, openLines: true, progress: p })).toEqual([{ text: 'tests', moveUrl: THREAD, since: NOW - 7 }])
+  expect(needsOf({ sessionId: 's', name: 'worker-b', url: THREAD, openLines: true, progress: p })).toEqual([{ text: 'tests', askId: saidAskId('s', 'tests'), moveUrl: THREAD, since: NOW - 7 }])
   expect(needsOf({ sessionId: 's', name: 'worker-b', url: THREAD, openLines: true, progress: { ...p, needsYou: ['pick'] } }).map(n => n.text)).toEqual(['pick'])
   expect(of(progress({ needsYou: [] })).self).toEqual({ key: 'worker-b', move: 'porting the parser · next: tests', holder: 'me', seen: NOW, derived: true })
 })

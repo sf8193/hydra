@@ -251,8 +251,8 @@ test('a merge tapped on Home reaches a working session now though typed messages
   bindItemClosers({ deliver: async ({ to }) => { hydraTold.push(to); return { ok: true, status: 'queued', sessionId: 's', sessionName: 's', threadId: to, revived: false } }, readHead: () => new Promise(() => {}) })
   try {
     expect(await (await say('st-plain-tap', 'typed'))?.took).toBe(false)
-    expect(await mergeAct('st-plain-tap', { kind: 'merge', need: 'n', sha: 'aaa', base: 'main', url: PR, failed: false, open: 0 }, {
-      board: async () => ({ merges: [{ thread: 'st-plain-tap', need: 'n', url: PR, words: '' }] }) as never,
+    expect(await mergeAct('st-plain-tap', { kind: 'merge', askId: 'n', sha: 'aaa', base: 'main', url: PR, failed: false, open: 0 }, {
+      asks: () => [{ kind: 'said', askId: 'n', rev: 1, text: '', askedAt: 1, threadId: 'st-plain-tap', canDone: false, canSnooze: true, prUrl: PR }],
       say: async (thread, _key, text) => await (await say(thread, text, OP, true))?.took,
       gql: async () => ({ data: { repository: { viewerDefaultMergeMethod: 'SQUASH', pullRequest: { id: 'P', title: 'Fix', body: '', state: 'MERGED', isDraft: false, mergeable: 'MERGEABLE', headRefOid: 'aaa', baseRefName: 'main', additions: 1, deletions: 1, changedFiles: 1, reviewThreads: { nodes: [] }, commits: { nodes: [] } } } } }),
     })).toBeUndefined()

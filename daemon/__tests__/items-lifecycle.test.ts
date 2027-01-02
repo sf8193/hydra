@@ -278,8 +278,8 @@ test('after /clear or a silent relaunch the next message carries the open items 
   expect(s.stateUntold).toBeUndefined()
 })
 
-// Guards: the key that calls two sessions duplicates is coarse (a shared PR link), so a hold or an ask moved on it can land on other work.
-test('a duplicate that recovery folds into another, live or dead, hands over its waits only: its holds and items stay on its thread', async () => {
+// Guards: the waits, holds or open items of a duplicate lost when recovery ends it, or left on both threads, where the one that goes on is the one to have them (Design v5 G4).
+test('a duplicate that recovery folds into another, live or dead, hands over its waits, holds and items', async () => {
   const artifacts = ['https://github.com/o/r/pull/9']
   const hold = { id: 'h-1', dont: 'deploy', until: 'Monday', by: 'you' as const, setAt: NOW, setBy: 'x' }
   const wait = { id: 'w-1', at: NOW + 60_000, why: 'the build', setAt: NOW, setBy: 'x' }
@@ -289,8 +289,8 @@ test('a duplicate that recovery folds into another, live or dead, hands over its
     Object.assign(threadRegistry.get('t-lose')!, { holds: [hold], waits: [wait] })
     await dedupForRecovery(deadAt ? [winner, loser] : [loser])
     const won = threadRegistry.get(winner.threadId)!, lost = threadRegistry.get('t-lose')!
-    expect([won.waits?.map(w => w.why), won.holds, won.items]).toEqual([['the build'], undefined, undefined])
-    expect([lost.waits, lost.holds, open('t-lose')]).toEqual([undefined, [hold], ['Wire']])
+    expect([won.waits?.map(w => w.why), won.holds, won.items]).toEqual([['the build'], [hold], [expect.objectContaining({ key: 'Wire', text: 'Resend it?' })]])
+    expect([lost.waits, lost.holds, open('t-lose')]).toEqual([undefined, undefined, []])
   }
 })
 

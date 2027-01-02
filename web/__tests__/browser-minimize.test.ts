@@ -166,7 +166,8 @@ describeBrowser('the page in a browser: a minimized question', (h) => {
   }
   const post = async (path: string, body: object) => expect((await fetch(`${h.fake.url}/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).status).toBe(200)
   /** Puts otter's question off until then; 0 brings it back. */
-  const putOff = (ask: string, until: number) => post('quiet', { kind: 'later', thread: 'web-otter', asks: [ask], until })
+  const asksOf = async (text: string): Promise<{ askId: string; rev: number }[]> => (await (await fetch(`${h.fake.url}/api/board`)).json()).asks.filter((a: { text: string }) => a.text === text).map(({ askId, rev }: { askId: string; rev: number }) => ({ askId, rev }))
+  const putOff = async (ask: string, until: number) => post('quiet', { kind: 'snooze', askIds: (await asksOf(ask)).map(a => a.askId), until })
   /** Answers the card at `at` on another device. */
   const elsewhere = async (at: number) => {
     const { id } = (await (await fetch(`${h.fake.url}/api/board`)).json()).cards['web-otter'][at]
@@ -233,7 +234,7 @@ describeBrowser('the page in a browser: a minimized question', (h) => {
       await make('ask?id=otter&text=Water+the+plants')
       await until(`${more} === '+1'`)
       await same()
-      await post('quiet', { kind: 'clear', thread: 'web-otter', asks: ['Water the plants'] })
+      await post('quiet', { kind: 'done', targets: await asksOf('Water the plants') })
       await until(`${more} === undefined`)
       await same()
 

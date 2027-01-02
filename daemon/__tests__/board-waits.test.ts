@@ -328,7 +328,7 @@ describe('builder following and hydra list --json', () => {
     expect('holder' in ov.items[2]!).toBe(false)
 
     // Builder stuck on login_required: effective turn drops waitUntil/meanwhile/wokenAt from the followed turn
-    const stuckLender = lenderOf(spark, effectiveTurnOf(spark, 'login_required', NOW))
+    const stuckLender = lenderOf(spark, effectiveTurnOf(spark, 'login_required', NOW), new Map())
     expect(stuckLender.turn).not.toHaveProperty('waitUntil')
     expect(stuckLender.turn).not.toHaveProperty('meanwhile')
     expect(stuckLender.turn).not.toHaveProperty('wokenAt')

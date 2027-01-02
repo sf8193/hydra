@@ -4,10 +4,9 @@
 
 import { createHash, randomUUID } from 'crypto'
 import { answerTo, type BoardResponse, type PostRequest, type WrittenTo } from '../shared/web-api.js'
-import { boardOf, type Board } from '../web/board.js'
 import { nowDate } from '../shared/clock.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { Waiting } from '../web/tree.js'
+import { answersOf, mergesIn, owedOf, waitingIn, waitingOn, writtenTo, type AskLine, type Waiting } from '../shared/waiting.js'
 import { isTypedCommand } from './typed-commands.js'
 import { isWrittenTo } from './web-files.js'
 
@@ -45,30 +44,27 @@ export const aloud = (text: string): string => text
 
 const sentence = (text: string): string => /[.?!]$/.test(text) ? text : `${text}.`
 
-type Owed = Waiting & { thread?: string; /** Why it is not answered by voice. */ screen?: string; voice?: { thread: string; ask: string; session?: WrittenTo; spoken: string } }
+type Owed = Waiting & { thread?: string; /** Why it is not answered by voice. */ screen?: string; voice?: { thread: string; ask: AskLine; session?: WrittenTo; spoken: string } }
 
 /** Everything waiting, each with what is read and where a spoken answer would go, or why it can't be given by voice. */
-function owedBy(res: BoardResponse) {
-  const board = boardOf(res)
-  return board.waiting.map((w): Owed => {
-    // A question put off has left `asks` and not `answers`: neither is it read.
-    const answers = w.answers.filter(a => w.asks.includes(a))
-    const thread = board.threadOf(w.id), ask = answers[0]
-    const onScreen = (screen: string): Owed => ({ ...w, answers, thread, screen })
+function owedBy(res: BoardResponse, all = waitingOn(res)) {
+  return owedOf(res, all).map((w): Owed => {
+    const answers = answersOf(w), thread = res.threads[w.id] as string | undefined, ask = answers[0]
+    const onScreen = (screen: string): Owed => ({ ...w, thread, screen })
     if (w.mark === 'stuck') return onScreen('stuck')
-    if (thread !== undefined && res.merges?.some(m => m.thread === thread)) return onScreen('a merge')
+    if (thread !== undefined && mergesIn(res, thread).length) return onScreen('a merge')
     // A guest shares another session's chat, so words written there would reach that one.
-    if (thread === undefined || !board.owns(w.id) || ask === undefined) return onScreen('on screen only')
-    const card = res.cards?.[thread]?.find(c => c.question === ask)
+    if (thread === undefined || !res.own.includes(w.id) || ask === undefined) return onScreen('on screen only')
+    const card = res.cards?.[thread]?.find(c => c.id === ask.id)
     const choices = card ? ` Choices: ${card.options.map(o => `${o.choice}, ${aloud(o.label)}`).join('; ')}.` : ''
     const more = answers.length > 1 ? ` They have ${answers.length - 1} more.` : ''
-    const spoken = `${w.name} asks: ${sentence(aloud(ask))}${choices}${more}`
+    const spoken = `${w.name} asks: ${sentence(aloud(ask.text))}${choices}${more}`
     if (spoken.length > QUESTION_MAX) return onScreen('too long to read')
-    return { ...w, answers, thread, voice: { thread, ask, session: board.writtenTo(thread), spoken } }
+    return { ...w, thread, voice: { thread, ask, session: writtenTo(res, thread), spoken } }
   })
 }
 
-type Question = [thread: string, key: string, session: WrittenTo | null, ask: string]
+type Question = [thread: string, key: string, session: WrittenTo | null, askId: string]
 const pack = (q: Question): string => Buffer.from(JSON.stringify(q)).toString('base64url')
 
 /** Outside input: anything but what `pack` makes is undefined. */
@@ -77,18 +73,18 @@ function unpack(text: unknown): Question | undefined {
   let q: unknown
   try { q = JSON.parse(Buffer.from(text, 'base64url').toString()) } catch { return undefined }
   if (!Array.isArray(q) || q.length !== 4) return undefined
-  const [thread, key, session, ask] = q as unknown[]
-  return typeof thread === 'string' && typeof key === 'string' && key && (session === null || isWrittenTo(session)) && typeof ask === 'string' && ask ? q as Question : undefined
+  const [thread, key, session, askId] = q as unknown[]
+  return typeof thread === 'string' && typeof key === 'string' && key && (session === null || isWrittenTo(session)) && typeof askId === 'string' && askId ? q as Question : undefined
 }
 
 /** A question read already, named shortly: the Shortcut passes these back so the next one is read. */
-const heardAs = (thread: string, ask: string): string => createHash('sha1').update(`${thread} ${ask}`).digest('base64url').slice(0, 8)
+const heardAs = (askId: string): string => createHash('sha1').update(askId).digest('base64url').slice(0, 8)
 
 /** `heard`: what the last reply gave, empty on a run's first read. */
 export function briefOf(res: BoardResponse, key: string = randomUUID(), heard = ''): { say: string; question?: string; heard?: string } {
   const owed = owedBy(res), seen = new Set(heard.split(',').filter(Boolean))
-  const first = owed.find(w => w.voice && !seen.has(heardAs(w.voice.thread, w.voice.ask))), to = first?.voice
-  const next = to && { question: pack([to.thread, key, to.session ?? null, to.ask]), heard: [...seen, heardAs(to.thread, to.ask)].join(',') }
+  const first = owed.find(w => w.voice && !seen.has(heardAs(w.voice.ask.id))), to = first?.voice
+  const next = to && { question: pack([to.thread, key, to.session ?? null, to.ask.id]), heard: [...seen, heardAs(to.ask.id)].join(',') }
   if (seen.size) {
     const left = !owed.length ? '' : owed.length === 1 ? ' One still waits on screen.' : ` ${owed.length} still wait on screen.`
     return to ? { say: `Next. ${to.spoken}`, ...next } : { say: `That was the last one.${left}` }
@@ -112,20 +108,20 @@ export async function answerBrief(body: unknown, deps: BriefDeps): Promise<strin
   const q = unpack(question)
   if (!q || !deps.isThreadId(q[0])) return NOT_OPEN
   if (typeof text !== 'string' || !text.trim()) return 'Not sent: I heard no words.'
-  const [thread, key, session, ask] = q
-  const res = await deps.board(), board = boardOf(res), name = board.nameOf(thread) ?? 'the session'
+  const [thread, key, session, askId] = q
+  const res = await deps.board(), all = waitingOn(res), name = deps.running().find(c => c.thread === thread)?.name ?? 'the session'
   // Its first send closed the question, so a repeat is told what happened before the board is asked.
   if (deps.went(thread, key)) return `Sent to ${name}.`
-  const asking = owedBy(res).filter(w => w.thread === thread && w.asks.includes(ask))
-  if (!asking.some(w => w.voice && w.answers.includes(ask))) return asking.length ? 'Not sent: answer that one on screen.' : NOT_OPEN
+  const asking = owedBy(res, all).filter(w => w.thread === thread && w.asks.some(a => a.id === askId)), ask = asking.find(w => w.voice)?.asks.find(a => a.id === askId && !a.state)
+  if (!ask) return asking.length ? 'Not sent: answer that one on screen.' : NOT_OPEN
   // Posted as said, which a session records on its card far more often than words with the question in front. Named where the session holds
   // more than the one read, since any reply clears them all, or where hydra would run the words as a command.
   // Every question the session holds, put off too: a reply ends those as well.
-  const held = board.needsIn(thread).filter(w => w.asks.includes(ask))
+  const held = waitingIn(res, thread, all).filter(w => w.asks.some(a => a.id === askId))
   // A followed session's own turn is listed under its parent's item, not with it, and a reply ends that too.
-  const followed = res.board.onYou?.needs.some(n => held.some(w => w.name.toLowerCase() === n.chip?.name.toLowerCase()) && n.text !== ask)
-  const words = text.trim(), alone = held.every(w => w.answers.length === 1) && !followed && !isTypedCommand(words, { liveThread: false })
-  const outcome = await deps.send(thread, { key, text: alone ? words : answerTo(ask, words), asks: [ask], ...(session !== null && { session }) })
+  const followed = res.board.onYou?.needs.some(n => held.some(w => w.name.toLowerCase() === n.chip?.name.toLowerCase()) && n.askId !== askId)
+  const words = text.trim(), alone = held.every(w => answersOf(w).length === 1) && !followed && !isTypedCommand(words, { liveThread: false })
+  const outcome = await deps.send(thread, { key, text: alone ? words : answerTo(ask.text, words), asks: [askId], ...(session !== null && { session }) })
   return saidOf(outcome, name)
 }
 
@@ -144,9 +140,9 @@ function named(spoken: unknown, deps: BriefDeps): Chat | string {
 }
 
 /** Why a message must not go now: any message clears what a session asks, and a merge or a stuck session is for the screen. */
-function held(res: BoardResponse, board: Board, { name, thread }: Chat): string | undefined {
-  const needs = board.needsIn(thread)
-  if (needs.some(w => w.mark === 'stuck') || res.merges?.some(m => m.thread === thread)) return 'Not sent: answer that one on screen.'
+function held(res: BoardResponse, { name, thread }: Chat): string | undefined {
+  const needs = waitingIn(res, thread)
+  if (needs.some(w => w.mark === 'stuck') || mergesIn(res, thread).length) return 'Not sent: answer that one on screen.'
   // A followed session's question is listed under its parent's item, at any depth, and a card may be folded into another's line.
   const under = res.board.onYou?.needs.some(n => [n.chip?.name, ...(n.folded ?? []).map(f => f.session?.name)].some(of => of?.toLowerCase() === name.toLowerCase()))
   const asks = under || needs.some(w => w.asks.length) || res.cards?.[thread]?.length
@@ -165,9 +161,9 @@ export async function tellBrief(body: unknown, deps: BriefDeps): Promise<{ say: 
   if (typeof key !== 'string' || !key) return { say: 'Not sent: the shortcut gave no key.' }
   const once = `voice ${key}`, at = toldAt.get(`${to.thread} ${once}`) ?? nowDate().toISOString()
   if (deps.went(to.thread, once)) return { say: `Sent to ${to.name}.`, after: at }
-  const res = await deps.board(), board = boardOf(res), why = held(res, board, to)
+  const res = await deps.board(), why = held(res, to)
   if (why) return { say: why }
-  const session = board.writtenTo(to.thread)
+  const session = writtenTo(res, to.thread)
   const outcome = await deps.send(to.thread, { key: once, text: `${NOTE}\n${text.trim()}`, ...(session !== undefined && { session }) })
   if (outcome === 'later' || !('id' in outcome)) return { say: saidOf(outcome, to.name) }
   toldAt.set(`${to.thread} ${once}`, at)

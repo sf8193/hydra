@@ -149,7 +149,7 @@ export function Home({ away, alerts, unsent, rows, every, groups, shut, toggleGr
         <div class="line"><span class="tog" /><Line class="open" onClick={chat}>
           <span class="nm"><b>{w.name}</b></span>
           <span class="job"><span>{w.work}</span></span>
-          <span class="need" data-s={w.mark}><i class="dot" data-s={w.mark} /><span><span class="vh">Needs you: </span>{w.asks.join(' · ')}</span></span>
+          <span class="need" data-s={w.mark}><i class="dot" data-s={w.mark} /><span><span class="vh">Needs you: </span>{w.asks.map(a => a.text).join(' · ')}</span></span>
         </Line>{chevron(w.id, w.name)}</div>
         {peek === w.id && <div class="peek"><div class="pk">{details(w)}</div></div>}
       </div>

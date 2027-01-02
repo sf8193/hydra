@@ -3,6 +3,7 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { changeQuiet, readQuiet, unsnooze } from '../../infra/web-quiet.js'
 import { answerDecision, askDecision, decideDecisionClick, decisionClick, decisionMessage, expireDue, startDecisionExpiry, voidDecision } from '../../app/decisions.js'
 import * as targets from '../../app/targets.js'
 import * as dashboard from '../../app/dashboard.js'
@@ -98,7 +99,11 @@ test('two clicks record one answer and refuse the second, after a cut-short line
     respond: async (t: string, buttons?: unknown) => { if (buttons) await new Promise(r => setTimeout(r, 0)); seen.push(`${buttons ? 'clear' : 'respond'}:${t}`) },
     clearButtons: async (t: string) => { await new Promise(r => setTimeout(r, 0)); seen.push(`clear:${t}`) } } as ButtonClick
   // Both clicks arrive before either one's card update lands: the answer is recorded before that first await, so the second reads it.
+  changeQuiet({ kind: 'snooze', askIds: ['0123456789', 'a-other'], until: Date.now() + 60_000 })
   await Promise.all([decisionClick(click, dir), decisionClick(click, dir)])
+  // Closed, it is put off no more; nothing else comes back with it.
+  expect(Object.keys(readQuiet().snoozedUntil)).toEqual(['a-other'])
+  unsnooze(() => true)
   const lines = readFileSync(join(dir, DECISIONS_LOG), 'utf8').split('\n').filter(l => l.includes('"closed"'))
   expect(lines.length).toBe(1)
   expect(JSON.parse(lines[0])).toMatchObject({ how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'outcomes first' } })

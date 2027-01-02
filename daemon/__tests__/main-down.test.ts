@@ -17,7 +17,7 @@ test('main is down once it has had no bridge for longer than a restart, and not 
   const now = Date.now()
   const asks = () => {
     const res = withMain({ board: { sessions: [], onYou: null, recent: [] }, threads: {}, own: [], crashed: [] } as unknown as BoardResponse, mainDownSince(now))
-    return waiting(res.board, new Set(), new Set(res.crashed)).map(w => [w.id, w.mark, ...w.asks])
+    return waiting(res.board, new Set(), new Set(res.crashed)).map(w => [w.id, w.mark, ...w.asks.map(a => a.text)])
   }
   _setDaemonStartedAtForTesting(now - 40_000)
   expect(asks()).toEqual([])

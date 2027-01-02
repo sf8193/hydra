@@ -99,7 +99,7 @@ type Sorting = { out: SessionChat; said: SaidProgress[]; chat: ChatIds; work: Re
 
 /** What one of hydra's own calls that succeeded did to `chat`. `id`: the reply's, when its result names none. True: it was a reply here. */
 export function hydraCall({ out, said, chat, work }: Sorting, tool: string, input: ToolInput, result: string, at: string, id?: string): boolean {
-  const doing = progressField(input.progress?.in_flight)
+  const doing = progressField(input.now ?? input.progress?.in_flight)
   if (doing && (tool === 'set_progress' ? work.here() : tool === 'reply' && inChat(chat, input.chat_id)) && !result.includes(PROGRESS_IGNORED)) said.push({ at: Date.parse(at), doing })
   if (tool === 'reply') {
     if (input.chat_id) work.replied(input.chat_id)

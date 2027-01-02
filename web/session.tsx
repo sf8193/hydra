@@ -4,7 +4,7 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'preact/hooks'
 import type { QuietRequest } from '../shared/web-api.js'
 import type { Fix } from './act.js'
-import type { Board } from './board.js'
+import { answerIds, type Board } from './board.js'
 import type { Deck } from './cards.js'
 import { ChatView } from './chat.js'
 import { chatRefs } from './chatrefs.js'
@@ -20,12 +20,12 @@ import type { useLive } from './live.js'
 import type { useOutbox } from './outbox.js'
 import { Panel, type View } from './panel.js'
 import { Preview, usePreview } from './preview.js'
-import { Question, Reminder } from './question.js'
+import { needVerb, Question, Reminder } from './question.js'
 import { picking } from './quiet.js'
 import type { Outgoing } from './store.js'
 import { deviceKey, useStored } from './stored.js'
 import { OpenPreview } from './to-preview.js'
-import type { BoardNeed } from '../shared/home-board.js'
+import type { AskLine } from '../shared/waiting.js'
 import type { Row, Waiting } from './tree.js'
 
 /** What of the panel is the same for every chat and hydra: its view, whether it was closed where it starts open, and the width it was dragged to. */
@@ -136,9 +136,9 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
   star: { on: boolean; toggle: () => void }
   hush: (change: QuietRequest) => void
   /** One reminder's Later. */
-  laterOf: (ask: string, about: string) => ComponentChildren
-  /** Clears one reminder; absent where it would clear nothing. */
-  done: (w: Waiting, ask: string, line: BoardNeed | undefined) => (() => void) | undefined
+  laterOf: (askId: string, about: string) => ComponentChildren
+  /** Clears these reminders; absent where it would leave one. */
+  done: (lines: readonly AskLine[]) => (() => void) | undefined
   /** Its open decision cards. */
   deck: Deck | undefined
   /** What words typed under its card are for. */
@@ -163,13 +163,13 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
   const name = board?.nameOf(thread) ?? gone?.name ?? 'session'
   // A guest's under its name: an answer typed here goes to the session.
   // A card's is left to the card, also once it is tapped and the board still lists it.
-  const items = needs.flatMap(w => board!.besideCards(w).map(({ ask, line }) => ({ w, ask, line, text: w.id === owner ? ask : `${w.name}: ${ask}` })))
+  const items = needs.flatMap(w => board!.besideCards(w).map(a => ({ a, text: w.id === owner ? a.text : `${w.name}: ${a.text}` })))
   const asks = items.map(n => n.text)
   const { command, mute } = sessionActions(thread, live, panel, send, hush)
   const call = !!board?.callIn(thread), stuck = needs.some(w => w.mark === 'stuck'), later = !!board?.quietIn(thread)
   const fix = needs.filter(w => w.id === 'main').map(restart)[0]
   // The framed card is for something to press: a choice, a merge, a restart.
-  const merging = !!board?.mergesIn(thread)
+  const merging = !!board?.mergesIn(thread).length
   const onlyReminders = asks.length > 0 && !deck && !merging && !stuck
   const framed = !!deck || merging || (stuck && asks.length > 0)
   /** The chat whose framed card is one line. Never worked out from the scroll, which minimizing itself moves. */
@@ -210,10 +210,10 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
         onScrollUp={() => { if (!picking(cols.current!)) setMin(true) }}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
-          {onlyReminders ? <Reminder key={asks.join('\n')} later={later} items={items.map(({ w, ask, text, line }) => ({ text, line, put: laterOf(ask, text), off: !!board?.putOff(thread, ask), done: done(w, ask, line) }))} />
+          {onlyReminders ? <Reminder key={items.map(n => n.a.id).join('\n')} later={later} items={items.map(({ a, text }) => ({ text, line: a.need, verb: needVerb(a.need, board!.askOf(a)), put: laterOf(a.id, text), off: !!board?.putOff(a), done: done([a]) }))} />
             : framed && <Question deck={deck} asks={asks} call={call} stuck={stuck} later={later} fix={fix} min={min} setMin={setMin}>{cards}</Question>}
         </>}
-        send={(text, files) => send(text, { ...under, asks: under?.asks ?? (needs.some(w => w.asks.length) ? needs.flatMap(w => w.answers) : undefined), files })} retry={outbox.retry} dismiss={outbox.dismiss} />
+        send={(text, files) => send(text, { ...under, asks: under?.asks ?? (needs.some(w => w.asks.length) ? needs.flatMap(answerIds) : undefined), files })} retry={outbox.retry} dismiss={outbox.dismiss} />
       {beside && !panel.covers && <Divider width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={panel.close} />}
       {(beside || panel.drawn) && <Panel key={ofSession} box={panel.box} inert={!beside} phone={panel.covers} thread={thread} name={name} mark={row?.mark}
         view={panel.view}

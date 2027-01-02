@@ -198,7 +198,7 @@ describeBrowser('the page in a browser: phone', (h) => {
         await type(input, 'the blue one')
         await press('Enter', 13)
         await waitFor(() => h.fake.posts.length > before, 'the reply')
-        expect([h.fake.posts.at(-1)!.text, h.fake.writtenTo.at(-1)!.asks]).toEqual(['You asked "First?" I say: the blue one', ['First?']])
+        expect([h.fake.posts.at(-1)!.text, h.fake.writtenTo.at(-1)!.asks]).toEqual(['You asked "First?" I say: the blue one', [expect.stringMatching(/^c\d+$/)]])
         // Words close no card, so the chat still shows it; the question screen goes on.
         await (hash === '#/turn' ? onCard(box, 'Second?', '1 of 2') : onCard(box, 'First?', '1 of 3'))
       }
@@ -216,8 +216,8 @@ describeBrowser('the page in a browser: phone', (h) => {
     } finally { await make('answered?id=pixel') }
   }, 20_000)
 
-  // Guards: the answer to one card refused because the answer to another, asked on the same line, closed that line first.
-  test('an answer follows the one before it on the same line, whichever card each was under', async () => {
+  // Guards: the answer to one card refused, or taken for the other's, because another in the same words was answered first.
+  test('two cards in the same words are two questions, each with its own answer', async () => {
     try {
       await make('answered?id=pixel')
       for (const since of [-99, -98]) await make(`ask?id=pixel&since=${since}&text=Which%3F&card`)
@@ -232,13 +232,14 @@ describeBrowser('the page in a browser: phone', (h) => {
       await type('.send textarea', 'blue')
       await press('Enter', 13)
       await waitFor(() => h.fake.keys.length > before + 1, 'the second answer')
-      expect(h.fake.writtenTo.at(-1)!.after).toBe(h.fake.keys[before])
+      const [first, second] = h.fake.writtenTo.slice(-2)
+      expect([first!.asks!.length, second!.asks!.length, second!.asks![0] === first!.asks![0]]).toEqual([1, 1, false])
     } finally { await make('answered?id=pixel') }
   }, 20_000)
 
   // Guards: Later under one card putting off cards not yet seen.
   test('Later under a card puts off that card alone, and the next comes up', async () => {
-    const clearLater = () => fetch(`${h.fake.url}/api/quiet`, { method: 'POST', body: JSON.stringify({ kind: 'later', thread: 'web-pixel', asks: ['First?'], until: 0 }) })
+    const clearLater = () => fetch(`${h.fake.url}/api/quiet`, { method: 'POST', body: JSON.stringify({ kind: 'snooze', askIds: Object.keys(h.fake.later()), until: 0 }) })
     try {
       for (const [hash, box, later] of [['#/turn', '.qa', '.rest'], ['#/s/web-pixel', '.pin', '.pin']] as const) {
         await threeCards(hash)
@@ -247,8 +248,8 @@ describeBrowser('the page in a browser: phone', (h) => {
         await until(`document.querySelector('${later}').textContent.includes('In 2 hours')`)
         await click(`${later} .btn`, 'In 2 hours')
         await onCard(box, 'Second?', '1 of 2')
-        await waitFor(() => Object.keys(h.fake.later['web-pixel'] ?? {}).length > 0, 'Later to reach the server')
-        expect(Object.keys(h.fake.later['web-pixel']!)).toEqual(['First?'])
+        await waitFor(() => Object.keys(h.fake.later()).length > 0, 'Later to reach the server')
+        expect(Object.keys(h.fake.later())).toEqual([expect.stringMatching(/^c\d+$/)])
         await clearLater()
       }
     } finally { await clearLater(); await make('answered?id=pixel') }

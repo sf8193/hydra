@@ -174,7 +174,7 @@ describe('an item that sends no holder follows its builder\'s effective turn', (
     const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: 'me' }) })
     const answers = async (status: HomeStatus) => {
       const { rows } = await dashboardTest!.rowsOf([owner, b1], 50, new Map(), async s => ({ status: s.sessionId === 'bt-b1' ? status : 'working', actionable: false, oauthUrl: null }))
-      return waiting(dashboardTest!.buildBoard(rows, 0, [], { at: now, nests: true, fits: () => true })).map(w => [w.name, w.asks.at(-1), w.answers])
+      return waiting(dashboardTest!.buildBoard(rows, 0, [], { at: now, nests: true, fits: () => true })).map(w => [w.name, w.asks.at(-1)!.text, w.asks.flatMap(a => a.state ? [] : a.text)])
     }
     expect(await answers('login_required')).toEqual([['owner', 'Send /login', []], ['b1', 'Send /login', []]])
     // Its own word is still a question.

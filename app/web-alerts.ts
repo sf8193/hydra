@@ -1,4 +1,4 @@
-// Alerts on the operator's phone when a session starts needing them. What needs them is Home's own list (web/tree.ts).
+// Alerts on the operator's phone when a session starts needing them. What needs them is Home's own list (shared/waiting.ts).
 
 import { createECDH, createHash, randomBytes } from 'crypto'
 import { existsSync, readFileSync } from 'fs'
@@ -11,12 +11,11 @@ import { HEARD_MS, HYDRA_NAME_RE } from '../shared/constants.js'
 import type { BoardResponse } from '../shared/web-api.js'
 import { alertChat, alertTag, chatScreen, hashOf } from '../shared/web-hydras.js'
 import { authorization, encrypt, newVapidKeys, type Phone, type VapidKeys } from '../shared/web-push.js'
-import { boardOf } from '../web/board.js'
-import type { Waiting } from '../web/tree.js'
+import { callIn, nextWake, owedOf, waitingOn, type AskLine, type Waiting } from '../shared/waiting.js'
 
 /** A question that settles by itself within this stays quiet. */
 const STANDS_MS = 10_000
-/** Gone this long, the same words are a new question. Longer than a restart takes to see a stuck dialog again (two probes, a minute apart). */
+/** Gone this long, the same ask is a new one. Longer than a restart takes to see a stuck dialog again (two probes, a minute apart). */
 const FORGET_MS = 10 * 60_000
 const RETRY_MS = 60_000
 const SEND_TIMEOUT_MS = 10_000
@@ -53,25 +52,23 @@ export type Chat = { thread?: string; call: boolean }
 export function decide(list: readonly Waiting[], was: Told, now: number, muted: (w: Waiting) => boolean = () => false, chat: (w: Waiting) => Chat = () => ({ call: false })): { send: Alert[]; told: Told; wakeAt?: number } {
   const told: Told = {}, send: Alert[] = [], wake: number[] = []
   for (const w of list) {
-    const due: { key: string; ask: string; line: Waiting['lines'][number] | undefined }[] = []
-    for (const [i, ask] of w.asks.entries()) {
-      // Two items worded alike are two questions, told apart by which of them this is.
-      const nth = w.asks.slice(0, i).filter(a => a === ask).length, key = `${w.id}\n${ask}\n${nth}`, old = was[key]
+    const due: AskLine[] = []
+    for (const ask of w.asks) {
+      const key = ask.id, old = was[key]
       const { gone, ...seen }: Seen = old && !(old.gone !== undefined && now - old.gone >= FORGET_MS) ? old : { since: now }
       told[key] = seen
       if (seen.told) continue
       if (muted(w)) continue
       const at = seen.retryAt ?? seen.since + STANDS_MS
-      // In step with `asks`, but for a stuck one's, whose lines are not read below.
-      if (now >= at) due.push({ key, ask, line: w.lines[i] })
+      if (now >= at) due.push(ask)
       else wake.push(at)
     }
     if (!due.length) continue
-    const { thread, call } = chat(w), keys = due.map(d => d.key), about = alertChat(thread, w.id)
+    const { thread, call } = chat(w), keys = due.map(d => d.id), about = alertChat(thread, w.id)
     // A card filed under an item here may be another chat's, which `call` does not see.
-    if (w.mark === 'stuck' || call || due.some(d => d.line?.cards?.length)) send.push({ id: w.id, title: w.name, body: due.map(d => d.ask).join(' · '), keys, urgency: 'high', screen: '/turn', chat: about })
+    if (w.mark === 'stuck' || call || due.some(d => d.need?.cards?.length)) send.push({ id: w.id, title: w.name, body: due.map(d => d.text).join(' · '), keys, urgency: 'high', screen: '/turn', chat: about })
     else {
-      const body = due.map(({ ask, line }) => { const act = actFace(line?.act, ''); return act ? `${act.label}: ${ask}` : ask }).join(' · ')
+      const body = due.map(({ text, need }) => { const act = actFace(need?.act, ''); return act ? `${act.label}: ${text}` : text }).join(' · ')
       send.push({ id: w.id, title: `${w.name} · Reminder`, body, keys, urgency: 'low', screen: thread ? chatScreen(thread) : '/turn', chat: about })
     }
   }
@@ -88,7 +85,7 @@ export function decide(list: readonly Waiting[], was: Told, now: number, muted: 
 type Listed = Phone & { device: string; since?: number } & About & { /** Another hydra's page it subscribed from. */ page?: string }
 /** What a page that shows several hydras says: what it calls this one, and how many sessions needed the operator on the others when it last looked. */
 type About = { as?: string; elsewhere?: number }
-type State = { vapid: VapidKeys; phones: Listed[]; told: Told }
+type State = { vapid: VapidKeys; phones: Listed[]; told: Told; /** `told` is kept by ask; before, it was by words, which name nothing now. */ byAsk?: true }
 
 /** The subscription a page posted, or why it is refused. Outside input: hydra posts to this address, so only Apple's push service and Google's pass. */
 export function phoneFrom(body: unknown): Phone | string {
@@ -183,14 +180,15 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
 
   /** `quiet`: only note what waits now, for a phone that just joined hears of what comes after. */
   async function read(quiet: boolean): Promise<number | undefined> {
-    const { waiting: list, wake, threadOf, mutedIn, callIn } = boardOf(await board())
-    const decided = decide(list, state.told, now(), w => mutedIn(threadOf(w.id)!) !== undefined, w => {
-      const thread = threadOf(w.id)
-      return { thread, call: !!thread && callIn(thread) }
+    const res = await board(), wake = nextWake(res), threadOf = (w: Waiting): string | undefined => res.threads[w.id]
+    const list = owedOf(res, waitingOn(res))
+    const decided = decide(list, state.told, now(), w => { const thread = threadOf(w); return thread !== undefined && res.quiet?.mutedThreads[thread] !== undefined }, w => {
+      const thread = threadOf(w)
+      return { thread, call: !!thread && callIn(res, thread) }
     })
     const { send, told } = decided
     const wakeAt = wake === undefined ? decided.wakeAt : Math.min(wake, decided.wakeAt ?? wake)
-    state.told = told
+    state.told = told; state.byAsk = true
     if (quiet) for (const s of Object.values(told)) s.told = true
     save()
     if (quiet || !send.length) return wakeAt
@@ -228,7 +226,7 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
   }
 
   // One read at a time, so nothing is sent twice; asks that arrive meanwhile make one more.
-  let running: Promise<void> | undefined, again = false, quietNext = false, stopped = false
+  let running: Promise<void> | undefined, again = false, quietNext = !state.byAsk && Object.keys(state.told).length > 0, stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
   function look(): Promise<void> {
     if (stopped || !listed().length) return Promise.resolve()

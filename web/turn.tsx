@@ -19,10 +19,12 @@ import { useHasDraft, type ReaderHandle } from './reader.js'
 import { answeredCards, askedBy, latestFromSession, unanswered, type Outgoing } from './store.js'
 import { useSwipe } from './swipe.js'
 import { OpenPreview } from './to-preview.js'
-import { linesFor, type AskLine, type Waiting } from './tree.js'
+import type { AskLine } from '../shared/waiting.js'
+import { answerIds } from './board.js'
+import type { Waiting } from './tree.js'
 
-/** A session with the questions it has now: a new one makes it another, so a skipped session comes back with it. */
-const questionsKey = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
+/** A session with the questions it has now: a new one makes it another, so a skipped session comes back with it. One asked in other words is the same. */
+const questionsKey = (w: Waiting) => `${w.id} ${w.asks.map(a => a.id).join(' ')}`
 
 /** The words a question came with (`label` says whose they are, and when), cut to a few lines until asked for, and its files. */
 function Said({ thread, message, label }: { thread: string; message: ChatMessage; label: string }) {
@@ -97,7 +99,7 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
 
   // The questions each has had since it last needed nothing, so that one back with its second says so.
   const had = useRef(new Map<string, string[]>())
-  if (waiting) had.current = new Map(waiting.map(w => [w.id, [...new Set([...had.current.get(w.id) ?? [], ...w.asks.filter(a => w.answers.includes(a))])]]))
+  if (waiting) had.current = new Map(waiting.map(w => [w.id, [...new Set([...had.current.get(w.id) ?? [], ...answerIds(w)])]]))
   const all = (q && had.current.get(q.id)) ?? []
 
   const stack = q && !closed ? deckOf(q) : undefined
@@ -190,15 +192,15 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     // A kept tap is drawn before the board is read.
     const asks = o.act?.kind === 'answer' ? live.board?.askedByCard(o.thread, o.act.id) : o.asks
     const there = queue?.filter(w => threadOf(w) === o.thread) ?? []
-    setHeld((there.find(w => w.asks.some(a => asks?.includes(a))) ?? there[0])?.id)
+    setHeld((there.find(w => w.asks.some(a => asks?.includes(a.id))) ?? there[0])?.id)
   }
   // Not a guest's: no merge is drawn under it, so its links stay.
-  const merges = q && live.board!.owns(q.id) ? live.data?.merges?.filter(m => m.thread === chatOf).map(m => m.url) : undefined
+  const merges = q && live.board!.owns(q.id) ? live.board!.mergesIn(chatOf!).map(a => a.prUrl) : undefined
   /** What is asked apart from the card on screen. */
-  const beside = !q ? [] : stack ? live.board!.besideCards(q) : linesFor(q)
-  const worded = ({ ask, line }: AskLine) => { const verb = needVerb(line); return <>{verb && <><span class="act">{verb}</span> </>}{ask}</> }
+  const beside = !q ? [] : stack ? live.board!.besideCards(q) : q.asks
+  const worded = (a: AskLine) => { const verb = needVerb(a.need, live.board!.askOf(a)); return <>{verb && <><span class="act">{verb}</span> </>}{a.text}</> }
   // Not where another card's is done.
-  const urls = [...stack ? live.board!.linesOf(q!, stack.card.id) : [], ...beside].flatMap(({ line }) => line && !line.state ? needUrl(line) ?? [] : [])
+  const urls = [...stack ? live.board!.linesOf(q!, stack.card.id) : [], ...beside].flatMap(a => a.state ? [] : needUrl(a.need) ?? [])
   return <div class="turn" ref={box} onTouchStart={e => { e.stopPropagation(); onTouchStart(e) }}>
     <header class="bar">
       <button class="back" aria-label="All sessions" onClick={home}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3.5L5.5 9l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
@@ -212,7 +214,7 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
         <div class="qa" key={key} onCloseCapture={() => setMoved(n => n + 1)}>
           <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="on sm mute">{q.work}</span><span class="mute sm">{q.row?.s.age}</span></div>
           <section class="ask" data-s={q.mark}>{stack ? <><Asked deck={stack}>{eyebrow}{stack.open.length === 1 && nth(cardAsk)}</Asked><Others asks={beside.map(worded)} open={q.mark === 'stuck'} /></>
-            : <>{eyebrow}{beside.map(a => <>{nth(a.ask)}<h2>{worded(a)}</h2></>)}</>}</section>
+            : <>{eyebrow}{beside.map(a => <>{nth(a.id)}<h2>{worded(a)}</h2></>)}</>}</section>
           {/* By the message: a viewer left open, or scripts let run, must not pass to another's file. */}
           {said && <Said key={said.id} thread={chatOf!} message={said} label={exact ? 'What it said when it asked' : `Latest from ${q.name}`} />}
           <ContextLinks s={q.row?.s} urls={urls} merges={merges} />

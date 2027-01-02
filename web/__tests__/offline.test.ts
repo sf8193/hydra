@@ -6,11 +6,10 @@ import { join } from 'path'
 import { overtaken, sentOnce } from '../../app/web-sends.js'
 import { withMain } from '../../app/main-down.js'
 import { DEFAULT_SESSION_CHANNEL } from '../../infra/config.js'
-import { onYouOf } from '../../shared/home-board.js'
+import { onYouOf, saidAskId } from '../../shared/home-board.js'
 import type { BoardResponse } from '../../shared/web-api.js'
 import { merged, mustWait, saveChats, savedChats } from '../offline.js'
-import { writtenTo } from '../board.js'
-import { waiting } from '../tree.js'
+import { waiting, writtenTo } from '../../shared/waiting.js'
 import type { Outgoing } from '../store.js'
 
 const board = (asks: string[], crashed: string[] = []) => ({
@@ -23,9 +22,15 @@ const why = (...args: Parameters<typeof overtaken>) => { const o = overtaken(...
 
 // Guards: a "yes" landing on a question already answered, or in a session other than the one it was written to.
 test('a message goes only while its question is open and its session runs', () => {
-  const written = { session: 's1', asks: ['ship it?'] }
+  const written = { session: 's1', asks: [saidAskId('s1', 'ship it?')] }
   expect(why(board(['ship it?']), 'web-1', written, lineage())).toBeUndefined()
   expect(why(board(['another?']), 'web-1', written, lineage())).toContain('no longer open')
+  // Said in other words since, it is the same question.
+  const reworded = board(['ship the red one?'])
+  reworded.board.onYou!.needs[0]!.askId = written.asks[0]
+  expect(why(reworded, 'web-1', written, lineage())).toBeUndefined()
+  // Open in another chat is not open here.
+  expect(why({ ...board([]), asks: [{ askId: written.asks[0]!, threadId: 'web-2' }] } as unknown as BoardResponse, 'web-1', written, lineage())).toContain('no longer open')
   // Its own earlier message is what closed it.
   expect(why(board([]), 'web-1', written, lineage(), true)).toBeUndefined()
   expect(why(board([], ['s1']), 'web-1', { session: 's1' }, lineage())).toContain('ended')
@@ -36,11 +41,11 @@ test('a message goes only while its question is open and its session runs', () =
 
 // Guards: what hydra says of a session's state sent back as the question a message answers, so it is refused once that clears.
 test('a message to a crashed or stuck session still goes once it is restarted, and one that answers a question waits on that', () => {
-  const answers = (res: BoardResponse) => waiting(res.board, new Set(res.starting), new Set(res.crashed))[0]!.answers
+  const answers = (res: BoardResponse) => waiting(res.board, new Set(res.starting), new Set(res.crashed))[0]!.asks.filter(a => !a.state).map(a => a.text)
   /** The board as hydra makes it of one session, with a row in `state` or none. */
   const made = (of: object, state?: string, crashed: string[] = []) => ({ ...board([], crashed), board: { ...board([]).board,
     ...onYouOf([{ sessionId: 's1', name: 'acorn', url: '', openLines: false, ...of }], () => true, 1), sessions: state ? [{ sessionId: 's1', name: 'acorn', status: { state } }] : [] } }) as unknown as BoardResponse
-  const statusNeed = (move: string) => ({ statusNeed: { move, since: 0 } }), asking = { openLines: true, progress: { needsYou: ['ship it?'], at: 0 } }
+  const statusNeed = (move: string) => ({ statusNeed: { move, since: 0, kind: 'login_required' as const } }), asking = { openLines: true, progress: { needsYou: ['ship it?'], at: 0 } }
   const crash = answers(made(statusNeed('resume it (it crashed)'), undefined, ['s1']))
   expect(crash).toEqual([])
   expect(why(board([]), 'web-1', { asks: crash }, lineage())).toBeUndefined()

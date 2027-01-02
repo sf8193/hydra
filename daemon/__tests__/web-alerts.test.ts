@@ -6,11 +6,13 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { decide, phoneFrom, startAlerts, takeKeys, type Told } from '../../app/web-alerts.js'
 import { setWebKey, webKey } from '../../cli/web-key.js'
+import { saidAskId, type BoardNeed } from '../../shared/home-board.js'
 import type { BoardResponse } from '../../shared/web-api.js'
 import { encrypt, newVapidKeys } from '../../shared/web-push.js'
-import type { Waiting } from '../../web/tree.js'
+import type { AskLine, Waiting } from '../../shared/waiting.js'
 
-const waits = (...asks: string[]): Waiting => ({ id: 's1', name: 'acorn', mark: 'you', asks, answers: asks, lines: [], work: '' })
+const line = (text: string, need: Partial<BoardNeed> = {}, id = text): AskLine => ({ id, text, need: { text, since: 0, ...need } })
+const waits = (...asks: string[]): Waiting => ({ id: 's1', name: 'acorn', mark: 'you', asks: asks.map(a => line(a)) })
 const said = (list: Waiting[], told: Told, at: number) => decide(list, told, at).send.map(a => a.body)
 
 test('encrypts the worked example of RFC 8291 to the published bytes', () => {
@@ -33,10 +35,18 @@ test('a question alerts once it has stood ten seconds: not again, not after a re
   expect(said([waits('ship it?')], decide([], first.told, 5_000).told, 11_000)).toEqual([])
 })
 
+// Guards: an ask its session rewords ringing the phone again.
+test('an ask in other words is not told again', () => {
+  const asked = (text: string): Waiting => ({ ...waits(), asks: [line(text, {}, 'a-1')] })
+  const told = decide([asked('Pay it?')], decide([asked('Pay it?')], {}, 0).told, 10_000).told
+  told['a-1']!.told = true
+  expect(said([asked('Pay the wire?')], decide([asked('Pay the wire?')], told, 20_000).told, 40_000)).toEqual([])
+})
+
 // The two minutes: after a restart a stuck dialog is off the board until it has been probed twice.
 test('the same words are new after ten minutes away, not sooner', () => {
-  const back = (away: number) => said([waits('Plan mode')], decide([], { 's1\nPlan mode\n0': { since: 0, told: true } }, 0).told, away + 10_000)
-  const again = (away: number) => said([waits('Plan mode')], decide([waits('Plan mode')], decide([], { 's1\nPlan mode\n0': { since: 0, told: true } }, 0).told, away).told, away + 10_000)
+  const back = (away: number) => said([waits('Plan mode')], decide([], { 'Plan mode': { since: 0, told: true } }, 0).told, away + 10_000)
+  const again = (away: number) => said([waits('Plan mode')], decide([waits('Plan mode')], decide([], { 'Plan mode': { since: 0, told: true } }, 0).told, away).told, away + 10_000)
   expect([back(120_000), again(120_000), again(599_000), again(600_000)]).toEqual([[], [], [], ['Plan mode']])
 })
 
@@ -66,7 +76,7 @@ async function rig(answers: number[], ...waitingAlready: string[]) {
   ecdh.generateKeys()
   const posts: string[] = [], sent: { redirect?: string; topic: string; said: string }[] = []
   let name = 'hydra', clock = 0, pages = ['https://home.ts.net'], devices = ['100.0.0.1'], asks = waitingAlready, watching = '', heard = 0
-  const board = async () => ({ starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asks.map(text => ({ text, since: 0 })) } } }) as unknown as BoardResponse
+  const board = async () => ({ starting: [], crashed: [], threads: {}, board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asks.map((text, i) => ({ text, since: 0, askId: `${text} ${i}` })) } } }) as unknown as BoardResponse
   const start = () => startAlerts({ label: () => name, file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', pages: () => pages, now: () => clock, onScreen: device => device === watching, lastHeard: () => heard,
     fetch: (async (url: string, init: RequestInit) => { posts.push(url); sent.push({ redirect: init.redirect, topic: (init.headers as Record<string, string>).Topic!, said: read(init.body as Uint8Array, ecdh) }); return new Response('', { status: answers.shift() ?? 201 }) }) as unknown as typeof fetch })
   let alerts = start()
@@ -203,6 +213,22 @@ test('a send that may pass is tried once more a minute later, and a refusal of o
   }
 })
 
+// Guards: an update ringing the phone again for all that waited before it, whose words named it then.
+test('what was told by its words is not told again by its id', async () => {
+  const { posts, ask, later, restart, file, done } = await rig([])
+  await ask('q')
+  const state = JSON.parse(readFileSync(file, 'utf8'))
+  delete state.byAsk
+  writeFileSync(file, JSON.stringify({ ...state, told: { 's1\nq\n0': { since: 0, told: true } } }))
+  await restart()
+  await later(10_000)
+  expect(posts).toHaveLength(0)
+  await ask('q', 'new')
+  await later(10_000)
+  expect(posts).toHaveLength(1)
+  done()
+})
+
 test('what was told stays told across a restart', async () => {
   const { posts, ask, later, restart, done } = await rig([])
   await ask('q')
@@ -291,7 +317,7 @@ test('a question put off when the phone joins is alerted when it comes back, wit
     ecdh.generateKeys()
     let clock = 0
     const posts: string[] = []
-    const board = async () => ({ starting: [], crashed: [], own: ['s1'], threads: { s1: 'web-1' }, ...(clock < 50_000 && { quiet: { later: { 'web-1': { q: 50_000 } }, muted: {} } }),
+    const board = async () => ({ starting: [], crashed: [], own: ['s1'], threads: { s1: 'web-1' }, ...(clock < 50_000 && { quiet: { snoozedUntil: { [saidAskId('s1', 'q')]: 50_000 }, mutedThreads: {} } }),
       board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: [{ text: 'q', since: 0, session: { sessionId: 's1', name: 'acorn', url: '' } }] } } }) as unknown as BoardResponse
     const alerts = startAlerts({ label: () => 'hydra', file: join(dir, 'push.json'), board, devices: () => ['100.0.0.1'], machine: async () => 'box.ts.net', pages: () => [], onScreen: () => false, lastHeard: () => 0, now: () => clock,
       fetch: (async (url: string) => { posts.push(url); return new Response('', { status: 201 }) }) as unknown as typeof fetch })
@@ -308,7 +334,7 @@ test('a question put off when the phone joins is alerted when it comes back, wit
 // Guards: a plain reminder sounding as urgent as a decision, or a card, merge or stuck session losing its urgency.
 test('a plain reminder is a low-urgency alert that opens its chat; a card, a merge and a stuck session stay urgent', () => {
   const act = { verb: 'review', via: 'pr' } as const
-  const w: Waiting = { ...waits('PR #1', 'look'), lines: [{ text: 'PR #1', since: 0, act }] }
+  const w: Waiting = { ...waits(), asks: [line('PR #1', { act }), line('look')] }
   const alert = (of: Waiting, call: boolean, thread?: string) => {
     const { keys, id, ...said } = decide([of], decide([of], {}, 0).told, 10_000, undefined, () => ({ thread, call })).send[0]!
     return said
@@ -320,22 +346,22 @@ test('a plain reminder is a low-urgency alert that opens its chat; a card, a mer
   expect(alert(w, true).chat).toBe('s1')
   expect(alert({ ...w, mark: 'stuck' }, false, 'web/1')).toEqual(urgent)
   // Another chat's card filed under this session's item: its own chat has none.
-  expect(alert({ ...w, lines: [{ text: 'PR #1', since: 0, act, cards: ['d1'] }] }, false, 'web/1')).toEqual(urgent)
+  expect(alert({ ...w, asks: [line('PR #1', { act, cards: ['d1'] }), line('look')] }, false, 'web/1')).toEqual(urgent)
   // A filed card already told does not make the next reminder urgent.
-  const filed = { ...w, asks: ['PR #1'], lines: [{ text: 'PR #1', since: 0, act, cards: ['d1'] }, { text: 'look', since: 0 }] }
+  const filed = { ...w, asks: [line('PR #1', { act, cards: ['d1'] })] }
   const told = decide([filed], decide([filed], {}, 0).told, 10_000).told
   for (const seen of Object.values(told)) seen.told = true
-  const both = { ...filed, asks: ['PR #1', 'look'] }
+  const both = { ...filed, asks: [...filed.asks, line('look')] }
   expect(decide([both], decide([both], told, 20_000).told, 30_000).send).toMatchObject([{ body: 'look', urgency: 'low' }])
   // Worded alike, each keeps its own act.
-  const twice = { ...waits('go', 'go'), lines: [{ text: 'go', since: 0, act }, { text: 'go', since: 0, act: { verb: 'send', via: 'slack' } as const }] }
+  const twice = { ...waits(), asks: [line('go', { act }, 'a-1'), line('go', { act: { verb: 'send', via: 'slack' } }, 'a-2')] }
   expect(alert(twice, false)).toMatchObject({ body: 'Review PR: go · Send Slack: go' })
 })
 
 // Guards: the sender dropping what was decided (header, chat address for another hydra's page), a silent reminder, or a card or merge
 // on the board not being seen; and new dedup keys telling everything again after an upgrade.
 test('a reminder is sent low and opens its chat, also on another page; with a card or a merge it is urgent', async () => {
-  for (const over of [{}, { cards: { 'web-1': [{}] } }, { merges: [{ thread: 'web-1' }] }]) {
+  for (const over of [{}, { cards: { 'web-1': [{}] } }, { asks: [{ prUrl: 'u', threadId: 'web-1' }] }]) {
     const dir = mkdtempSync(join(tmpdir(), 'alerts-'))
     const ecdh = createECDH('prime256v1')
     ecdh.generateKeys()
@@ -354,10 +380,10 @@ test('a reminder is sent low and opens its chat, also on another page; with a ca
     await alerts.look()
     const { title, navigate, silent, tag } = JSON.parse(got!.said).notification
     expect(tag).toBe('hydra:Work:web-1')
-    expect([got!.urgency, title, navigate, silent]).toEqual('cards' in over || 'merges' in over
+    expect([got!.urgency, title, navigate, silent]).toEqual('cards' in over || 'asks' in over
       ? ['high', 'Work: acorn', 'https://home.ts.net/#/at/Work/turn', undefined]
       : ['low', 'Work: acorn · Reminder', 'https://home.ts.net/#/at/Work/s/web-1', undefined])
-    expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')).told)).toEqual(['s1\nq\n0'])
+    expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')).told)).toEqual([saidAskId('s1', 'q')])
     alerts.stop()
     rmSync(dir, { recursive: true })
   }

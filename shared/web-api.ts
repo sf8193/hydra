@@ -3,6 +3,7 @@
 import type { PlanStep } from './plan.js'
 import type { ChatMessage } from './chat-entry.js'
 import type { HomeBoard, OverviewHolder } from './home-board.js'
+import type { ProjectedAsk } from './project-board.js'
 import type { Wait } from './waits.js'
 
 /** POST /api/push: the browser's subscription, with what the page calls this hydra and how many sessions need the operator on its others. */
@@ -19,10 +20,8 @@ export type BoardResponse = {
   own: string[]
   /** Crashed sessions still on `board.onYou`, by session id. */
   crashed: string[]
-  /** The PRs sessions ask the operator to merge: the only ones hydra will. */
-  merges?: MergeAsk[]
-  /** The reply that first asked each question, by session, then by `lineAskKey` or `itemAskKey`. */
-  askedIn?: Record<string, Record<string, string>>
+  /** Every ask of the operator: what Done, Later and Merge may do to the board's lines, by their `askId`. An older hydra sends none. */
+  asks?: ProjectedAsk[]
   /** Each chat's open decision cards, oldest first. */
   cards?: Record<string, Card[]>
   quiet?: Quiet
@@ -117,7 +116,7 @@ export type MermaidResponse = { svg: string }
 /**
  * POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id.
  * `files`: uploads by id, and `text` may then be empty. `session`: the one running in the chat when it was written, or `crashed`, the one that had crashed there, which it brings back. `asks`: the
- * questions it was written under. Sent only while both still hold. `after`: the key of an earlier message written under the same
+ * questions it was written under, by id. Sent only while both still hold. `after`: the key of an earlier message written under the same
  * questions: once that one went, it is what closed them, and this one still follows it. `about`: the one question of several open that it
  * answers, which the session is told; not where the text is a command.
  */
@@ -138,10 +137,8 @@ export type PrFacts = {
   url: string; repo: string; number: number; title: string; sha: string; /** The branch it merges into, and the repo's default one. */ base: string; mainBranch: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; draft: boolean; /** Absent while GitHub is still working it out. */ conflict?: boolean
   checks: { name: string; state: 'passed' | 'running' | 'failed' }[]; failed: boolean; open: number; additions: number; deletions: number; files: number; about: string; /** Past what was read: more than 100 threads or checks, or checks GitHub would not give. */ moreThreads?: true; checksUnread?: true
 }
-/** A merge a chat's session asks for. `need` names it and its PR; `url` is the PR; `words`: what the ask says; `ask`: the board's line that asks it, where one does. */
-export type MergeAsk = { thread: string; need: string; url: string; words: string; ask?: string }
-/** One merge asked of the operator. `need`: what names the question, sent back to merge. */
-export type MergeCard = { need: string; /** The head when the session asked, where hydra saw it then. */ asked?: string } & (PrFacts | { url: string; error: string })
+/** One merge asked of the operator. `askId`: the ask, sent back to merge; '' where a PR was read with nobody asking. */
+export type MergeCard = { askId: string; /** The head when the session asked, where hydra saw it then. */ asked?: string } & (PrFacts | { url: string; error: string })
 /** GET /api/chats/:thread/merge: asked only while the question is on screen. */
 export type MergeResponse = { merges: MergeCard[] }
 /** `at`: when Linear last said so (ms); `status` is no fresher than that. */
@@ -188,14 +185,14 @@ export type DecisionsResponse = {
 }
 export type Card = { id: string; question: string; /** The session's lines on it, one a line. */ context?: string; options: { choice: string; label: string; pick?: true }[] }
 /** POST /api/chats/:thread/act: `{ key, act }`, something tapped. 200 {} or 409 { error }; the same key again does nothing more. */
-export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merge'; need: string; /** The ask itself (shared/items.ts), in place of `need`. */ askId?: string; /** As shown: a retargeted or pushed PR is refused. */ sha: string; base: string; url: string; /** As the card showed them: worse by the tap is refused. */ failed: boolean; open: number }
+export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merge'; askId: string; /** As shown: a retargeted or pushed PR is refused. */ sha: string; base: string; url: string; /** As the card showed them: worse by the tap is refused. */ failed: boolean; open: number }
 
-/** What the operator put off or muted, by chat. `later`: a question's words, and until when (ms). `muted`: until when, null until turned on. */
-export type Quiet = { later: Record<string, Record<string, number>>; muted: Record<string, number | null>; /** Reminders cleared one by one: when (ms), by chat, session and question. */ done?: Record<string, Record<string, Record<string, number>>> }
-/** An overview item as the page showed it: its session, its key and its words. */
-export type ShownItem = { session: string; key: string; ask: string }
-/** POST /api/quiet. A `later` time not ahead brings the questions back; `done` clears what waits there, or only `asks`, sending nothing. `items`: the overview items the page showed, the only ones cleared with the rest; an older page sends none. */
-export type QuietRequest = { thread: string } & ({ kind: 'later'; asks: string[]; until: number } | { kind: 'mute'; until: number | null } | { kind: 'unmute' } | { kind: 'done'; items?: ShownItem[] } | { kind: 'clear'; /** The session these reminders are of. */ session: string; /** These reminders. */ asks: [string, ...string[]]; /** They are the session's last: its turn closes, and nothing is recorded. */ last?: true; items?: ShownItem[] } | { /** Clears one item of the session's overview. */ kind: 'clear-item' } & ShownItem)
+/** What the operator put off, by ask, and the chats they muted: until when (ms), null until turned on. */
+export type Quiet = { snoozedUntil: Record<string, number>; mutedThreads: Record<string, number | null> }
+/** An ask as the page showed it: one reworded since has another `rev`, and is not cleared unread. */
+export type DoneTarget = { askId: string; rev: number }
+/** POST /api/quiet. A `snooze` time not ahead brings the asks back. `done` ends every target, or none (409), sending nothing. */
+export type QuietRequest = { kind: 'snooze'; askIds: [string, ...string[]]; until: number } | { kind: 'done'; targets: [DoneTarget, ...DoneTarget[]] } | { kind: 'mute'; thread: string; until: number | null } | { kind: 'unmute'; thread: string }
 
 /**
  * GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again.

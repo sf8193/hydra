@@ -27,6 +27,7 @@ import { bindProgressLog } from './progress-log.js'
 import { bindHandoffLog } from '../infra/handoff-log.js'
 import { bindDashboard } from './dashboard.js'
 import { bindItemClosers } from './item-closers.js'
+import { bindWebQuiet } from './web-quiet.js'
 
 export function bindDaemon(): void {
   bindPreviewConfig()
@@ -56,4 +57,5 @@ export function bindDaemon(): void {
   bindHandoffLog()
   bindDashboard()
   bindItemClosers()
+  bindWebQuiet()
 }
