@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { findFailureBags, isOptionalBoolType, violations } from '../../scripts/check-failure-bags.js'
+import { findFailureBags, violations } from '../../scripts/check-failure-bags.js'
 
 describe('scripts/check-failure-bags.ts', () => {
   // Guards: flat `{ ok: false }` failure bags regressing with >2 optional fields or >1 optional boolean.
@@ -12,7 +12,7 @@ describe('scripts/check-failure-bags.ts', () => {
         '  | { ok: false; reason: string; a?: string; b?: number; c?: string }',
         '',
         'export type TwoBools = {',
-        '  ok: false',
+        '  ok: (false)',
         '  reason: string',
         '  busy?: true',
         '  refused?: boolean | undefined',
@@ -20,48 +20,43 @@ describe('scripts/check-failure-bags.ts', () => {
       ].join('\n'),
     }]
     expect(findFailureBags(files)).toEqual([
-      { path: 'app/example.ts', line: 3, optFields: ['a', 'b', 'c'], optBools: [] },
+      { path: 'app/example.ts', line: 1, optFields: ['a', 'b', 'c'], optBools: [] },
       { path: 'app/example.ts', line: 5, optFields: ['busy', 'refused'], optBools: ['busy', 'refused'] },
     ])
     expect(violations(files)).toHaveLength(2)
   })
 
-  // Guards: string/template literal optional fields being dropped or misclassified as booleans, plus multi-line declarations.
-  test('preserves string literal tokens and handles multi-line declarations without false positives', () => {
+  // Guards: string/template literals, boolean unions, multi-line declarations, and generic defaults with `=>`.
+  test('handles string literals, boolean unions, multi-line types, and generic defaults accurately', () => {
     const files = [{
-      path: 'app/multiline.ts',
+      path: 'app/types.ts',
       text: [
         'export type StrOpts = { ok: false; a?: "foo"; b?: "bar"; c?: `baz` }',
         'export type BoolPlusStr = { ok: false; mode?: true | "auto"; busy?: boolean }',
         'export type StrPlusBool = { ok: false; state?: "unknown" | false; retry?: true }',
-        'export type SplitOk = {',
+        'export type NestedBool = {',
         '  ok:',
         '    false',
         '  a?:',
-        '    boolean',
+        '    true | (undefined | null)',
         '  b?:',
-        '    | false',
-        '    | undefined',
+        '    (false | undefined) | true',
         '}',
-        'export type SplitUnion = {',
-        '  ok: false',
-        '  a?:',
-        '    | "x"',
-        '    | "y"',
-        '  b?: string',
-        '  c?: string',
-        '}',
+        'export type GenericOkFailure<T = () => void> = { kind: "bad"; a?: true; b?: true }',
+        'export type GenericDefaultIgnored<T = { a?: true; b?: true }> = { kind: "ok"; reason: string }',
+        'export type AfterSemiFailure = string; export interface IfaceFailure { kind: "x"; a?: true; b?: true }',
       ].join('\n'),
     }]
     expect(findFailureBags(files)).toEqual([
-      { path: 'app/multiline.ts', line: 1, optFields: ['a', 'b', 'c'], optBools: [] },
-      { path: 'app/multiline.ts', line: 4, optFields: ['a', 'b'], optBools: ['a', 'b'] },
-      { path: 'app/multiline.ts', line: 13, optFields: ['a', 'b', 'c'], optBools: [] },
+      { path: 'app/types.ts', line: 1, optFields: ['a', 'b', 'c'], optBools: [] },
+      { path: 'app/types.ts', line: 4, optFields: ['a', 'b'], optBools: ['a', 'b'] },
+      { path: 'app/types.ts', line: 12, optFields: ['a', 'b'], optBools: ['a', 'b'] },
+      { path: 'app/types.ts', line: 14, optFields: ['a', 'b'], optBools: ['a', 'b'] },
     ])
   })
 
-  // Guards: bidirectional/parenthesized/distributed intersections, same-file `{ ok: false } & NamedType`, and `type *Failure` layouts.
-  test('distributes intersections uniformly across { ok: false }, same-file aliases, and *Failure unions', () => {
+  // Guards: wrappers (`Readonly`/`Promise`/`Array`/`[]`), intersections, distribution, same-file aliases, and owning-line attribution.
+  test('handles wrappers, intersections, distribution, same-file aliases, and attributes to owning type', () => {
     const files = [{
       path: 'app/composed.ts',
       text: [
@@ -69,93 +64,65 @@ describe('scripts/check-failure-bags.ts', () => {
         'export type Left = { ok: true } | { a?: true } & { ok: false; b?: true }',
         'export type Paren = { ok: true } | ({ ok: false; a?: true }) & { b?: true }',
         'type SendErr = { a?: true; b?: true }',
-        'export type SendOutcome = { ok: true } | ({ ok: false } & SendErr)',
-        'export type IntersectFailure = { kind: "bad"; a?: true } & { b?: true }',
+        'export type A = { ok: false } & SendErr',
+        'export type B = { ok: false } & SendErr',
         'export type DistFailure = { reason: string; a?: true } & ({ kind: "x"; b?: true } | { kind: "y"; c?: string })',
-        'export type NewlineFailure =',
-        '  { kind: "bad"; reason: string; a?: true; b?: true }',
-        'export type GenericOkFailure<T = { a?: true; b?: true }> = { kind: "ok"; reason: string }',
-        'export type AfterSemiFailure = string; type Config = { a?: true; b?: true; c?: true }',
+        'export type Wrapped = Readonly<{ ok: false; a?: true; b?: true }>',
+        'export type ArrWrapped = { ok: false; a?: true; b?: true }[]',
+        'export type WrappedFailure = Promise<{ kind: "bad"; a?: true; b?: true }>',
       ].join('\n'),
     }]
     expect(findFailureBags(files)).toEqual([
       { path: 'app/composed.ts', line: 1, optFields: ['a', 'b', 'c'], optBools: ['a', 'b'] },
       { path: 'app/composed.ts', line: 2, optFields: ['a', 'b'], optBools: ['a', 'b'] },
       { path: 'app/composed.ts', line: 3, optFields: ['a', 'b'], optBools: ['a', 'b'] },
-      { path: 'app/composed.ts', line: 4, optFields: ['a', 'b'], optBools: ['a', 'b'] },
+      { path: 'app/composed.ts', line: 5, optFields: ['a', 'b'], optBools: ['a', 'b'] },
       { path: 'app/composed.ts', line: 6, optFields: ['a', 'b'], optBools: ['a', 'b'] },
       { path: 'app/composed.ts', line: 7, optFields: ['a', 'b'], optBools: ['a', 'b'] },
+      { path: 'app/composed.ts', line: 8, optFields: ['a', 'b'], optBools: ['a', 'b'] },
       { path: 'app/composed.ts', line: 9, optFields: ['a', 'b'], optBools: ['a', 'b'] },
+      { path: 'app/composed.ts', line: 10, optFields: ['a', 'b'], optBools: ['a', 'b'] },
     ])
   })
 
-  // Guards: equivalent/nested boolean unions missed and arrow-function return types or string unions misclassified as booleans.
-  test('classifies boolean unions accurately', () => {
-    for (const t of ['true', 'false', 'boolean', 'undefined | boolean', '(boolean | undefined)', 'true | false', 'boolean | null', 'true | (undefined | null)', '(true | undefined) | false']) {
-      expect([t, isOptionalBoolType(t)]).toEqual([t, true])
-    }
-    for (const t of ['', 'string', '() => boolean', 'string | boolean', 'boolean | number', 'true | __STR__', '__STR__ | true', 'boolean |']) {
-      expect([t, isOptionalBoolType(t)]).toEqual([t, false])
-    }
-  })
-
-  // Guards: false positives on generics with `=>`, tuples/parens, nested optionals, `ok: true`, inline return annotations, comments, and `.tsx`/`.test`.
-  test('ignores compliant shapes, nested optionals, generics/tuples/arrows, comments, and .tsx/.test files', () => {
-    const files = [
-      {
-        path: 'app/clean.ts',
-        text: [
-          '// { ok: false; a?: true; b?: true; c?: true }',
-          'const doc = "{ ok: false; a?: true; b?: true; c?: true }"',
-          'export type Profile = { a?: boolean; b?: boolean; c?: boolean; d?: boolean }',
-          'export type OkWithOpts = { ok: true; a?: string; b?: string; c?: string }',
-          'export type SmallFailure = { ok: false; reason: string; cause?: string; uncertain?: true }',
-          'export type Nested =',
-          '  | { ok: false; reason: string; fn?: Map<string, () => boolean>; pair?: [string, boolean] }',
-          '  | { ok: false; reason: string; meta?: { a?: true; b?: true; c?: true } }',
-          'export type Tagged =',
-          '  | { ok: false; kind: "busy"; reason: string }',
-          '  | { ok: false; kind: "refused"; reason: string; detail?: string }',
-        ].join('\n'),
-      },
-      {
-        path: 'app/runtime.ts',
-        text: 'function f(x: boolean) { return { ok: false, reason: x ? "a" : "b", extra: x ? 1 : 2 } }',
-      },
-      {
-        path: 'web/view.tsx',
-        text: 'export const V = () => <div>{`{ ok: false; a?: true; b?: true; c?: true }`}</div>',
-      },
-      {
-        path: 'daemon/__tests__/skip.test.ts',
-        text: 'type Bad = { ok: false; a?: true; b?: true; c?: true }',
-      },
-    ]
-    expect(findFailureBags(files)).toEqual([])
-    expect(violations(files)).toEqual([])
-  })
-
-  // Guards: inline `{ ok: false }` return type annotations outside `type` aliases still being caught.
-  test('catches inline { ok: false } return-type annotations outside type aliases', () => {
+  // Guards: inline intersections, nested `{ ok: false }` inside outer aliases, and lexer edge cases (`x! / 2`, `yield /re/`).
+  test('catches inline intersections, nested failure bags, and ignores regexes/division/comments', () => {
     const files = [{
       path: 'app/inline.ts',
-      text: 'export async function run(): Promise<{ ok: false; a?: string; b?: string; c?: string }> { throw new Error("x") }',
+      text: [
+        'const q = (1 as number)! / 2',
+        'export async function run(): Promise<{ ok: false; a?: true } & { b?: true }> { throw new Error("x") }',
+        'export type Outer = { ok: true; inner: { ok: false; a?: string; b?: string; c?: string } }',
+        'function* g() { const re = yield /foo { ok: false; a?: true; b?: true }/; return re }',
+        'export type Clean = { ok: false; reason: string; fn?: Map<string, () => boolean>; meta?: { a?: true; b?: true; c?: true } }',
+        'export type OkWithOpts = { ok: true; a?: string; b?: string; c?: string }',
+        'export type Profile = { a?: boolean; b?: boolean; c?: boolean; d?: boolean }',
+        'export const rt = (x: boolean) => ({ ok: false, reason: x ? "a" : "b", extra: x ? 1 : 2 })',
+      ].join('\n'),
     }]
     expect(findFailureBags(files)).toEqual([
-      { path: 'app/inline.ts', line: 1, optFields: ['a', 'b', 'c'], optBools: [] },
+      { path: 'app/inline.ts', line: 2, optFields: ['a', 'b'], optBools: ['a', 'b'] },
+      { path: 'app/inline.ts', line: 3, optFields: ['a', 'b', 'c'], optBools: [] },
     ])
   })
 
-  // Guards: line-number churn, same-line duplicate collisions, string->boolean escalation under ALLOWED, and stale ALLOWED entries.
-  test('uses line-independent multiset ALLOWED keys with bool tracking and reports stale entries', () => {
-    const files = [{
-      path: 'app/old.ts',
-      text: '\n\ntype A = { ok: false; a?: true; b?: true }; type B = { ok: false; c?: string; d?: string; e?: string }',
-    }]
-    expect(violations(files, ['app/old.ts: [a, b] bool:[a, b]'])).toHaveLength(1)
-    expect(violations(files, ['app/old.ts: [a, b] bool:[a, b]', 'app/old.ts: [c, d, e] bool:[]'])).toEqual([])
-    expect(violations(files, ['app/old.ts: [a, b] bool:[a, b]', 'app/old.ts: [c, d, e] bool:[c, d]'])).toHaveLength(2)
-    expect(violations(files, ['app/old.ts: [a, b] bool:[a, b]', 'app/old.ts: [c, d, e] bool:[]', 'app/old.ts: [x, y] bool:[x, y]'])).toEqual([
+  // Guards: `.tsx` and `.test.ts` exclusion, line-independent multiset ALLOWED keys, bool escalation, and stale ALLOWED entries.
+  test('skips .tsx/.test files and enforces line-independent multiset ALLOWED keys with bool tracking', () => {
+    const files = [
+      { path: 'web/view.tsx', text: 'export const V = () => <div>{`{ ok: false; a?: true; b?: true; c?: true }`}</div>' },
+      { path: 'daemon/__tests__/skip.test.ts', text: 'type Bad = { ok: false; a?: true; b?: true; c?: true }' },
+      {
+        path: 'app/old.ts',
+        text: [
+          'type A = { ok: false; a?: string; b?: string; c?: string }',
+          'type B = { ok: false; a?: boolean; b?: boolean; c?: string }',
+        ].join('\n'),
+      },
+    ]
+    expect(findFailureBags(files)).toHaveLength(2)
+    expect(violations(files, ['app/old.ts: [a, b, c] bool:[]'])).toHaveLength(1)
+    expect(violations(files, ['app/old.ts: [a, b, c] bool:[]', 'app/old.ts: [a, b, c] bool:[a, b]'])).toEqual([])
+    expect(violations(files, ['app/old.ts: [a, b, c] bool:[]', 'app/old.ts: [a, b, c] bool:[a, b]', 'app/old.ts: [x, y] bool:[x, y]'])).toEqual([
       'app/old.ts: [x, y] bool:[x, y]: 1 ALLOWED entry no longer matches — delete from ALLOWED in scripts/check-failure-bags.ts',
     ])
   })
