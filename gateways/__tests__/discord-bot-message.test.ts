@@ -26,7 +26,7 @@ test('a message by a bot is handed on, marked isBot', async () => {
     client.emit('messageCreate', fake(true) as any)
     client.emit('messageCreate', fake(false) as any)
     await Bun.sleep(20)
-    expect(got.map(m => [m.authorId, m.isBot])).toEqual([['U-BOT', true], ['U-PERSON', false]])
+    expect(got.map(m => [m.authorId, m.isBot, m.byHand])).toEqual([['U-BOT', true, false], ['U-PERSON', false, true]])
   } finally {
     login.mockRestore()
     client?.destroy()

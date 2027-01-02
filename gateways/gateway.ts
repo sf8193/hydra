@@ -35,6 +35,8 @@ export type InboundMessage = {
   isDM: boolean
   isThread: boolean
   isBot: boolean
+  /** As `FetchedMessage.byHand`. False on one that is heard but is nobody's own words, such as a notice: it is delivered with no operator standing. */
+  byHand: boolean
   parentChannelId: string | null
   hasExistingThread: boolean
   existingThreadId: string | null
@@ -77,6 +79,8 @@ export type ChannelInfo = {
 export type FetchedMessage = {
   id: string
   authorId: string
+  /** Whether the author wrote it by hand: false for an app's post, one made under a person's account too, and for the platform's own notices. */
+  byHand: boolean
   authorUsername: string
   content: string
   attachmentCount: number

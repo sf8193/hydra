@@ -4,7 +4,7 @@ import { replyContextLine, replyContextMeta, resolveReplyContext, trimQuote, REP
 
 const msg = (referenceMessageId: string | null): InboundMessage => ({
   id: 'm2', channelId: 'c1', authorId: 'u1', authorUsername: 'dan', content: 'yes, that one',
-  isDM: false, isThread: true, isBot: false, parentChannelId: 'p1', hasExistingThread: false, existingThreadId: null,
+  isDM: false, isThread: true, isBot: false, byHand: true, parentChannelId: 'p1', hasExistingThread: false, existingThreadId: null,
   referenceMessageId, effectiveThreadId: 'c1', attachments: [], createdAt: new Date(0),
 })
 const ctx: ReplyContext = { id: 'm1', author: 'agent', content: 'Option A or option B?', byUs: true }

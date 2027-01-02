@@ -103,7 +103,7 @@ afterEach(() => {
 function msg(content = 'resume', threadId = THREAD): InboundMessage {
   return {
     id: `msg-t8-${++seq}`, channelId: threadId, authorId: 'u1', authorUsername: 'op',
-    content, isDM: false, isThread: true, isBot: false,
+    content, isDM: false, isThread: true, isBot: false, byHand: true,
     parentChannelId: PARENT, hasExistingThread: false, existingThreadId: null,
     referenceMessageId: null, effectiveThreadId: threadId, attachments: [], createdAt: new Date(),
   }

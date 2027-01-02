@@ -21,7 +21,7 @@ const clip = (transcription?: Tr, over: Record<string, unknown> = {}) => ({
 })
 
 const inbound = (content = 'what did I say?'): InboundMessage => ({
-  id: TS, channelId: CHANNEL, authorId: 'U056CLXJY8P', authorUsername: 'kevin', content, isDM: true, isThread: false, isBot: false,
+  id: TS, channelId: CHANNEL, authorId: 'U056CLXJY8P', authorUsername: 'kevin', content, isDM: true, isThread: false, isBot: false, byHand: true,
   parentChannelId: null, hasExistingThread: false, existingThreadId: null, referenceMessageId: null, effectiveThreadId: null,
   attachments: [{ id: 'F0CLIP', name: 'audio_message.m4a', contentType: 'audio/mp4', size: 4096, url: 'https://files.slack.com/F0CLIP/download' }],
   createdAt: new Date(0),

@@ -15,7 +15,7 @@ const T = 'dp-thread', OP = '1', GONE = 'a post made before the operator wrote i
 type Post = { id: string; authorId: string; content: string }
 let chat: Post[] = [], next = 10, closing = '', ends = 0
 const say = (content: string, authorId = 'bot') => { const id = String(next); next += 10; chat.push({ id, authorId, content }); return id }
-const fetched = (p: Post) => ({ ...p, authorUsername: p.authorId, attachmentCount: 0, createdAt: new Date(Number(p.id) * 1000) })
+const fetched = (p: Post) => ({ ...p, byHand: true, authorUsername: p.authorId, attachmentCount: 0, createdAt: new Date(Number(p.id) * 1000) })
 const sender = { sessionId: 'dp', tmuxName: 'dp', threadId: T, engine: 'claude', sessionType: 'thread_owner', createdAt: 0, adapter: {
   turnEndedAt: () => ++ends, closingTurn: () => ({ id: closing, at: new Date(5000).toISOString(), text: closing }),
 } } as unknown as SessionInfo

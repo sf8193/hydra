@@ -30,9 +30,9 @@ beforeEach(() => {
 
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)) } // the prompt's id is noted once its send resolves
 const react = async (userId: string, emoji: string, messageId = 'x') => { await flush(); await onReaction({ channelId: 'ch', messageId, userId, emoji, isDM: false, parentChannelId: null }) }
-const say = (authorId: string, thread: string, content: string) => onMessage({
+const say = (authorId: string, thread: string, content: string, over: object = {}) => onMessage({
   id: 'm1', channelId: 'ch', authorId, authorUsername: 'u', content, isBot: false, attachments: [], createdAt: new Date(),
-  isDM: false, isThread: true, parentChannelId: 'ch', effectiveThreadId: thread, referenceMessageId: null, hasExistingThread: false, existingThreadId: null,
+  isDM: false, isThread: true, parentChannelId: 'ch', effectiveThreadId: thread, referenceMessageId: null, hasExistingThread: false, existingThreadId: null, ...over,
 })
 
 test('a stranger is flagged once per thread, tagging the operator', async () => {
@@ -41,6 +41,13 @@ test('a stranger is flagged once per thread, tagging the operator', async () => 
   expect(sent).toHaveLength(1)
   expect(sent[0]).toContain('Stranger danger')
   expect(sent[0]).toContain('<@op>')
+})
+
+// A Discord thread's rename is a notice with the renamer as its author, in words they did not type as a message.
+test('a notice that names the operator never calls them a stranger', async () => {
+  await say('op', 'ch:T1', 'a new thread name', { byHand: false })
+  await flush()
+  expect(sent).toEqual([])
 })
 
 test("a 👍 from the operator on the prompt lets the stranger in that thread only", async () => {

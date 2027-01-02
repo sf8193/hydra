@@ -397,7 +397,7 @@ describe('predecessor through doSpawnSession and the recovery cascades', () => {
   test('manual resume: tiers 2 (fork) and 3 (respawn) keep the predecessor', async () => {
     const msg = (): InboundMessage => ({
       id: `fp-msg-${++seq}`, channelId: THREAD, authorId: 'u1', authorUsername: 'op', content: 'resume', isDM: false,
-      isThread: true, isBot: false, parentChannelId: PARENT, hasExistingThread: false, existingThreadId: null,
+      isThread: true, isBot: false, byHand: true, parentChannelId: PARENT, hasExistingThread: false, existingThreadId: null,
       referenceMessageId: null, effectiveThreadId: THREAD, attachments: [], createdAt: new Date(),
     })
     seedDead({ predecessor: pred, ...kept })
@@ -442,7 +442,7 @@ describe('predecessor through doSpawnSession and the recovery cascades', () => {
     }
     const resumeMsg = (): InboundMessage => ({
       id: `fp-msg-${++seq}`, channelId: THREAD, authorId: 'u1', authorUsername: 'op', content: 'resume', isDM: false,
-      isThread: true, isBot: false, parentChannelId: PARENT, hasExistingThread: false, existingThreadId: null,
+      isThread: true, isBot: false, byHand: true, parentChannelId: PARENT, hasExistingThread: false, existingThreadId: null,
       referenceMessageId: null, effectiveThreadId: THREAD, attachments: [], createdAt: new Date(),
     })
 

@@ -5,7 +5,7 @@ import type { InboundMessage } from '../gateway.js'
 
 const inbound = (referenceMessageId: string | null): InboundMessage => ({
   id: 'm2', channelId: 'c1', authorId: 'u1', authorUsername: 'dan', content: 'A',
-  isDM: false, isThread: true, isBot: false, parentChannelId: 'p1', hasExistingThread: false, existingThreadId: null,
+  isDM: false, isThread: true, isBot: false, byHand: true, parentChannelId: 'p1', hasExistingThread: false, existingThreadId: null,
   referenceMessageId, effectiveThreadId: 'c1', attachments: [], createdAt: new Date(0),
 })
 

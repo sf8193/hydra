@@ -17,8 +17,11 @@ export type Readable = { messages: {
   fetch(opts: { message: string; force: true }): Promise<Message>
 } }
 
+/** Whether the author typed it: no bot posted it, and it is not Discord's own notice. */
+export const writtenByHand = (m: Pick<Message, 'author' | 'system'>): boolean => !m.author.bot && !m.system
+
 export function fetchedFromDiscord(m: Message): FetchedMessage {
-  return { id: m.id, authorId: m.author.id, authorUsername: m.author.username, content: m.content, attachmentCount: m.attachments.size, createdAt: m.createdAt,
+  return { id: m.id, authorId: m.author.id, byHand: writtenByHand(m), authorUsername: m.author.username, content: m.content, attachmentCount: m.attachments.size, createdAt: m.createdAt,
     ...(m.editedAt && { editedAt: m.editedAt }), ...(m.type === REPLY_TYPE && m.reference?.messageId && { repliesTo: m.reference.messageId }) }
 }
 

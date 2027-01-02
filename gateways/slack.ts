@@ -22,6 +22,7 @@ import { archiveUrl } from '../shared/slack-conversation.js'
 import { SlackEventDedupe } from './slack-event-dedupe.js'
 import { deleteSlackMessage, handleSlackMessageDeleted, slackThreadExists } from './slack-delete.js'
 import { readSlackLink } from './slack-link.js'
+import { postedByApp, writtenByHand, type SlackAuthorship } from '../shared/slack-author.js'
 import { fetchedFromSlack, readSlackBefore, readSlackMessage, slackMessagePage } from './slack-history.js'
 import type {
   ChatGateway,
@@ -218,8 +219,8 @@ export class SlackGateway implements ChatGateway {
       this.touchHeartbeat()
       // Any new message in a thread moves its tail, another app's too, before the filters below; an edit or a delete is not one.
       if (handleSlackMessageDeleted(message, this.messageDeleteHandler, this.threadDeleteHandler)) return
-      const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string; user?: string }
-      if (ev.channel && ev.ts && NEW_MESSAGE_SUBTYPES.includes(ev.subtype)) this.saw(ev.thread_ts ? `${ev.channel}:${ev.thread_ts}` : ev.channel, ev.ts, ev.user)
+      const ev = message as SlackAuthorship & { channel?: string; ts?: string; thread_ts?: string; user?: string }
+      if (ev.channel && ev.ts && NEW_MESSAGE_SUBTYPES.includes(ev.subtype)) this.saw(ev.thread_ts ? `${ev.channel}:${ev.thread_ts}` : ev.channel, ev.ts, writtenByHand(ev) ? ev.user : undefined)
       if (!this.messageHandler) return
       // Skip bot messages
       if (message.subtype === 'bot_message') return
@@ -901,13 +902,13 @@ export class SlackGateway implements ChatGateway {
   }
 
   /** An app_mention as an InboundMessage (it has no files, and no thread of its own), delivered to the daemon. */
-  private async deliverMention(event: { ts: string; channel: string; user?: string; text?: string; thread_ts?: string; bot_id?: string }, client: webApi.WebClient): Promise<void> {
+  private async deliverMention(event: { ts: string; channel: string; user?: string; text?: string; thread_ts?: string } & SlackAuthorship, client: webApi.WebClient): Promise<void> {
     const handler = this.messageHandler
     if (!handler) return
     const user = event.user ?? ''
     const isThread = !!event.thread_ts && event.thread_ts !== event.ts
     const threadId = isThread ? `${event.channel}:${event.thread_ts}` : null
-    this.saw(threadId ?? event.channel, event.ts, user)   // a mention delivered alone is a new message too, reported before the user lookup
+    this.saw(threadId ?? event.channel, event.ts, writtenByHand(event) ? user : undefined)   // a mention delivered alone is a new message too, reported before the user lookup
     let username = user
     try {
       const userInfo = await client.users.info({ user })
@@ -921,7 +922,7 @@ export class SlackGateway implements ChatGateway {
       content: event.text ?? '',
       isDM: false,
       isThread,
-      isBot: !!event.bot_id,
+      isBot: postedByApp(event), byHand: writtenByHand(event),
       parentChannelId: event.thread_ts ? event.channel : null,
       hasExistingThread: false,
       existingThreadId: threadId,
@@ -959,8 +960,8 @@ export class SlackGateway implements ChatGateway {
       content: msg.text ?? '',
       isDM,
       isThread,
-      // A post by an app carries its bot_id. (A plain `bot_message` is dropped by the handler before this; this covers the rest, a file_share by an app for one.)
-      isBot: !!msg.bot_id,
+      // A post by an app, under a person's account too. (A plain `bot_message` is dropped by the handler before this; this covers the rest, a file_share by an app for one.)
+      isBot: postedByApp(msg as SlackAuthorship), byHand: writtenByHand(msg as SlackAuthorship),
       parentChannelId: isThread ? msg.channel : null,
       hasExistingThread: false,
       existingThreadId: isThread ? `${msg.channel}:${msg.thread_ts}` : null,

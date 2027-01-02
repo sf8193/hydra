@@ -1,9 +1,10 @@
 // Reading a Slack channel's or thread's history, a page at a time.
 import type { App } from '@slack/bolt'
+import { writtenByHand, type SlackAuthorship } from '../shared/slack-author.js'
 import type { FetchedMessage, MessagePage } from './gateway.js'
 
 type Client = App['client']
-type SlackMessage = { ts?: string; user?: string; bot_id?: string; text?: string; files?: unknown[]; edited?: { ts?: string } }
+type SlackMessage = SlackAuthorship & { ts?: string; user?: string; text?: string; files?: unknown[]; edited?: { ts?: string } }
 
 /** Slack's suggested ceiling for one page of `conversations.replies` and `.history`. */
 export const SLACK_PAGE_SIZE = 200
@@ -12,9 +13,13 @@ export const SLACK_PAGE_SIZE = 200
 const SLACK_MOST = 1000
 const BEFORE_PAGES = 5
 
-const fetched = (m: SlackMessage, authorUsername: string): FetchedMessage => ({
+const authorOf = (m: SlackMessage): string => m.user ?? m.bot_id ?? 'unknown'
+
+/** One Slack message as hydra reads it. Without a name looked up, the author's id stands in for it. */
+export const fetched = (m: SlackMessage, authorUsername = authorOf(m)): FetchedMessage => ({
   id: m.ts!,
-  authorId: m.user ?? m.bot_id ?? 'unknown',
+  authorId: authorOf(m),
+  byHand: writtenByHand(m),
   authorUsername,
   content: m.text ?? '',
   attachmentCount: (m.files ?? []).length,
@@ -73,7 +78,7 @@ export async function readSlackBefore(client: Client, channel: string, threadTs:
     more = !!r.has_more
   }
   const all = [...found.values()].sort((a, b) => a.ts! < b.ts! ? -1 : 1)
-  return { messages: all.slice(-limit).map(m => fetched(m, m.user ?? m.bot_id ?? 'unknown')), older: more || all.length > limit }
+  return { messages: all.slice(-limit).map(m => fetched(m)), older: more || all.length > limit }
 }
 
 /** One message by its ts, or null when Slack returns no message with it. */

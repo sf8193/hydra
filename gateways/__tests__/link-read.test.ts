@@ -2,6 +2,7 @@
 // cannot have hydra vouch for a message from anywhere else.
 import { describe, expect, test } from 'bun:test'
 import { readDiscordLink, resolveDiscordLink, type CachedDiscordChannel } from '../discord-link.js'
+import { readSlackBefore, readSlackMessage } from '../slack-history.js'
 import { readSlackLink } from '../slack-link.js'
 
 const LINK = 'https://acme.slack.com/archives/C1/p1796000000123456'
@@ -40,12 +41,57 @@ describe('readSlackLink', () => {
   })
 })
 
+describe('a Slack message is its author\'s own only when they wrote it by hand', () => {
+  const app = { bot_id: 'B1', app_id: 'A1', bot_profile: { id: 'B1', app_id: 'A1' } }
+  const made: [string, object, boolean][] = [
+    ['an app\'s own post', { ...app, user: 'UBOT' }, false],
+    // The shape read back from real Slack: the person as its user, app_id the one mark, no client_msg_id.
+    ['an app\'s post with the person\'s token', { app_id: 'A1' }, false],
+    ['an app\'s reply with the person\'s token, also sent to the channel', { app_id: 'A1', subtype: 'thread_broadcast' }, false],
+    ['a post under the person\'s account with all three marks', app, false],
+    ['the same, only bot_id', { bot_id: 'B1' }, false],
+    ['the same, only bot_profile', { bot_profile: { id: 'B1' } }, false],
+    ['an app\'s post with a file', { ...app, subtype: 'file_share', files: [{}] }, false],
+    ['an app\'s reply also sent to the channel', { ...app, subtype: 'thread_broadcast' }, false],
+    ['a bot_message', { subtype: 'bot_message' }, false],
+    ['a notice that names the person', { subtype: 'channel_topic' }, false],
+    ['a /me line, which an app can post too', { subtype: 'me_message' }, false],
+    ['a person\'s plain post', { client_msg_id: 'c1' }, true],
+    ['a person\'s plain post with no client_msg_id', {}, true],
+    ['a person\'s post with a file', { files: [{}] }, true],
+    ['a person\'s post with a file, marked file_share', { subtype: 'file_share', files: [{}] }, true],
+    ['a person\'s reply also sent to the channel', { subtype: 'thread_broadcast' }, true],
+  ]
+  test.each(made)('%s', async (_what, over, byHand) => {
+    const client = slackClient([{ ...msg, ...over }]).client
+    // Every read of one message says the same: behind a link, by its id, and among those before another.
+    expect((await readSlackLink(client, LINK, { channel: 'C1' }))!.byHand).toBe(byHand)
+    client.users = { info: async () => ({}) }
+    expect((await readSlackMessage(client, 'C1', undefined, msg.ts))!.byHand).toBe(byHand)
+    expect((await readSlackBefore(client, 'C1', undefined, '1796000001.000000', 5)).messages.map(m => m.byHand)).toEqual([byHand])
+  })
+})
+
 describe('readDiscordLink', () => {
   const channelOf = async () => ({ messages: { fetch: async (o: { message: string; force: true }) => ({ id: o.force && o.message, author: { id: 'U1', username: 'op' }, content: 'go', attachments: { size: 0 }, createdAt: new Date(0) }) } }) as any
   test('reads a message link into the sender\'s own channel and no other', async () => {
     expect(await readDiscordLink('https://discord.com/channels/1/22/333', '22', channelOf)).toMatchObject({ id: '333', authorId: 'U1' })
     expect(await readDiscordLink('https://discord.com/channels/1/99/333', '22', channelOf)).toBeUndefined()
     expect(await readDiscordLink('https://discord.com/channels/1/22', '22', channelOf)).toBeUndefined()
+  })
+  test('each of Discord\'s hosts reads the same message; a host that only looks like one reads nothing', async () => {
+    for (const host of ['discord.com', 'ptb.discord.com', 'canary.discord.com', 'discordapp.com', 'ptb.discordapp.com', 'canary.discordapp.com']) {
+      expect(await readDiscordLink(`https://${host}/channels/1/22/333`, '22', channelOf), host).toMatchObject({ id: '333' })
+      expect(await readDiscordLink(`https://${host}/channels/@me/22/333`, '22', channelOf), host).toMatchObject({ id: '333' })
+    }
+    for (const host of ['discord.com.evil.example', 'evil-discord.com', 'evil.discord.com', 'ptb.evil.discord.com', 'discordXcom', 'ptbXdiscord.com', 'evil.example/discord.com', 'discord.com@evil.example', 'discord.com:443', 'discordapp.net'])
+      expect(await readDiscordLink(`https://${host}/channels/1/22/333`, '22', channelOf), host).toBeUndefined()
+  })
+  test('a bot\'s post and Discord\'s own notice are nobody\'s own words', async () => {
+    const read = async (over: object) => (await readDiscordLink('https://discord.com/channels/1/22/333', '22', async () => ({ messages: { fetch: async () => ({ id: '333', author: { id: 'U1', username: 'op' }, content: 'go', attachments: { size: 0 }, createdAt: new Date(0), ...over }) } }) as any))!.byHand
+    expect(await read({})).toBe(true)
+    expect(await read({ author: { id: 'U1', username: 'op', bot: true } })).toBe(false)
+    expect(await read({ system: true })).toBe(false)
   })
 })
 

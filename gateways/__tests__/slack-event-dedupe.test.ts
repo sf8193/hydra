@@ -84,15 +84,33 @@ describe('a tag delivered as both message and app_mention is delivered once, wit
 })
 
 describe('isBot is read from the event', () => {
-  test('a post with a bot_id is a bot\'s, a person\'s is not; for message and for app_mention alike', async () => {
+  test('a post with any mark of an app is a bot\'s, a person\'s is not; for message and for app_mention alike', async () => {
     const { gw, got, msg, mention } = await started()
     try {
       await msg(messageEvent({ ts: '1.000001', bot_id: 'B9', subtype: 'file_share' }))
       await msg(messageEvent({ ts: '2.000001' }))
       await mention(mentionEvent({ ts: '3.000001', bot_id: 'B9' }))
       await mention(mentionEvent({ ts: '4.000001' }))
+      await msg(messageEvent({ ts: '5.000001', app_id: 'A9' }))
+      await msg(messageEvent({ ts: '6.000001', bot_profile: { id: 'B9' } }))
+      await mention(mentionEvent({ ts: '7.000001', app_id: 'A9' }))
       await sleep(150)
-      expect(got.map(m => [m.id, m.isBot])).toEqual([['1.000001', true], ['2.000001', false], ['3.000001', true], ['4.000001', false]])
+      expect(Object.fromEntries(got.map(m => [m.id, m.isBot]))).toEqual({ '1.000001': true, '2.000001': false, '3.000001': true, '4.000001': false, '5.000001': true, '6.000001': true, '7.000001': true })
+    } finally { await gw.stop() }
+  })
+})
+
+describe('byHand is read from the event', () => {
+  test('a person\'s post, a file and a reply also sent to the channel are; an app\'s post, a /me line and a notice are not, though they arrive', async () => {
+    const { gw, got, msg, mention } = await started()
+    const over: [object, boolean][] = [[{}, true], [{ subtype: 'file_share' }, true], [{ subtype: 'thread_broadcast' }, true],
+      [{ bot_id: 'B9' }, false], [{ app_id: 'A9' }, false], [{ subtype: 'me_message' }, false], [{ subtype: 'channel_topic' }, false]]
+    try {
+      for (const [i, [o]] of over.entries()) await msg(messageEvent({ ts: `${i + 1}.000001`, ...o }))
+      await mention(mentionEvent({ ts: '8.000001', app_id: 'A9' }))
+      await mention(mentionEvent({ ts: '9.000001' }))
+      while (got.length < 9) await Bun.sleep(1)
+      expect(Object.fromEntries(got.map(m => [m.id, m.byHand]))).toEqual(Object.fromEntries([...over.map(([, h], i) => [`${i + 1}.000001`, h]), ['8.000001', false], ['9.000001', true]]))
     } finally { await gw.stop() }
   })
 })
@@ -152,9 +170,11 @@ describe('what the gateway reports as seen in a thread', () => {
     try {
       await msg({ type: 'message', subtype: 'bot_message', bot_id: 'B9', channel: 'C1', ts: '1794969983.100000', text: 'hi' })
       await msg({ ...messageEvent(), ts: '1794969983.200000', thread_ts: '1794969983.000001', files: [] })
+      // An app's post with a person's token names that person, who did not write it.
+      await msg({ ...messageEvent(), ts: '1794969983.300000', bot_id: 'B9', files: [] })
       await sleep(50)
-      expect(seen).toEqual([['C1', '1794969983.100000', undefined], ['C1:1794969983.000001', '1794969983.200000', 'UANN']])
-      expect(got).toHaveLength(1)
+      expect(seen).toEqual([['C1', '1794969983.100000', undefined], ['C1:1794969983.000001', '1794969983.200000', 'UANN'], ['C1', '1794969983.300000', undefined]])
+      expect(got).toHaveLength(2)
     } finally { await gw.stop() }
   })
 
@@ -164,9 +184,10 @@ describe('what the gateway reports as seen in a thread', () => {
     gw.onMessageSeen((t, id, who) => seen.push([t, id, who]))
     try {
       await mention(mentionEvent({ thread_ts: '1794969900.000001' }))
+      await mention(mentionEvent({ ts: '1794969984.000001', bot_id: 'B9' }))   // an app's, under that person's account: no author
       await sleep(150)
-      expect(got).toHaveLength(1)
-      expect(seen).toEqual([['C1:1794969900.000001', '1794969983.366379', 'UANN']])
+      expect(got).toHaveLength(2)
+      expect(seen).toEqual([['C1:1794969900.000001', '1794969983.366379', 'UANN'], ['C1', '1794969984.000001', undefined]])
     } finally { await gw.stop() }
   })
 
