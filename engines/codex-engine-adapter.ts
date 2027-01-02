@@ -5,10 +5,11 @@
 // the active turn). Hydra tools reach the model through codex-mcp-server.ts configured in per-session CODEX_HOME.
 // Hooks (codex-hook.ts) record session state; the rollout JSONL owns turn completion, answers, and token counts.
 
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import { engineCommand, type ResolvedEngineProgram } from './engine-program.js'
 import { mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { nowMs } from '../shared/clock.js'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import type { SessionInfo, SessionRegistry } from '../sessions/registry.js'
 import type {
@@ -59,10 +60,13 @@ export function writeCodexHooks(homeDir: string): void {
   renameSync(tmp, path)
 }
 
-const noDaemonCache = new Map<string, { versionKey: string; refusal: string | undefined }>()
+const NO_DAEMON_CACHE_TTL_MS = 60_000
+const RESUME_HOOK_TIMEOUT_MS = 15_000
+const noDaemonCache = new Map<string, { versionKey: string; at: number; refusal: string | undefined }>()
 /**
  * Return a refusal line when the resolved codex binary lacks `--no-daemon`.
- * Caches both passes and deterministic missing-flag refusals by realpath + inode/mtime/size; transient spawn errors stay uncached.
+ * Caches passes, missing-flag refusals, and transient errors/timeouts for 60s (and by realpath + inode/mtime/size)
+ * so hanging binaries never stall every retry and shim-based upgrades/downgrades recover without restart.
  */
 export function codexNoDaemonRefusal(program: ResolvedEngineProgram): string | undefined {
   let versionKey: string
@@ -70,26 +74,30 @@ export function codexNoDaemonRefusal(program: ResolvedEngineProgram): string | u
   try {
     real = realpathSync(program.resolved)
     const s = statSync(real)
-    versionKey = `${s.ino}:${s.mtimeMs}:${s.size}`
+    versionKey = `${s.ino}:${s.mtimeMs}:${s.size}:${program.panePath ?? ''}`
   } catch { return undefined }
+  const now = nowMs()
   const cached = noDaemonCache.get(real)
-  if (cached?.versionKey === versionKey) return cached.refusal
-  let help: string
-  try {
-    help = execFileSync(program.resolved, ['--help'], {
-      encoding: 'utf8',
-      env: program.panePath ? { ...codexSpawnEnv(), PATH: program.panePath } : codexSpawnEnv(),
-      timeout: 5_000,
-      killSignal: 'SIGKILL',
-    })
-  } catch (err) {
-    if ((err as { code?: string }).code === 'ENOENT') return undefined
-    return `codex CLI check (${real} --help) failed: ${err}`
+  if (cached && cached.versionKey === versionKey && now - cached.at < NO_DAEMON_CACHE_TTL_MS) return cached.refusal
+  const r = spawnSync(program.resolved, ['--help'], {
+    encoding: 'utf8',
+    env: program.panePath ? { ...codexSpawnEnv(), PATH: program.panePath } : codexSpawnEnv(),
+    timeout: 2_000,
+    killSignal: 'SIGKILL',
+  })
+  if ((r.error as { code?: string } | undefined)?.code === 'ENOENT') return undefined
+  let refusal: string | undefined
+  if (r.error) {
+    refusal = `codex CLI check (${real} --help) failed: ${r.error}`
+  } else {
+    const help = `${r.stdout ?? ''}\n${r.stderr ?? ''}`
+    if (r.status !== 0 && !help.trim()) {
+      refusal = `codex CLI check (${real} --help) exited ${r.status}`
+    } else if (!/^\s*(?:-\w,\s*)?--no-daemon\b/m.test(help)) {
+      refusal = `codex binary "${real}" does not support --no-daemon; upgrade codex CLI`
+    }
   }
-  const refusal = /^\s+--no-daemon\b/m.test(help)
-    ? undefined
-    : `codex binary "${real}" does not support --no-daemon; upgrade codex CLI`
-  noDaemonCache.set(real, { versionKey, refusal })
+  noDaemonCache.set(real, { versionKey, at: now, refusal })
   return refusal
 }
 
@@ -136,23 +144,23 @@ export function codexLaunchArgs(opts: { model?: string; promptRef?: string; thre
   ]
 }
 
-type CodexHistoryLookup = (sessionId: string) => Pick<SessionInfo, 'codexThreadId' | 'codexHomeName' | 'tmuxName'> | undefined
-
 export class CodexEngineAdapter implements EngineAdapter {
   readonly provider = 'codex' as const
   readonly channel = 'engine' as const
   readonly conversationField = 'codexThreadId' as const
   private readonly paster: PanePaster
-  private readonly historyOf: CodexHistoryLookup
+  private readonly pollMs: number
+  private readonly resumeStartMs: number
   constructor(
     private readonly claude: ClaudeEngine,
     private readonly piggyback: CodexPiggyback,
     private readonly registry: Pick<SessionRegistry, 'get' | 'values'>,
-    private readonly installer: typeof codexConfigInstaller,
-    opts: { pollMs?: number; historyOf: CodexHistoryLookup },
+    private readonly installer: typeof codexConfigInstaller = codexConfigInstaller,
+    timing: { pollMs?: number; resumeStartMs?: number } = {},
   ) {
-    this.paster = new PanePaster('codex', opts)
-    this.historyOf = opts.historyOf
+    this.paster = new PanePaster('codex', timing)
+    this.pollMs = timing.pollMs ?? 100
+    this.resumeStartMs = timing.resumeStartMs ?? RESUME_HOOK_TIMEOUT_MS
   }
 
   async start(): Promise<void> {}
@@ -188,20 +196,12 @@ export class CodexEngineAdapter implements EngineAdapter {
     return codexNoDaemonRefusal(program)
   }
 
-  /** Single owner of prior threadId/homeName lookup across resumeHome() and launch(). */
-  private resolvePrior(sessionId: string): { threadId?: string; homeName?: string } {
-    const hook = codexHookState(sessionId)
-    const rec = this.registry.get(sessionId) ?? this.historyOf(sessionId)
-    return {
-      threadId: hook?.threadId ?? rec?.codexThreadId,
-      homeName: hook?.homeName ?? rec?.codexHomeName ?? rec?.tmuxName,
-    }
-  }
-
   resumeHome(resume: ResumeContinuation) {
     if (resume.kind !== 'resume-session') return undefined
     const selfId = resume.fromSessionId
-    const home = this.resolvePrior(selfId).homeName
+    const prior = codexHookState(selfId)
+    const prevRec = this.registry.get(selfId)
+    const home = prior?.homeName ?? prevRec?.codexHomeName ?? prevRec?.tmuxName
     if (!home) return undefined
     return {
       key: home,
@@ -215,13 +215,28 @@ export class CodexEngineAdapter implements EngineAdapter {
     return state?.live === 'idle' ? state.endedAt : undefined
   }
 
-  // Hook state owns live threadId and homeName; fall back to carried record identity when a resumed session died before its first hook event.
+  // Hook state is the single owner of threadId and homeName (launch() waits for the first hook event on resume before returning).
   recoveryPlan(src: RecoverySource): RecoveryPlan {
-    const hasThread = Boolean((src.sessionId && codexHookState(src.sessionId)?.threadId) || src.codexThreadId)
     return {
       generic: true,
-      resume: src.sessionId && hasThread ? { kind: 'at-launch', resumeSession: { fromSessionId: src.sessionId } } : null,
+      resume: src.sessionId && codexHookState(src.sessionId)?.threadId ? { kind: 'at-launch', resumeSession: { fromSessionId: src.sessionId } } : null,
       fork: null,
+    }
+  }
+
+  /** Wait until a resumed Codex writes its first hook event, or fail if the pane exits or times out before doing so. */
+  private async waitForResumeHook(input: LaunchInput): Promise<void> {
+    const deadline = nowMs() + this.resumeStartMs
+    for (;;) {
+      if (codexHookState(input.sessionId) !== null) return
+      if (this.claude.liveness({ tmuxName: input.tmuxName, host: input.host }) === 'dead') {
+        throw new Error(`codex resume for ${input.tmuxName} exited before reporting a session`)
+      }
+      if (nowMs() >= deadline) {
+        await hosts.of(input).stop(input.tmuxName).catch(() => {})
+        throw new Error(`codex resume for ${input.tmuxName} did not report a session within ${Math.round(this.resumeStartMs / 1000)}s`)
+      }
+      await Bun.sleep(this.pollMs)
     }
   }
 
@@ -233,12 +248,13 @@ export class CodexEngineAdapter implements EngineAdapter {
     let threadId: string | undefined
     let codexHomeName = tmuxName
     if (continuation) {
-      const prior = this.resolvePrior(continuation.fromSessionId)
+      const prior = codexHookState(continuation.fromSessionId)
+      if (!prior?.threadId) throw new Error(`codex session ${continuation.fromSessionId} has no conversation to resume`)
       threadId = prior.threadId
-      if (!threadId) throw new Error(`codex session ${continuation.fromSessionId} has no conversation to resume`)
       codexHomeName = prior.homeName ?? tmuxName
-      const owner = resumeHomeOwner(this.registry.values(), { homeName: codexHomeName }, input.replacingSessionId, continuation.fromSessionId)
-      if (owner) throw new Error(`codex home ${codexHomeName} is owned by ${owner.tmuxName} — cannot resume into it`)
+      const home = this.resumeHome(continuation)
+      const owner = home?.owner(this.registry.values(), input.replacingSessionId)
+      if (owner) throw new Error(`${home!.label} is owned by ${owner.tmuxName} — cannot resume into it`)
     }
     const homeDir = codexHomeDir(codexHomeName)
 
@@ -281,6 +297,7 @@ export class CodexEngineAdapter implements EngineAdapter {
 
     try {
       await hosts.of(input).start({ tmuxName, command: withRaisedFdLimit(inner) })
+      if (continuation) await this.waitForResumeHook(input)
     } catch (err) {
       removeSpawnPrompt({ tmuxName, sessionId })
       removeTokenFiles({ tmuxName, sessionId })
@@ -290,10 +307,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     return {
       provider: 'codex',
       model: model ?? 'codex-default',
-      identity: {
-        ...(threadId ? { codexThreadId: threadId } : {}),
-        ...(codexHomeName !== tmuxName ? { codexHomeName } : {}),
-      },
+      identity: codexHomeName !== tmuxName ? { codexHomeName } : {},
       stderrLogPath: stderrLog,
     }
   }

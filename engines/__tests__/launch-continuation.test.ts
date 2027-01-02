@@ -48,7 +48,7 @@ describe('engine adapters fail closed on foreign LaunchContinuation kinds', () =
   })
 
   test('CodexEngineAdapter rejects claude continuations and resume-session without hook state', async () => {
-    const codex = new CodexEngineAdapter({} as any, {} as any, { values: () => new Map().values(), get: () => undefined }, { install: () => {} }, { historyOf: () => undefined })
+    const codex = new CodexEngineAdapter({} as any, {} as any, { values: () => new Map().values(), get: () => undefined }, { install: () => {} })
     await expect(codex.launch({ ...base, continuation: { kind: 'resume-claude', claudeSessionId: 'C-1' } }))
       .rejects.toThrow('codex engine: unsupported launch continuation "resume-claude"')
     await expect(codex.launch({ ...base, continuation: { kind: 'fork-claude', claudeSessionId: 'C-1' } }))

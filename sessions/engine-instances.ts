@@ -1,7 +1,7 @@
 import { transport } from './bridge-transport.js'
 import { ClaudeEngine } from '../engines/claude-engine.js'
-import { CodexEngineAdapter, codexConfigInstaller } from '../engines/codex-engine-adapter.js'
-import { registry, threadRegistry, type SessionInfo } from './registry.js'
+import { CodexEngineAdapter } from '../engines/codex-engine-adapter.js'
+import { registry, type SessionInfo } from './registry.js'
 import { codexPiggyback } from './codex-piggyback.js'
 import { OmpEngine } from '../engines/omp-engine.js'
 import { AgyEngine } from '../engines/agy-engine.js'
@@ -12,7 +12,7 @@ export const claudeEngine = new ClaudeEngine(transport)
 
 export const engines: Record<ProviderId, EngineAdapter> = {
   claude: claudeEngine,
-  codex: new CodexEngineAdapter(claudeEngine, codexPiggyback, registry, codexConfigInstaller, { historyOf: sid => threadRegistry.historyEntry(sid) }),
+  codex: new CodexEngineAdapter(claudeEngine, codexPiggyback, registry),
   omp: new OmpEngine(claudeEngine),
   agy: new AgyEngine(claudeEngine),
 }

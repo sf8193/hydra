@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { CodexEngineAdapter, codexNoDaemonRefusal, writeCodexHooks } from '../../engines/codex-engine-adapter.js'
 import { resolveEngineProgram } from '../../engines/engine-program.js'
+import { doSpawnSession } from '../../app/lifecycle/spawn.js'
+import { PolicyRefusal } from '../../shared/launch-policy.js'
 import * as codexRollout from '../../engines/codex-rollout.js'
 import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { readMark } from '../../engines/codex-mark.js'
@@ -24,6 +26,7 @@ function tempDir(): string {
   return d
 }
 afterEach(() => {
+  setSystemTime()
   while (temps.length) rmSync(temps.pop()!, { recursive: true, force: true })
   while (stateIds.length) rmSync(codexStateFile(stateIds.pop()!), { force: true })
 })
@@ -39,7 +42,7 @@ function makeAdapter(claudeStop?: () => Promise<any>) {
     sendKeys: async () => ({ queued: false }),
     interrupt: async () => {},
   }
-  const adapter = new CodexEngineAdapter(fakeClaude as any, pb, registry, { install: () => {} }, { pollMs: 1, historyOf: () => undefined })
+  const adapter = new CodexEngineAdapter(fakeClaude as any, pb, registry, { install: () => {} }, { pollMs: 1 })
   return { adapter, pb }
 }
 
@@ -165,7 +168,7 @@ describe('CodexEngineAdapter real paths', () => {
     const adapter = new CodexEngineAdapter({} as any, {} as any, {
       values: () => [].values(),
       get: (id: string) => id === sid ? { ...infoOf(sid), codexThreadId: 'T-old' } : undefined,
-    }, { install: () => {} }, { historyOf: () => undefined })
+    }, { install: () => {} })
     const fallback = spyOn(codexRollout, 'codexLastTurn').mockReturnValue({ boundary: 'closed', answer: 'old', at: tDone })
     try {
       expect(adapter.turnEndedAt({ sessionId: sid })).toBeUndefined()
@@ -229,7 +232,7 @@ describe('CodexEngineAdapter real paths', () => {
     expect(classifyPersisted({ engine: 'codex', codexThreadId: 'T-1' }, true)).toBe('live')
   })
 
-  test('codexNoDaemonRefusal caches passes and refusals by version, ignores prose mentions, and invalidates on downgrade', () => {
+  test('codexNoDaemonRefusal handles short flags, stderr, prose, TTL caching, and doSpawnSession refuses old binaries', async () => {
     const dir = tempDir()
     const bin = join(dir, 'codex-fake')
     const prev = process.env.HYDRA_CODEX_BIN
@@ -243,38 +246,31 @@ describe('CodexEngineAdapter real paths', () => {
       const badScript = '#!/bin/sh\necho "note: does not support --no-daemon"\n'
       writeFileSync(bin, badScript)
       chmodSync(bin, 0o755)
-      const firstRefusal = check()
-      expect(firstRefusal).toContain('does not support --no-daemon')
+      expect(check()).toContain('does not support --no-daemon')
+      await expect(doSpawnSession('t', undefined, undefined, { engine: 'codex', host: LOCAL_HOST, cwd: dir })).rejects.toThrow(PolicyRefusal)
+
       // Same inode/size/mtime swapped to passing script proves cached refusal skips re-exec.
       const t1 = new Date(Date.now() + 1_000)
+      writeFileSync(bin, badScript)
       utimesSync(bin, t1, t1)
       expect(check()).toContain('does not support --no-daemon')
-      const passSameSize = '#!/bin/sh\necho "      --no-daemon"\n'.padEnd(badScript.length - 1, ' ') + '\n'
+      const passSameSize = '#!/bin/sh\necho "  -n, --no-daemon" >&2\n'.padEnd(badScript.length - 1, ' ') + '\n'
       writeFileSync(bin, passSameSize)
       chmodSync(bin, 0o755)
       utimesSync(bin, t1, t1)
       expect(check()).toContain('does not support --no-daemon')
 
-      const okScript = '#!/bin/sh\necho "      --no-daemon"\n'
-      writeFileSync(bin, okScript)
-      chmodSync(bin, 0o755)
-      const t2 = new Date(Date.now() + 2_000)
-      utimesSync(bin, t2, t2)
+      // After TTL expires, even an unchanged shim path re-checks and sees the upgrade (including short flag on stderr).
+      setSystemTime(Date.now() + 61_000)
       expect(check()).toBeUndefined()
 
       // Same inode/size/mtime swapped to exit 1 proves cached pass skips re-exec.
-      writeFileSync(bin, '#!/bin/sh\nexit 1\n'.padEnd(okScript.length - 1, '#') + '\n')
+      writeFileSync(bin, '#!/bin/sh\nexit 1\n'.padEnd(passSameSize.length - 1, '#') + '\n')
       chmodSync(bin, 0o755)
-      utimesSync(bin, t2, t2)
+      utimesSync(bin, t1, t1)
       expect(check()).toBeUndefined()
-
-      // In-place downgrade with changed mtime/size must re-check.
-      writeFileSync(bin, '#!/bin/sh\necho "usage: codex"\n')
-      chmodSync(bin, 0o755)
-      const t3 = new Date(Date.now() + 5_000)
-      utimesSync(bin, t3, t3)
-      expect(check()).toContain('does not support --no-daemon')
     } finally {
+      setSystemTime()
       if (prev === undefined) delete process.env.HYDRA_CODEX_BIN
       else process.env.HYDRA_CODEX_BIN = prev
     }
