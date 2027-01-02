@@ -58,9 +58,9 @@ test('what an overview leaves out, clears or drops is so on the next read, and n
 test('a line and a turn of "you" are asks with no key, and end with the `progress` that leaves them out', () => {
   const s = session('a')
   progress(s, { holder: 'you', next: 'Approve', needs_you: ['Pay'], overview: { items: [{ key: 'Pay', move: 'the tax', holder: 'me' }, { key: 'Approve', move: 'the plan', holder: 'me' }] } })
-  expect([read(s).map(i => i[0]), asks()]).toEqual([['Pay', 'Approve'], ['Approve']])
+  expect([read(s).map(i => i[0]), asks()]).toEqual([['Pay', 'Approve'], []])
   progress(s, { overview: null, holder: 'you', next: 'Approve', needs_you: ['Pay'] })
-  expect(asks()).toEqual(['Approve', 'Pay'])
+  expect([asks(), asksNow().map(a => 'key' in a ? a.key : undefined)]).toEqual([['Approve', 'Pay'], [undefined, undefined]])
   progress(s, {})
   expect(asks()).toEqual([])
 })
