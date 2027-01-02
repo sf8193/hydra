@@ -22,7 +22,7 @@ describe('decisions', () => {
   test('marking an answer says what was asked and by which message', () => {
     const heard: unknown[] = []
     const off = on('session:operator-answered', e => { heard.push([e.asks, e.message]) }, 'test')
-    markOperatorWrote({ sessionId: 's1', tmuxName: 'otter', threadId: 't1', progress: { next: 'Merge?', needsYou: [], holder: 'you', at: 1 } }, 2, { id: 'm1', sentAt: 2 })
+    markOperatorWrote({ sessionId: 's1', tmuxName: 'otter', threadId: 't1', progress: { next: 'Merge?', needsYou: [], holder: 'you', at: 1 } }, 2, 'm1')
     off()
     expect(heard).toEqual([[['Merge?'], 'm1']])
   })

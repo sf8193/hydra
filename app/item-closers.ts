@@ -32,7 +32,11 @@ export const notifyPrEndedOnce = ({ title, ...end }: PrEnd & { title?: string })
     const { prUrl, how, to } = end
     const note = `[PR] ${prUrl}${title ? ` ${attr(title)}` : ''} was ${how === 'merged' ? 'merged' : 'closed without merging'}. Your ask to merge it is closed. Do what comes next.`
     const r = await ports.deliver({ to }, note, { initiator: 'item-closers', source: 'pr-watch', queue: true })
-    if (!r.ok) process.stderr.write(`daemon: items: ${to} was not told that ${prUrl} was ${how}: ${r.failure.reason}\n`)
+    if (!r.ok) {
+      process.stderr.write(`daemon: items: ${to} was not told that ${prUrl} was ${how}: ${r.failure.reason}\n`)
+      const asker = registry.getByThread(to)
+      if (asker) ensureMergeCloseWatch(prUrl, asker, to)   // the next poll tries again, though it had stopped watching
+    }
     return r.ok
   })
 

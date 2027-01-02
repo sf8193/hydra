@@ -1,5 +1,6 @@
 // The production router: a message in a chat a session was bound to (bind_session) goes to that session, tagged with that chat's id, and not
 // to main; unbound again, it goes to main.
+import { on } from '../../infra/event-bus.js'
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -58,8 +59,12 @@ test('a channel message goes to main until a session is bound to the channel, th
 test('a bound chat tells the session where the message was heard and whether the bot was tagged; the reply guard expects an answer only to a tagged one', async () => {
   delivered.length = 0
   await bindHearing('main', { chat_id: CHAN, session: 'acorn' })
+  // Guards: words to other people in a chat the session only hears closing its questions.
+  const replied: unknown[] = [], off = on('operator:replied', e => { replied.push(e) }, 'test')
   tagged = false; await say()
   tagged = true; await say()
+  off()
+  expect(replied).toEqual([])
   expect(delivered.map(d => d.bot_tagged)).toEqual(['no', 'yes'])
   _resetReplyGuardForTesting()
   notePendingReply('acorn-id', { chat_id: CHAN, message_id: 'a', user: 'u', bot_tagged: 'no' })

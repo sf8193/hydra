@@ -145,7 +145,7 @@ export function webSends(page: PageLink, deps: SendDeps) {
     // Looked for inside the lock: two devices tapping at once tell it once.
     const said = await inOrder(thread, async (): Promise<Outcome> => done.get(`${thread} ${key}`) ? { id: '' } : deliver(thread, { key, text }, sentFrom, resolve))
     if (said === 'later' || 'refused' in said) throw new Error(said === 'later' ? 'sessions are still coming back' : said.refused)
-    return said.id ? took : true
+    return !!said.id && took   // sent before and asked again: it was not taken then
   }
 
   return {

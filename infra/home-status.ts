@@ -116,18 +116,11 @@ export function clearReplied(info: ReplyFields, chatId: string, messageId: strin
   return true
 }
 
-/** A message delivered to the session; `fromOperator` when the operator sent it, which answers what waits on them (needsOperator). */
-export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = nowMs(), message?: SentMessage): void {
+/** A message on its way to the session; `fromOperator` when the operator sent it, which answers what waits on them (needsOperator). */
+export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = nowMs(), message?: string): void {
   info.lastUserMessageAt = now
-  if (fromOperator) markOperatorSent(info, now, message)
+  if (fromOperator) markOperatorWrote(info, now, message)
 }
-
-/** `createdAt`: when it was sent, which may be well before it is delivered. `tapped`: a button sent it (gateway.ts InboundMessage). */
-type SentMessage = { id?: string; createdAt: Date; tapped?: true }
-
-/** What the operator sent in the session's own chat was delivered: words, or what a tap says for them. */
-export const markOperatorSent = (info: OperatorMarkTarget, now: number, message?: SentMessage): void =>
-  message?.tapped ? markOperatorTapped(info, now, message.id) : markOperatorWrote(info, now, message && { id: message.id, sentAt: message.createdAt.getTime() })
 
 type OperatorMarkTarget = ReplyMarks & WaitFields & Partial<Pick<SessionInfo, 'sessionId' | 'tmuxName' | 'threadId'>>
 
@@ -135,17 +128,12 @@ type OperatorMarkTarget = ReplyMarks & WaitFields & Partial<Pick<SessionInfo, 's
 const waitsForAnswer = (info: OperatorMarkTarget): boolean =>
   standingProgress(info)?.holder === 'you' || openLines(info) || (info.attentionAt ?? 0) > answeredAt(info)
 
-/**
- * The operator's message reached the session, by any path: it answers what waits on them (needsOperator) and ends a standing "you" turn once per turn.
- * `words`: given when they were written to this session, which answers the questions it had asked by `sentAt`. Absent: it only overheard them.
- */
-export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs(), words?: { id?: string; sentAt: number }): void {
-  markAnswered(info, now, { message: words?.id })
-  if (words && info.sessionId && info.threadId) emit('operator:replied', { sessionId: info.sessionId, threadId: info.threadId, ...(words.id && { messageId: words.id }), at: words.sentAt })
-}
+/** The operator's message, or what a tap says for them, by any path: it answers what waits on them (needsOperator) and ends a standing "you" turn once per turn. The questions asked in words are closed by operatorReplied. */
+export const markOperatorWrote = (info: OperatorMarkTarget, now = nowMs(), message?: string): void => markAnswered(info, now, { message })
 
-/** The operator tapped a button that answers the session (its last decision card, Merge): its turn ends, and the questions it asked in words stay open. */
-export const markOperatorTapped = (info: OperatorMarkTarget, now: number, message?: string): void => markAnswered(info, now, { message })
+/** The session took words the operator wrote to it: they answer the questions it had asked by `sentAt`, which may be well before they landed. */
+export const operatorReplied = ({ sessionId, threadId }: Pick<SessionInfo, 'sessionId' | 'threadId'>, sentAt: number, messageId?: string): void =>
+  emit('operator:replied', { sessionId, threadId, ...(messageId && { messageId }), at: sentAt })
 
 /** The operator cleared what waits on them with nothing sent (Done): it closes as a message closes it, and is not logged as an answer. */
 export function markOperatorDismissed(info: OperatorMarkTarget, now = nowMs()): void {

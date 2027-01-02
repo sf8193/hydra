@@ -213,8 +213,10 @@ test('a message to a session says whether it was taken; one held for a specialis
   const took = async (thread: string) => await (await say(thread))?.took
   expect([await took('st-plain-took'), await took('st-thread-took')]).toEqual([true, true])
   await settle()
+  const replied: unknown[] = [], off = on('operator:replied', e => { replied.push(e) }, 'test')
   refused = true
-  expect(await took('st-plain-took')).toBe(false)
+  try { expect(await took('st-plain-took')).toBe(false) } finally { off() }
+  expect(replied).toEqual([])   // and words nobody took close no question
 })
 
 test('golden: an ordinary session thread is unchanged. Occupied goes to its session; vacant still goes to main, nothing started', async () => {

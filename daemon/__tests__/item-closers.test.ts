@@ -1,7 +1,7 @@
 // What closes an ask by itself, and who is told that a PR ended: the thread that asked, once, whichever of the poll and Home saw it first.
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test'
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { bindItemClosers, notifyPrEndedOnce, _unbindItemClosersForTesting } from '../../app/item-closers.js'
-import { markOperatorTapped, markOperatorDismissed, markOperatorWrote, markUserMessaged } from '../../infra/home-status.js'
+import { markOperatorDismissed, markOperatorWrote, operatorReplied } from '../../infra/home-status.js'
 import { actRequest } from '../../app/web-act.js'
 import { mergeAct, prState, type MergeDeps } from '../../app/web-merge.js'
 import { isMergedPr, listRecentMergedPrs, recordMergedPr, _resetMergedPrsForTesting } from '../../connectors/github/merged-prs.js'
@@ -267,16 +267,12 @@ test('the operator\'s message answers the questions of the session it reached, a
   say(host, question, merge, { key: 'Card', on: 'you', ask: 'do' }); say(guest, question)
   setSystemTime(NOW + 10)
   say(host, { ...question, key: 'Later' })
-  markOperatorDismissed(host, NOW); markOperatorTapped(host, NOW)
+  markOperatorDismissed(host, NOW); markOperatorWrote(host, NOW)
   expect([replied, lives(host)]).toEqual([[], ['open', 'open', 'open', 'open']])
-  markUserMessaged(host, true, NOW, { id: 'm0', createdAt: new Date(NOW), tapped: true })   // what Merge says for the operator
-  expect([replied, lives(host)]).toEqual([[], ['open', 'open', 'open', 'open']])
-  markUserMessaged(host, true, NOW + 20, { id: 'm1', createdAt: new Date(NOW) })   // held: it lands after 'Later' was asked
+  operatorReplied(host, NOW, 'm1')   // held: it lands after 'Later' was asked
   expect(replied).toEqual([{ sessionId: 's-host', threadId: 't-host', messageId: 'm1', at: NOW }])
   expect([lives(host), lives(guest)]).toEqual([['answered', 'open', 'open', 'open'], ['open']])
-  markOperatorWrote(guest, NOW)   // overheard: no words to it
-  expect(lives(guest)).toEqual(['open'])
-  markOperatorWrote(guest, NOW, { sentAt: NOW })
+  operatorReplied(guest, NOW)
   expect([lives(host), lives(guest)]).toEqual([['answered', 'open', 'open', 'open'], ['answered']])
 })
 
@@ -425,6 +421,34 @@ test('when the asker\'s session did not take what Home said, hydra tells it, or 
   expect(told).toEqual([])
   await _pollAllForTesting()
   expect([told, listWatches()]).toEqual([['t-kid'], []])
+})
+
+// Guards: an asker that had stopped watching its PR never told, when the one notice did not land.
+test('a notice that did not land is tried again at the next poll, though its session had stopped watching', async () => {
+  const s = session('kid')
+  say(s, merge)
+  unwatchPr(PR)
+  pr = { ...pr, state: 'closed', merged: true }
+  refuse = 1
+  await _pollAllForTesting()
+  await settle()
+  expect([told, lives(s)]).toEqual([[], ['merged']])
+  await _pollAllForTesting()
+  expect([told, listWatches()]).toEqual([['t-kid'], []])
+})
+
+// Guards: a tap on Merge, and every read of that PR's state, held for minutes behind another message's download.
+test('a tap on Merge answers though the session has not taken the message yet, and the telling goes on', async () => {
+  const s = session('kid')
+  say(s, merge)
+  let take!: (took: boolean) => void
+  const sleep = spyOn(Bun, 'sleep').mockImplementation(async () => {})
+  try { expect(await tap({ askId: ask(s).askId }, webDeps({ say: () => new Promise(r => { take = r }) }))).toBeUndefined() } finally { sleep.mockRestore() }
+  expect((await prState(PR, webDeps().gql))[0]).toMatchObject({ state: 'MERGED' })
+  expect(told).toEqual([])
+  take(false)
+  await settle()
+  expect(told).toEqual(['t-kid'])
 })
 
 // Guards: the told record kept for less than the week a PR's other watchers and asks can take to see its end.

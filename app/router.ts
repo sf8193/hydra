@@ -2,7 +2,7 @@ import { noteDeletedPost } from '../sessions/deleted-posts.js'
 import { gateway, PERMISSION_REPLY_RE } from '../infra/config.js'
 import { keepCommand } from './protocol/run-posts.js'
 import { attachmentStore, tellsSaveFailure } from './attachment-target.js'
-import { reserveUserIngress } from './user-ingress.js'
+import { reserveUserIngress, tookMessage } from './user-ingress.js'
 import { extractContextLinks, warmContextLink, MAX_CONTEXT_LINKS } from './context-links.js'
 import { refreshDashboard } from './dashboard.js'
 import { clearReplied } from '../infra/home-status.js'
@@ -170,7 +170,7 @@ async function deliverToSession(msg: InboundMessage, targetSessionId: string, be
 
   const sessionInfo = registry.get(targetSessionId)
   if (sessionInfo) {
-    markUserMessaged(sessionInfo, fromOperator(msg), undefined, msg)
+    markUserMessaged(sessionInfo, fromOperator(msg), undefined, msg.id)
     registry.debouncedPersist()
 
     const links = extractContextLinks(msg.content)
@@ -204,7 +204,7 @@ function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId
       deferUntilTurnComplete: true, meta,
     }) })
     notePendingReply(transport.current(targetSessionId), meta)   // relaunched for the tools since it was picked: the new launch owes it
-  }, { before }).then(async () => !sent || (await sent).status === 'accepted')
+  }, { before }).then(() => tookMessage(sent, targetSessionId, msg))
 }
 
 // ---------------------------------------------------------------------------
@@ -765,8 +765,7 @@ export function bindRouter(): void {
                 msg.content = stripped
                 info.lastActive = nowMs()
                 registry.debouncedPersist()
-                void deliverToSession(msg, mappedSession, interrupted)
-                return
+                return { took: deliverToSession(msg, mappedSession, interrupted) }
               }
             }
 

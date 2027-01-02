@@ -74,6 +74,9 @@ const askOf = (askId: string): { thread: string; guest?: string; url: string } |
   return ask && { thread: ask.threadId, guest: ask.sessionId, url: ask.prUrl }
 }
 
+/** How long a tap waits to hear that the session was told: its message may be behind another's download or transcription. */
+const TOLD_WAIT_MS = 5_000
+
 type Tapped = Extract<Act, { kind: 'merge' }>
 
 /** undefined: it is merged and the session told. A string says why not. Safe to repeat: the PR is read first. */
@@ -117,11 +120,13 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
       deps.say(asked.thread, `merge ${asked.url} ${act.sha}`, `Merged: ${attr(pr.facts.title)} (${pr.facts.repo}#${pr.facts.number})`)).catch(err => { failed = why(err) })
     // Only once the telling is under way: what closes the ask tells its session too, unless someone is.
     emit('pr:observed', { prUrl: pr.facts.url, state: 'MERGED', title: pr.facts.title, sha: pr.facts.sha, at: nowMs() })
-    await told
-    // Not told in the chat, hydra tells it, unless what closed the ask has.
-    await notifyPrEndedOnce({ ...end, title: pr.facts.title })
-    if (!prEndedTold(end)) return `Merged, but the session was not told: ${failed}`
-    return undefined
+    const settled = (async () => {
+      await told
+      // Not told in the chat, hydra tells it, unless what closed the ask has.
+      await notifyPrEndedOnce({ ...end, title: pr.facts.title })
+      return prEndedTold(end) ? undefined : `Merged, but the session was not told: ${failed}`
+    })()
+    return await Promise.race([settled, Bun.sleep(TOLD_WAIT_MS).then(() => undefined)])
   } catch (err) {
     return `Couldn't confirm the merge: ${why(err)}`
   }

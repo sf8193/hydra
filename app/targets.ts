@@ -28,8 +28,7 @@ import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
 import { WITHDRAWN, deliverFailureExit, deliverFailureFlags, deliverFailureWord, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure } from '../shared/exit-codes.js'
 export { deliverFailureExit, deliverFailureFlags, deliverFailureWord, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure }
-import { markOperatorWrote } from '../infra/home-status.js'
-import { nowMs } from '../shared/clock.js'
+import { markOperatorWrote, operatorReplied } from '../infra/home-status.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { sessionNameForms } from '../shared/session-name.js'
 
@@ -264,7 +263,7 @@ async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived:
   if (opts.wanted && !opts.wanted()) return WITHDRAWN
   const r = await deliverToSession(info, text, { ...opts, ...(specialist && { meta: { specialist } }) })
   if (!r.ok) return r
-  if (opts.fromOperator) { markOperatorWrote(info, nowMs(), opts.toldAt === undefined ? undefined : { sentAt: opts.toldAt }); registry.debouncedPersist() }
+  if (opts.fromOperator) { markOperatorWrote(info); if (opts.toldAt !== undefined) operatorReplied(info, opts.toldAt); registry.debouncedPersist() }
   return { ok: true, status: r.status, ...(r.proof && { proof: r.proof }), sessionId: info.sessionId, sessionName: info.tmuxName, threadId: info.threadId, revived, ...(specialist && { specialist }) }
 }
 

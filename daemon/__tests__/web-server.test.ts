@@ -334,7 +334,9 @@ test('what a tap says reports whether the session took it, not that it was poste
   }
   web.onMessage(async () => { throw new Error('down') })
   await sends.act(thread, 'k3', { kind: 'answer', id: 'q3', choice: 'a' }, 'phone')
-  expect(told).toEqual([true, false, false, false])
+  // Asked for again after it was not taken: still not told, though it is in the chat.
+  await sends.act(thread, 'again', { kind: 'answer', id: 'q1', choice: 'a' }, 'phone')
+  expect(told).toEqual([true, false, false, false, false])
 })
 
 test('the page hears its key back, deletes, and that main got a message', async () => {

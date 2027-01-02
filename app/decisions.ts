@@ -19,7 +19,7 @@ import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
 import { toThread } from './targets.js'
 import { on } from '../infra/event-bus.js'
-import { cardsOf, decisionsByThread, markOperatorTapped } from '../infra/home-status.js'
+import { cardsOf, decisionsByThread, markOperatorWrote } from '../infra/home-status.js'
 import { refreshDashboard } from './dashboard.js'
 import { KINDS, LETTERS, NONE, appendLog, answerOf, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, isLesson, offersWhy, whyOf, whyCloseOf, whyOffer, whyRow, WHYS, WHY_LABELS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Lesson, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
@@ -639,7 +639,7 @@ function markAskerAnswered(asked: Asked, stateDir: string, now: number): void {
   for (const s of registry.values()) {
     const act = s.progress?.holder === 'you' ? s.progress.act : undefined
     if (s.tmuxName !== asked.session || s.threadId !== asked.thread || cardsOf(cards, s).length || (act && !isCardAct(act))) continue
-    markOperatorTapped(s, now)
+    markOperatorWrote(s, now)
     registry.debouncedPersist()
   }
 }
