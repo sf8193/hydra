@@ -7,6 +7,7 @@ import { parsePrUrl } from '../shared/pr-url.js'
 import { NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
 import type { Pr } from './links.js'
+import { MermaidBlock } from './mermaid.js'
 
 const SAFE_URL = /^(https?:|mailto:)/i
 /**
@@ -82,7 +83,7 @@ function list(items: string[], at: number, refs: ChatRefs): [ComponentChildren, 
   return [<List start={/^\d/.test(first) ? parseInt(first) : undefined}>{rows}</List>, i]
 }
 
-export function markdown(source: string, refs: ChatRefs = NO_REFS): ComponentChildren[] {
+export function markdown(source: string, refs: ChatRefs = NO_REFS, diagrams = false): ComponentChildren[] {
   const lines = source.split('\n')
   const out: ComponentChildren[] = []
   let para: string[] = []
@@ -99,7 +100,7 @@ export function markdown(source: string, refs: ChatRefs = NO_REFS): ComponentChi
       const closes = new RegExp(`^ {0,${column + 3}}\`{${ticks!.length},}\\s*$`)
       while (++i < lines.length && !closes.test(lines[i]!)) code.push(lines[i]!.replace(new RegExp(`^ {0,${column}}`), ''))
       const text = code.join('\n')
-      out.push(<div class="card-code">
+      out.push(diagrams && language === 'mermaid' ? <MermaidBlock source={text} /> : <div class="card-code">
         <div class="cardhead"><span>{language}</span><Copy text={text} what="code" /></div>
         <pre><code>{text}</code></pre>
       </div>)
@@ -134,7 +135,7 @@ export function markdown(source: string, refs: ChatRefs = NO_REFS): ComponentChi
       flush()
       const quoted = [line]
       while (/^>( |$)/.test(lines[i + 1] ?? '')) quoted.push(lines[++i]!)
-      out.push(<blockquote>{markdown(quoted.map(q => q.slice(2)).join('\n'), refs)}</blockquote>)
+      out.push(<blockquote>{markdown(quoted.map(q => q.slice(2)).join('\n'), refs, diagrams)}</blockquote>)
     } else if (/^(-{3,}|\*{3,})\s*$/.test(line)) {
       flush()
       out.push(<hr />)
@@ -145,7 +146,7 @@ export function markdown(source: string, refs: ChatRefs = NO_REFS): ComponentChi
   return out
 }
 
-/** Parsed once per text and what it can link to, not on every keystroke in the box below. */
-export function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
-  return <div class="tx">{useMemo(() => markdown(text, refs), [text, refs.key])}</div>
+/** Parsed once per text and what it can link to, not on every keystroke in the box below. `diagrams`: draws Mermaid blocks, which changes their height as they come, so a chat leaves it out. */
+export function Text({ text, refs = NO_REFS, diagrams }: { text: string; refs?: ChatRefs; diagrams?: boolean }) {
+  return <div class="tx">{useMemo(() => markdown(text, refs, diagrams), [text, refs.key, diagrams])}</div>
 }

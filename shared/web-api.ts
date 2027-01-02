@@ -109,6 +109,11 @@ export type UploadResponse = { id: string }
  *  Errors: 400 bad MIME/empty, 403 CSRF, 409 gateway off, 411 missing content-length, 413 too large, 502 upstream, 503 unconfigured. */
 export const MAX_VOICE_HINTS = 50, MAX_VOICE_HINT_CHARS = 60
 export type TranscribeResponse = { text: string }
+/** Characters. */
+export const MAX_DIAGRAM = 50_000
+/** POST /api/mermaid draws a diagram's source in a theme's colours. 400: not a source or too long a one; 422: one that cannot be drawn whole. `theme`: dark when absent. */
+export type MermaidRequest = { source: string; theme?: 'light' | 'dark' }
+export type MermaidResponse = { svg: string }
 /**
  * POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id.
  * `files`: uploads by id, and `text` may then be empty. `session`: the one running in the chat when it was written, or `crashed`, the one that had crashed there, which it brings back. `asks`: the

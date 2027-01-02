@@ -113,6 +113,8 @@ A session working through three or more steps sends them, and the app shows "3 o
 
 A `.html`, `.md`, `.svg`, `.mmd` or code file a session sends shows in the panel beside the chat. A code file, sent or named, is coloured by its extension. On a wide window it opens by itself, until you shut it in that chat; elsewhere the eye in the header, or a tap on the file, opens it.
 
+A Mermaid diagram, a `.mmd` file or a ` ```mermaid ` block in a `.md` file, is drawn in the app's light or dark colours. Tap one in a `.md` file to zoom; **Code** or **Source** shows what it is written in. Flowcharts, sequence, state, class and ER diagrams, and bar and line charts (`xychart-beta`) can be drawn. One hydra can't draw whole stays as its source, and so does a block in a chat message.
+
 A page is shut off from hydra and the network, and its scripts are off. **Run them** turns them on until you leave that version of the page (Safari 16.4 or later). A running page still can't read hydra, but it can send out what it holds and what you type into it, and a script that never ends can freeze the app on an iPhone until you close it.
 
 A file a session names in a message, such as `web/chat.tsx:142`, is a link where hydra can tell which file it means: it opens in the same panel, at that line. hydra looks in the session's worktrees, then the folder it started in, then the git projects in that folder. It shows only plain text files up to 400 KB that sit in a git project there and that git does not ignore; never hidden files or keys. **Open in Cursor** is there for a browser on the computer hydra runs on.

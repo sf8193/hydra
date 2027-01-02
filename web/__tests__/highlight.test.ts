@@ -55,5 +55,5 @@ test('leaves the rest as plain words, and reads a hostile file once', () => {
 })
 
 test('an attached code file is shown in Preview as its source, a page and a drawing as before', () => {
-  expect(['a.ts', 'a.GO', 'a.patch', 'a.html', 'a.svg', 'a.md', 'a.txt', 'a.csv'].map(previewKind)).toEqual(['source', 'source', 'source', 'page', 'drawing', 'words', undefined, undefined])
+  expect(['a.ts', 'a.GO', 'a.patch', 'a.html', 'a.svg', 'a.md', 'a.mmd', 'a.txt', 'a.csv'].map(previewKind)).toEqual(['source', 'source', 'source', 'page', 'drawing', 'words', 'diagram', undefined, undefined])
 })

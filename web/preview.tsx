@@ -1,18 +1,20 @@
 // Preview: the pages, plans, drawings and code a chat's messages carry, shown in the panel beside it. What a page holds can come from
 // anywhere, so it is shown shut off (shared/web-files.ts).
 
-import type { ComponentChildren, RefObject } from 'preact'
+import type { RefObject } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
 import { ago } from './age.js'
 import { CitedFile } from './cited.js'
+import { Full } from './full.js'
 import { Text } from './markdown.js'
 import { linesOf, MAX_WORDS } from './highlight.js'
 import { filePath, useHydra } from './hydra.js'
+import { MermaidFile } from './mermaid.js'
 import type { Entry } from './store.js'
 import { useStored } from './stored.js'
-import { icon, kindIn } from './to-preview.js'
+import { FULL, icon, kindIn } from './to-preview.js'
 import { Zoom } from './zoom.js'
 
 /** One version of a file: the same name sent again is the next one. */
@@ -81,7 +83,7 @@ export function usePreview(thread: string, entries: readonly Entry[], row: RefOb
   }
 }
 
-const FULL = icon('M3 7V3h4M11 3h4v4M15 11v4h-4M7 15H3v-4'), SAVE = icon('M9 3v8M5.500 8L9 11.500 12.500 8M3.500 14.500h11')
+const SAVE = icon('M9 3v8M5.500 8L9 11.500 12.500 8M3.500 14.500h11')
 
 export function Preview({ thread, preview }: { thread: string; preview: ReturnType<typeof usePreview> }) {
   const { files, shown, choose, cited, closeNamed } = preview
@@ -109,15 +111,6 @@ export function Preview({ thread, preview }: { thread: string; preview: ReturnTy
 
 function Save({ at, name }: { at: string; name: string }) {
   return <a class="ico" href={at} download={name} target={useHydra().home ? undefined : '_blank'} aria-label={`Download ${name}`} title="Download">{SAVE}</a>
-}
-
-/** A file over the whole screen. Its Escape and its touches stay here, or what is behind takes them. */
-function Full({ name, close, actions, children }: { name: string; close: () => void; actions?: ComponentChildren; children: ComponentChildren }) {
-  const box = useRef<HTMLDialogElement>(null)
-  useLayoutEffect(() => box.current!.showModal(), [])
-  return <dialog ref={box} class="large pv" aria-label={name} onClose={close} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onTouchStart={e => e.stopPropagation()}>
-    <header class="pvh"><b>{name}</b>{actions}<button class="btn" autofocus onClick={() => box.current!.close()}>Close</button></header>{children}
-  </dialog>
 }
 
 /** One file of a message, where there is no panel to show it in. Only for a file Preview can show (kindIn). */
@@ -150,5 +143,6 @@ function Body({ thread, file, at, running, run }: { thread: string; file: Pick<S
     {!running && /<script|\son\w+\s*=/i.test(text) && <div class="pvn sm"><span class="mute">Its scripts are off.</span><button onClick={run}>Run them</button></div>}
   </>
   if (text.length > MAX_WORDS) return <p class="pvs mute">{file.name} is too long to show here. Download it to read it.</p>
-  return <div class="pvw">{file.kind === 'words' ? <Text text={text} /> : <pre>{code}</pre>}</div>
+  if (file.kind === 'diagram') return <MermaidFile text={text} name={file.name} toggle />
+  return <div class="pvw">{file.kind === 'words' ? <Text text={text} diagrams /> : <pre>{code}</pre>}</div>
 }
