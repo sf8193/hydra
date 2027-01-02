@@ -238,6 +238,7 @@ export type LaunchInput = {
   readonly replacingSessionId?: string                           // the dead session record being replaced by this launch, when any (so home-ownership checks exclude it)
   readonly threadId?: string                                     // the chat thread this session serves; exported to its env
   readonly sessionType?: SessionInfo['sessionType']              // and its role there; exported to its env
+  readonly itemsApi?: true                                       // its `reply` and `set_progress` take `now` and `items` (sessions/tool-surface.ts launchesOnItemsApi): told to a tool server that lists its tools without asking the daemon
   readonly ownTimers?: true                                      // it has no waits (shared/waits.ts), so an engine that blocks its own timers (`ownTimersBlocked`) leaves them on
   readonly sessionToken?: string                                 // the token this launch's session presents to the CLI (cli-caller.ts): handed over by file or process env, never on a command line
   readonly policy?: LaunchPolicy                                 // what a specialist's session may reach, decided at its birth (restricted.ts). In launch() alone, restricted = true decides the folder, argv, env and files (it runs in policy.workdir); absent or operator: as ever

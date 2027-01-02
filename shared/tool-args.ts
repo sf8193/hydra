@@ -5,6 +5,7 @@ import type { ToolName } from './tool-definitions.js'
 import { HOLD_TOOL } from './holds.js'
 import { WAIT_TOOL } from './waits.js'
 import type { OverviewHolder, ProgressOverview } from './home-board.js'
+import { record } from './record.js'
 
 /** What a posted reply's result says when its progress was refused: the session keeps the one it had. */
 export const PROGRESS_IGNORED = 'progress ignored:'
@@ -17,8 +18,18 @@ export type ReplyProgress = { in_flight: string; next: string; needs_you: string
 // mean the handler in app/bridge-dispatch.ts owns the domain refusal text.
 // ---------------------------------------------------------------------------
 
+/** What a session says of its work on the items API. Required by the schema, not here: a reply's is never a reason to refuse the post (app/own-record.ts sayItems). */
+export type ItemsArgs = {
+  /** What it is doing; null: nothing. */
+  now?: string | null
+  /** The changes to its items, each read by shared/items.ts applyItemDelta. */
+  items?: unknown
+  /** The web app's checklist (shared/plan.ts): omitted keeps the last. */
+  plan?: unknown
+}
+
 export type ToolArgsMap = {
-  reply: {
+  reply: ItemsArgs & {
     chat_id: string
     text?: string
     reply_to?: string
@@ -125,7 +136,7 @@ export type ToolArgsMap = {
     session_id?: string
     description?: string
   }
-  set_progress: {
+  set_progress: ItemsArgs & {
     /** Required by the schema, not here: parseProgress says what is wrong with a missing or bad one. */
     progress?: ReplyProgress | null
   }
@@ -289,6 +300,8 @@ type ToolArgSpecs = {
   [N in ToolName]: { [K in keyof Required<ToolArgsMap[N]>]: FieldRuleFor<ToolArgsMap[N], K> }
 }
 
+const ITEMS_ARGS = { now: 'unknown|null', items: 'unknown', plan: 'unknown' } as const
+
 const TOOL_ARG_SPECS: ToolArgSpecs = {
   reply: {
     chat_id: { kind: 'string', required: true },
@@ -298,6 +311,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     idempotency_key: 'string',
     broadcast: 'boolean',
     progress: 'unknown|null',
+    ...ITEMS_ARGS,
   },
   react: {
     chat_id: { kind: 'string', required: true },
@@ -391,6 +405,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   set_progress: {
     progress: 'unknown|null',
+    ...ITEMS_ARGS,
   },
   decision: {
     kind: 'string',
@@ -554,6 +569,15 @@ export function currentArgNames(name: string, args: Record<string, unknown>, onR
   return out
 }
 
+/** Whether a call speaks by `now` and `items`, not by `progress`. */
+export const saysItems = (args: ItemsArgs): boolean => args.now !== undefined || args.items !== undefined || args.plan !== undefined
+
+/** The object `hydra progress` was given, as set_progress's arguments: those themselves, or a bare progress. */
+export function progressArgs(raw: unknown): Record<string, unknown> {
+  const o = record(raw)
+  return o && ('now' in o || 'items' in o || 'progress' in o) ? o : { progress: raw }
+}
+
 export type ParseToolCallResult =
   | { ok: true; call: ParsedToolCall }
   | { ok: false; error: string; unknownTool?: true }
@@ -570,6 +594,9 @@ export function parseToolCall(name: string, rawArgs: Record<string, unknown>): P
   if (unknown.length) {
     const allowed = Object.keys(spec).join(', ')
     return { ok: false, error: `unknown argument${unknown.length > 1 ? 's' : ''} ${unknown.map(key => JSON.stringify(key)).join(', ')} for ${toolName}; expected: ${allowed}` }
+  }
+  if ((toolName === 'reply' || toolName === 'set_progress') && rawArgs.progress !== undefined && saysItems(rawArgs)) {
+    return { ok: false, error: `${toolName}: send now and items (and plan), or progress, not both: nothing was done` }
   }
   const out: Record<string, unknown> = {}
 

@@ -83,6 +83,8 @@ test('audienceOf routes operator threads and decisions to operator; Slack tools 
 test('skip rule progress_only skips a reply carrying progress with empty text', () => {
   expect(checkSkipRules('reply', { chat_id: '1', text: '   ', progress: { in_flight: 'x', next: 'y', needs_you: [], holder: 'me' } }))
     .toEqual({ skip: true, rule: 'progress_only' })
+  const said = (args: object) => checkSkipRules('reply', { chat_id: '1', text: '', ...args })
+  expect([said({ now: 'x', items: [] }), said({ now: null, items: [{ key: 'K', on: 'done' }] }), said({ now: null, items: [] })].map(r => 'rule' in r && r.rule)).toEqual(['progress_only', 'progress_only', 'empty_text'])
 })
 
 test('skip rule empty_text skips empty or whitespace-only text on every tool', () => {

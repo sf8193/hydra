@@ -38,12 +38,11 @@ import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
 import { emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
 import { listedStatuses, refreshDashboard } from './dashboard.js'
-import { recordProgress } from './progress.js'
 import { hearerThread } from '../sessions/hears.js'
 import { itemsListed, lendersOf, liveNamesOf, turnOf } from './turn.js'
 import { boardNow, speaksItems } from './thread-board.js'
 import { noteSend } from '../sessions/asks.js'
-import { isOwnRecordTool, runOwnRecordTool } from './own-record.js'
+import { isOwnRecordTool, recordReply, runOwnRecordTool } from './own-record.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
@@ -238,11 +237,11 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       if (isDecisionTool(call)) return { content: [{ type: 'text', text: await runDecisionTool(call, callerSessionId) }] }
       switch (call.name) {
       case 'reply': {
-        const { chat_id, text = '', reply_to, files = [], idempotency_key, broadcast, progress } = call.args
-        const said = { note: '', lead: '' }   // what of a posted reply's progress was ignored, cut or refused, for its result (a refusal leads it)
+        const { chat_id, text = '', reply_to, files = [], idempotency_key, broadcast, now, items, plan, progress } = call.args, work = { now, items, plan, progress }
+        let said = { note: '', lead: '' }   // what the session is told of the work it said, in a posted reply's result
         // A conversation id from a Slack delivery: the answer goes back into that conversation, and only there. `reply_to` is handed on as given: the conversation says what it can mean.
         if (chat_id.startsWith('slack:')) {
-          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true, () => { const info = registry.get(callerSessionId ?? ''); if (!info) return; const r = recordProgress(info, progress); said.note = r.note; said.lead = r.lead; if (r.changed) refreshDashboard() }).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return said.lead + posted + said.note }) }] }
+          return { content: [{ type: 'text', text: await replyInConversation(callerSessionId, chat_id, text, files, reply_to, idempotency_key, broadcast === true, () => { const info = registry.get(callerSessionId ?? ''); if (info) { said = recordReply(info, work); refreshDashboard() } }).then(posted => { noteReply(registry.get(callerSessionId ?? ''), chat_id); return said.lead + posted + said.note }) }] }
         }
         if (idempotency_key !== undefined) throw new Error('idempotency_key is for Slack conversations only: nothing was posted')
         if (broadcast) throw new Error('broadcast is for Slack threads only: nothing was posted')
@@ -281,7 +280,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const info = registry.get(callerSessionId)
           if (info) {
             noteReply(info, chat_id)
-            { const r = recordProgress(info, progress, ownConversation(info, chat_id) ? { askUrl: gateway.getMessageUrl(chat_id, sentIds[0]!) || undefined, askId: sentIds[0] } : {}); said.note = r.note; said.lead = r.lead }   // the refresh below shows new progress; a line it asks is linked to this reply's first message, when the reply is in the session's own conversation
+            said = recordReply(info, work, ownConversation(info, chat_id) ? { id: sentIds[0]!, url: gateway.getMessageUrl(chat_id, sentIds[0]!) || undefined } : undefined)   // the refresh below shows new progress; a line it asks is linked to this reply's first message, when the reply is in the session's own conversation
             info.lastReplyId = sentIds[sentIds.length - 1]
             if (markReplied(info, chat_id, { headId: sentIds[0]!, text })) registry.debouncedPersist()
             // lastReplyId drives the session's dashboard/list link — refresh (debounced) so it tracks the latest reply.

@@ -104,6 +104,14 @@ test('a guest and a protocol\'s private helper keep their engine\'s own timers; 
   expect(lastLaunch().ownTimers).toBe(true)
 })
 
+// Guards: a tool server told of one API and the session's record of the other.
+test('a launch HYDRA_V5_SESSIONS names is told of the items API, and its record keeps it', async () => {
+  const launched = async () => { await doSpawnSession('work', undefined, undefined, { name: 'otter' }); const { sessionId, itemsApi } = lastLaunch(); return [itemsApi, registry.get(sessionId)!.itemsApi] }
+  process.env.HYDRA_V5_SESSIONS = 'otter'
+  try { expect(await launched()).toEqual([true, true]) } finally { delete process.env.HYDRA_V5_SESSIONS }
+  await doSpawnSession('work'); expect([lastLaunch().itemsApi, registry.get(lastLaunch().sessionId)!.itemsApi]).toEqual([undefined, undefined])
+})
+
 // The spawn default (HYDRA_MODEL) starts the engine its model belongs to, through doSpawnSession: one place resolves it (resolveSpawnTarget).
 describe('a spawn that names no model', () => {
   let saved: string | undefined

@@ -9,6 +9,8 @@ import type { Phase } from './phases.js'
 /** `live`: it runs. An ended session is passed for its name and parent. `guest`: it keeps its own items, and no item can follow it. */
 export type BoardMember = {
   sessionId: string; threadId: string; name: string; parentId?: string; live: boolean; guest?: boolean; guestItems?: readonly ThreadItem[]
+  /** The items of its `progress`: they follow and are followed, and its own row draws them as `progress` has them. */
+  saidItems?: readonly ThreadItem[]
   /** What keeps it from going on, or hydra's own call for attention (`attention`), and since when, ms. */
   trouble?: { kind: HomeStatus | 'attention'; text: string; since: number }
 }
@@ -54,7 +56,7 @@ export type ProjectedBoard = {
   askers: ReadonlySet<string>
 }
 
-type Entry = { threadId: string; sessionId?: string; guest?: true; item: ThreadItem }
+type Entry = { threadId: string; sessionId?: string; guest?: true; /** One of `saidItems`. */ said?: true; item: ThreadItem }
 type Follower = Entry & { item: ThreadItem & { on: Extract<ItemHolder, { kind: 'session' }> } }
 
 const older = (a: Entry, b: Entry): number => a.item.createdAt - b.item.createdAt || a.threadId.localeCompare(b.threadId)
@@ -118,7 +120,9 @@ export function projectBoard({ threads, sessions, said = [], decisions = [], sno
   const entries: Entry[] = [
     ...threads.flatMap(({ threadId, items }) => openItems(items).map(item => ({ threadId, sessionId: liveIn.get(threadId)?.sessionId, item }))),
     ...sessions.flatMap(({ guest, threadId, sessionId, guestItems }) => guest ? openItems(guestItems).map(item => ({ threadId, sessionId, guest, item })) : []),
+    ...running.flatMap(({ guest, threadId, sessionId, saidItems = [] }) => guest ? [] : saidItems.map(item => ({ threadId, sessionId, said: true as const, item }))),
   ]
+  const saidEntry = new Map(entries.flatMap((e): [string, Entry][] => e.said && e.item.on.kind === 'operator' ? [[e.item.on.askId, e]] : []))
   const { sameAs, topOf } = rollup(entries, sessions)
   const placed = (threadId: string, sessionId: string | undefined, own?: Entry): Pick<AskBase, 'threadId' | 'sessionId' | 'guest' | 'under'> => {
     const top = sessionId && guests.has(sessionId) ? undefined : topOf(threadId, own)
@@ -133,11 +137,11 @@ export function projectBoard({ threads, sessions, said = [], decisions = [], sno
   const allAsks = oncePerPr([
     ...entries.flatMap((e): ProjectedAsk[] => {
       const { key, normKey, rev, text, on } = e.item
-      if (on.kind !== 'operator') return []
+      if (on.kind !== 'operator' || e.said) return []
       const base = { kind: 'item' as const, key, normKey, rev, text: text || key, askId: on.askId, askedAt: on.askedAt, ...placed(e.threadId, e.sessionId, e), ...(on.contextMsgId && { contextMsgId: on.contextMsgId }), ...(on.contextMsgUrl && { contextMsgUrl: on.contextMsgUrl }), canSnooze: true }
       return [on.ask === 'merge' ? { ...base, ask: on.ask, prUrl: on.prUrl, ...(on.askedSha && { askedSha: on.askedSha }), pushedSince: isPushedSince(e.item), canDone: false } : { ...base, ask: on.ask, canDone: on.ask === 'do' && !isCarded(e, key) }]
     }),
-    ...said.map((s): ProjectedAsk => ({ ...s, kind: 'said', ...placed(s.threadId, s.sessionId), canDone: s.canDone && !isCarded(s, s.key), canSnooze: true })),
+    ...said.map((s): ProjectedAsk => ({ ...s, kind: 'said', ...placed(s.threadId, s.sessionId, saidEntry.get(s.askId)), canDone: s.canDone && !isCarded(s, s.key), canSnooze: true })),
     ...decisions.map((d): ProjectedAsk => {
       const normKey = d.case && normalizeItemKey(d.case)
       const about = entries.find(e => !e.guest && e.threadId === d.threadId && e.item.normKey === normKey)
@@ -148,8 +152,10 @@ export function projectBoard({ threads, sessions, said = [], decisions = [], sno
 
   const asked = new Set(allAsks.map(a => a.askId)), childOf = new Map([...sameAs].map(([child, parent]) => [parent, child]))
   const groups: Pick<ProjectedBoard, 'onYou' | 'onMe' | 'onOthers' | 'notStarted'> = { onYou: [], onMe: [], onOthers: [], notStarted: [] }
+  /** Whether an item above draws this one; one of `saidItems` draws only itself. */
+  const drawnAbove = (e: Entry): boolean => { const up = sameAs.get(e); return !!up && (!up.said || drawnAbove(up)) }
   for (const e of entries) {
-    if (sameAs.has(e)) continue
+    if (e.said || drawnAbove(e)) continue
     let said = e, via = e.item.on
     for (let down = childOf.get(e); down; down = childOf.get(down)) {
       const to = down.item.on.kind === 'session' ? down.item.on : undefined

@@ -103,13 +103,13 @@ export function codexNoDaemonRefusal(program: ResolvedEngineProgram): { readonly
   return result
 }
 
-function registerCodexConfig(homeDir: string, sessionId: string, tmuxName: string, plan: boolean): void {
+function registerCodexConfig(homeDir: string, sessionId: string, tmuxName: string, plan: boolean, itemsApi = false): void {
   if (process.env.NODE_ENV === 'test') throw new Error('refusing to run a real `codex mcp add` under bun test — give the adapter a fake config registrar')
   try {
     execFileSync('bash', ['-c', [
       `mkdir -p ${shq(homeDir)}`,
       `ln -sf ${shq(join(codexRoot(), 'auth.json'))} ${shq(homeDir)}/auth.json`,
-      `{ CODEX_HOME=${shq(homeDir)} ${shq(engineCommand('codex')!)} mcp remove hydra 2>/dev/null; CODEX_HOME=${shq(homeDir)} ${shq(engineCommand('codex')!)} mcp add hydra --env DAEMON_SOCK=${shq(SOCK_PATH)} --env HYDRA_SESSION_ID=${shq(sessionId)}${decisionsEnabled() ? ' --env HYDRA_DECISIONS=1' : ''}${plan ? ' --env HYDRA_PLAN=1' : ''} -- bun ${shq(CODEX_MCP_SERVER)}; }`,
+      `{ CODEX_HOME=${shq(homeDir)} ${shq(engineCommand('codex')!)} mcp remove hydra 2>/dev/null; CODEX_HOME=${shq(homeDir)} ${shq(engineCommand('codex')!)} mcp add hydra --env DAEMON_SOCK=${shq(SOCK_PATH)} --env HYDRA_SESSION_ID=${shq(sessionId)}${decisionsEnabled() ? ' --env HYDRA_DECISIONS=1' : ''}${plan ? ' --env HYDRA_PLAN=1' : ''}${itemsApi ? ' --env HYDRA_V5_API=1' : ''} -- bun ${shq(CODEX_MCP_SERVER)}; }`,
     ].join(' && ')], { stdio: 'pipe', env: codexSpawnEnv(), timeout: 15_000, killSignal: 'SIGKILL' })
   } catch (err) {
     process.stderr.write((err as { code?: string }).code === 'ETIMEDOUT'
@@ -280,7 +280,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     }
     const homeDir = codexHomeDir(codexHomeName)
 
-    this.installer.install(homeDir, sessionId, tmuxName, drawsPlan(input))
+    this.installer.install(homeDir, sessionId, tmuxName, drawsPlan(input), input.itemsApi)
     mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
     rmSync(codexStateFile(sessionId), { force: true })   // a relaunch of this session id starts with no word from codex
     mkdirSync(SPAWN_LOGS_DIR, { recursive: true, mode: 0o700 })
@@ -306,6 +306,7 @@ export class CodexEngineAdapter implements EngineAdapter {
       `export HYDRA_SESSION_NAME=${shq(tmuxName)}`,
       ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []),
       ...(drawsPlan(input) ? ['export HYDRA_PLAN=1'] : []),
+      ...(input.itemsApi ? ['export HYDRA_V5_API=1'] : []),
       `export HYDRA_THREAD_ID=${shq(input.threadId ?? '')}`,
       `export HYDRA_SESSION_TYPE=${shq(input.sessionType ?? '')}`,
       `export DAEMON_SOCK=${shq(SOCK_PATH)}`,

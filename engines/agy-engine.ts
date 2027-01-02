@@ -151,7 +151,7 @@ export class AgyEngine implements EngineAdapter {
     const args = [agy, ...modelFlags(model, apiKeyMode), `--settings ${shq(agySettings(input.cwd, apiKeyMode))}`, '--dangerously-skip-permissions', ...(conversation ? [`--conversation ${shq(conversation)}`] : []), `-i ${promptFile.ref}`]
     const inner = [
       `cd ${shq(input.cwd)}`,
-      `export HYDRA_SESSION_ID=${shq(sessionId)}`, `export HYDRA_SESSION_NAME=${shq(tmuxName)}`, ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []), ...(drawsPlan(input) ? ['export HYDRA_PLAN=1'] : []),
+      `export HYDRA_SESSION_ID=${shq(sessionId)}`, `export HYDRA_SESSION_NAME=${shq(tmuxName)}`, ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []), ...(drawsPlan(input) ? ['export HYDRA_PLAN=1'] : []), ...(input.itemsApi ? ['export HYDRA_V5_API=1'] : []),
       `export HYDRA_THREAD_ID=${shq(input.threadId ?? '')}`, `export HYDRA_SESSION_TYPE=${shq(input.sessionType ?? '')}`,
       `export DAEMON_SOCK=${shq(SOCK_PATH)}`, `export CHAT_PLATFORM=${shq(PLATFORM)}`, `export HYDRA_AGY_STATE=${shq(agyStateFile(sessionId))}`,
       ...(apiKeyMode ? [`GEMINI_API_KEY=$(cat ${shq(AGY_API_KEY_FILE)}) && export GEMINI_API_KEY`] : []),

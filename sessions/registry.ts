@@ -81,7 +81,7 @@ export type SessionInfo = ReplyMarks & {
   respawnCount?: number
   resumeCount?: number; idUntold?: true; stateUntold?: true; holdsToldConvId?: string  // idUntold/stateUntold/holdsToldConvId: silent relaunch id, and whether this conversation was told the thread's holds, waits and items (bridge-transport deliverToAdapter)
   threadUrl?: string
-  lastReplyId?: string; now?: string; nowSeen?: number; itemsSaidAt?: number; guestItems?: ThreadItem[]  // now/nowSeen: what it says it is doing, and when those words were first said (ms); itemsSaidAt: when it last sent changes of its items; guestItems: a thread_guest's own items (sessions/items.ts writes all four)
+  lastReplyId?: string; itemsApi?: true; now?: string; nowSeen?: number; itemsSaidAt?: number; guestItems?: ThreadItem[]  // itemsApi: launched with the tools that take now and items (sessions/tool-surface.ts usesV5ItemsApi); now/nowSeen: what it says it is doing, and when those words were first said (ms); itemsSaidAt: when it last sent changes of its items; guestItems: a thread_guest's own items (sessions/items.ts writes all four)
   progress?: SessionProgress  // the latest `progress` it set, on a posted reply or with set_progress (app/progress.ts), shown on the Home tab
   lastWorkAt?: number  // when a message from a person or another session last reached this session (sessions/message-tally.ts); excludes hydra notices
   autoHandoff?: AutoHandoffMarks  // per-climb markers for converge nudge and automatic handoffs (app/auto-handoff.ts)

@@ -60,7 +60,7 @@ function askMinter(): () => string {
 }
 
 /** The live session `name` means to `info`: itself, or one under its authority. A guest is nobody's to follow: it has no thread. */
-function resolveChild(info: SessionInfo, name: string): { threadId: string; name: string } | undefined {
+export function resolveChild(info: SessionInfo, name: string): { threadId: string; name: string } | undefined {
   const word = name.toLowerCase()
   if (word === info.tmuxName.toLowerCase()) return { threadId: info.threadId, name: info.tmuxName }
   const child = [...registry.values()].find(s => s.tmuxName.toLowerCase() === word && occupancy(s) !== 'dead' && s.sessionType !== 'thread_guest' && isAboveThread(info, s.threadId))

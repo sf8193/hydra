@@ -229,7 +229,7 @@ export function checkSkipRules(
   const text = extractGatedText(tool, args)
   const trimmed = text.trim()
   if (!trimmed) {
-    if (tool === 'reply' && args.progress !== undefined && args.progress !== null) {
+    if (tool === 'reply' && ((args.progress ?? args.now) != null || (Array.isArray(args.items) && args.items.length > 0))) {
       return { skip: true, rule: 'progress_only' }
     }
     return { skip: true, rule: 'empty_text' }

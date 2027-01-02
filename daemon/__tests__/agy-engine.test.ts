@@ -48,6 +48,11 @@ test('the launch asks for the checklist only where hydra draws the chats', async
   try { expect(await launchCommand('hi')).toContain('export HYDRA_PLAN=1') } finally { delete discord.drawsChats }
 })
 
+// Guards: agy's tool server listing the other API than its session is on.
+test('the launch names the items API only where the session is on it', async () => {
+  expect([(await launchCommand('hi')).includes('HYDRA_V5_API'), (await launchCommand('hi', { itemsApi: true })).includes('export HYDRA_V5_API=1')]).toEqual([false, true])
+})
+
 test('launch runs agy on the model, trusting only its folder, approving tools, with the prompt by file and the hydra tools registered', async () => {
   const cmd = await launchCommand('say hi')
   expect(cmd).toContain("--model 'gemini-4-neon-high'")
