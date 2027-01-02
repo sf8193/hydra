@@ -24,7 +24,7 @@ export function boardNow(include: (sessionId: string) => boolean = () => true, l
   const ownerOf = (t: ThreadMetadata): string => registry.getByThread(t.threadId) ?? t.sessionHistory.at(-1)?.sessionId ?? ''
   const threads = [...threadRegistry.values()].filter(t => t.items?.some(isOpen) && include(ownerOf(t)))
   // Nothing to place: no session is asked whether it runs.
-  if (!threads.length && ![...registry.values()].some(s => s.guestItems?.some(isOpen))) return projectBoard({ threads, sessions: [], now: nowMs() })
+  if (!threads.length && ![...registry.values()].some(s => include(s.sessionId) && s.guestItems?.some(isOpen))) return projectBoard({ threads, sessions: [], now: nowMs() })
   // All of them: the chain of parents goes through sessions that left nothing.
   const ended = [...threadRegistry.values()].flatMap(({ threadId, sessionHistory }) => sessionHistory.filter(h => !registry.get(h.sessionId))
     .map((h): BoardMember => ({ sessionId: h.sessionId, threadId, name: h.tmuxName, ...(h.parentId && { parentId: h.parentId }), live: false })))

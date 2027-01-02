@@ -111,6 +111,22 @@ test('two asks for one PR are one: the followed child\'s, else the oldest', () =
   expect(board({ kid: [item('PR', merge(5))], pm: [item('Mine', merge(1))] }, people).allAsks.map(a => a.threadId)).toEqual(['t-pm'])
 })
 
+// Guards: a parent's item gone from every group because its child's ask lost to another one for the same PR.
+test('of two asks for one PR under items above, the one an item above says is kept; an item whose child\'s ask lost stays, on the child', () => {
+  const people = [member('pm'), member('kid', 'pm'), member('kid2', 'pm')]
+  const own = board({ pm: [item('API', on('kid'))], kid: [item('OLD', merge(1)), item('API', merge(5))] }, people)
+  expect([drawn(own), own.allAsks.map(a => a.askedAt)]).toEqual([{ onYou: ['pm API'], onMe: [], onOthers: [], notStarted: [] }, [5]])
+  const two = board({ pm: [item('API', on('kid')), item('UI', on('kid2'))], kid: [item('API', merge(5))], kid2: [item('PR2', merge(2))] }, people)
+  expect([drawn(two), two.allAsks.map(a => a.askedAt)]).toEqual([{ onYou: ['pm API'], onMe: ['pm UI'], onOthers: [], notStarted: [] }, [5]])
+  // Said by an item that is itself under one of another key.
+  const deep = board({ top: [item('Top', on('pm'))], pm: [item('API', on('kid'))], kid: [item('OLD', merge(1)), item('API', merge(5))] }, [member('top'), member('pm', 'top'), member('kid', 'pm')])
+  expect([drawn(deep).onYou, deep.allAsks.map(a => a.askedAt)]).toEqual([['pm API'], [5]])
+  // Both said above: the older asks, and the other item stays as its parent wrote it, on whoever has the step.
+  const both = board({ pm: [item('API', on('mid')), item('UI', on('kid2'))], mid: [item('API', on('kid'))], kid: [item('API', merge(5), { text: 'Merge it' })], kid2: [item('UI', merge(2))] }, [member('pm'), member('mid', 'pm'), member('kid', 'mid'), member('kid2', 'pm')])
+  expect([drawn(both), both.allAsks.map(a => a.askedAt)]).toEqual([{ onYou: ['pm UI'], onMe: ['pm API'], onOthers: [], notStarted: [] }, [2]])
+  expect(both.onMe[0]).toMatchObject({ text: 'API text', on: on('kid'), childChip: { name: 'kid', threadId: 't-kid' } })
+})
+
 // Guards: a guest's ask missing, taken for its host's, or hung under the host's parent.
 test('a guest asks as its host does, in its own name', () => {
   const guestItems = [item('Key', ask('do'), { text: 'Paste' })]

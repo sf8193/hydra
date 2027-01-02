@@ -75,7 +75,7 @@ const lastWorkAt = (info: SessionInfo): number => Math.max(info.lastWorkAt ?? 0,
  * Whether this session's own progress says its work is complete: every phase track is `complete`, `needs_you` is empty,
  * it owes no parent report, and no message from a person or another session has reached it since that progress was set
  * (new work counts even when the session only replies with `progress: null`; hydra's own notices do not).
- * One that speaks by items is complete when it does nothing now and every open item is complete and not the operator's, or, with none open, when the last to end was its own done or complete.
+ * One that speaks by items is complete when it does nothing now and every open item is complete and not the operator's, or, with none open, when the last to end (each of them, at one ms) was its own done or complete.
  */
 export function isSessionComplete(info: SessionInfo): boolean {
   if (info.reportOwedSince !== undefined) return false
@@ -83,8 +83,8 @@ export function isSessionComplete(info: SessionInfo): boolean {
     if (info.now !== undefined || progressAsks(info) || lastWorkAt(info) > (info.itemsSaidAt ?? 0)) return false
     const items = sessionItemsOf(info), open = openItems(items)
     if (open.length) return open.every(i => i.on.kind !== 'operator' && isCompletePhase(i.phase))
-    const last = items.toSorted((a, b) => b.updatedAt - a.updatedAt)[0]
-    return !!last && (isCompletePhase(last.phase) || (last.life.state === 'closed' && last.life.how === 'done'))
+    const lastAt = Math.max(...items.map(i => i.updatedAt))
+    return items.filter(i => i.updatedAt === lastAt).every(i => isCompletePhase(i.phase) || (i.life.state === 'closed' && i.life.how === 'done'))
   }
   const p = info.progress
   return !!p && isCompletePhase(p.phase) && p.needsYou.length === 0 && lastWorkAt(info) <= p.at

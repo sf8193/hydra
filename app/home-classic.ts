@@ -12,9 +12,9 @@ import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-wa
 import { sessionLiveAsync } from '../sessions/session-activity.js'
 import { withOneReadPerEngine } from '../sessions/engine-instances.js'
 import { homeRecoverable } from '../infra/home-status.js'
-import { openItems } from '../shared/home-board.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
-import { boardNow, saidOf, speaksItems } from './thread-board.js'
+import { boardNow, heldLive, saidOf, speaksItems } from './thread-board.js'
+import { itemsListed, lendersOf } from './turn.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
@@ -82,9 +82,10 @@ const liveSessions = (): SessionInfo[] =>
   [...registry.values()].sort((a, b) => b.lastActive - a.lastActive).filter(s => occupied(occupancy(s)))
 
 async function rowsOf(live: SessionInfo[], limit: number, probe: Probe): Promise<{ rows: Row[]; more: number }> {
-  const now = nowMs(), items = boardNow()
+  const now = nowMs()
   const shown = live.slice(0, limit)
   const statuses = await Promise.all(withOneReadPerEngine(() => shown.map(probe)))
+  const items = boardNow(), lenders = lendersOf([...registry.values()].filter(heldLive()), [], now)
   const rows = shown.map((s, i): Row => {
     const rawDesc = s.description || s.topic || s.tmuxName, said = speaksItems(s) ? saidOf(s, items) : undefined
     const parentInfo = s.parentId ? registry.get(s.parentId) : undefined
@@ -99,7 +100,7 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe): Promise
       watches: getWatchesBySession(s.sessionId),
       contextLinks: s.contextLinks ?? [],
       artifacts: s.artifacts ?? [],
-      ...(said ? { progress: said, asks: openItems(said.overview).filter(i => i.holder === 'you').map(i => i.move) } : { progress: s.progress }),
+      ...(said ? { progress: said, asks: itemsListed(s, lenders, new Map(), items).items?.filter(i => i.holder === 'you').map(i => i.move) ?? [] } : { progress: s.progress }),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
     }

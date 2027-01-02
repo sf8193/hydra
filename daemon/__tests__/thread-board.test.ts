@@ -9,7 +9,8 @@ import { _closeFeedWindowsForTesting, _resetFeedsForTesting, bindFeeds } from '.
 import { __test as classic } from '../../app/home-classic.js'
 import { _unbindItemClosersForTesting, bindItemClosers } from '../../app/item-closers.js'
 import { _unbindProgressLogForTesting, bindProgressLog } from '../../app/progress-log.js'
-import { moveKept, recordHome } from '../../app/thread-kept.js'
+import { moveKept, recordHome, unlinkRehomed } from '../../app/thread-kept.js'
+import { boardNow } from '../../app/thread-board.js'
 import { itemsListed, lendersOf, liveNamesOf, turnOf } from '../../app/turn.js'
 import { decisionsFrom } from '../../app/web-decisions.js'
 import { changesSince, fleetNow } from '../../app/web-fleet.js'
@@ -101,6 +102,13 @@ test('the boards read from memory ask no session whether it runs', async () => {
   expect([await homeHoldersFor('', true), needsHeld(NOW).map(n => n.text), itemsListed(s, [], new Map()).items!.length, asked]).toEqual([['you'], ['Resend it?'], 1, 0])
 })
 
+// Guards: a board of one session's tree asking tmux about every session, for a guest it does not draw.
+test('a guest outside a board\'s sessions has no session asked whether it runs', () => {
+  session('a'); say(session('critic', { sessionType: 'thread_guest', threadId: 't-a' }), null, question)
+  const asked: string[] = [], of = (who: string) => boardNow(id => id === who, s => { asked.push(s.tmuxName); return true }).onYou.length
+  expect([of('s-a'), asked.length, of('s-critic'), asked.length]).toEqual([0, 0, 1, 2])
+})
+
 // Guards: an item following a child that still speaks by `progress` going blank, or losing the ask that child states.
 test('an item follows a child that speaks by `progress` through its turn, and an ended child stays with a note', async () => {
   const pm = session('pm'), kid = session('kid', { parentId: 's-pm', progress: { inFlight: 'x', next: 'Approve the refund', needsYou: [], holder: 'you', at: NOW } })
@@ -155,6 +163,17 @@ test('the classic tab lists what it is doing and what it asks, with no empty fie
   const s = session('a'); say(s, 'coding', question)
   const { rows } = await classic!.rowsOf([s], 5, async () => ({ status: 'idle', actionable: false, oauthUrl: null }))
   expect(classic!.buildBoard(rows, 0, []).sessions[0]!.progress!.fields).toEqual([{ label: 'In flight', text: 'coding' }, { label: 'Needs you', text: 'Resend it?' }])
+})
+
+// Guards: the Slack tab leaving out what a child that speaks by `progress` asks through the parent's item, or lending an ended one's turn.
+test('the classic tab lists on a parent what the child its item follows asks', async () => {
+  const pm = session('pm', { progress: { inFlight: '', next: '', needsYou: [], at: 1, overview: { at: 1, items: [{ key: 'Old', move: 'x', builder: 'kid', seen: 1 }] } } })
+  const kid = session('kid', { parentId: 's-pm', progress: { inFlight: 'x', next: 'Approve the refund', needsYou: [], holder: 'you', at: NOW } })
+  say(pm, null, { key: 'Refund', on: 'kid', text: 'the refund' })
+  const fields = async () => { const { rows } = await classic!.rowsOf([pm], 5, async () => ({ status: 'idle', actionable: false, oauthUrl: null })); return classic!.buildBoard(rows, 0, []).sessions[0]!.progress!.fields }
+  expect(await fields()).toEqual([{ label: 'Needs you', text: 'Approve the refund' }])
+  kid.deadAt = NOW; threadRegistry.get('t-kid')!.sessionHistory[0]!.endedAt = NOW
+  expect(await fields()).toEqual([])
 })
 
 // Guards: list_sessions and `hydra list` without what a session now says, or an old one's answer changed.
@@ -258,6 +277,64 @@ test('a feed posts what changed in the items, and nothing for what a kill withdr
   } finally { send.mockRestore() }
 })
 
+// Guards: work done in a feed's window never told, or told as it was before, because its item had left the thread earlier in that window.
+test('an item that left and came back in one window is told as it last was', async () => {
+  const sent: string[] = [], send = spyOn(gateway, 'send').mockImplementation((async (_: string, t: string) => { sent.push(t); return { id: 'm' } }) as never)
+  _setHydraConfigForTesting({ ...EMPTY_CONFIG, feeds: { f: { id: 'f', place: { kind: 'channel', channel: '200000000000000001' }, scope: 'all', style: { kind: 'changes' } } } } as never)
+  bindFeeds()
+  const posted = async () => { sent.length = 0; await _closeFeedWindowsForTesting(); return sent.flatMap(t => t.split('\n')).filter(l => l.includes('A-1')) }
+  const one = { key: 'A-1', on: 'me', text: 'fix v1' }, done = { key: 'A-1', on: 'done' }
+  try {
+    let s = session('a'); session('b')
+    const fresh = async () => { s = session('a'); say(s, null, one); await posted() }
+    await fresh(); withdrawItems(s, NOW); say(s, null, one); say(s, null, done)
+    expect(await posted()).toEqual([expect.stringContaining('removed')])
+    await fresh(); withdrawItems(s, NOW); say(s, null, { ...one, text: 'fix v2' }); withdrawItems(s, NOW)
+    expect(await posted()).toEqual([expect.stringContaining('fix v2')])
+    // Said again with `progress`: one line, its new holder.
+    await fresh(); withdrawItems(s, NOW); s.progress = { inFlight: '', next: '', needsYou: [], at: NOW + 1, overview: { at: NOW + 1, items: [{ key: 'A-1', move: 'fix v1', holder: 'you', seen: NOW + 1 }] } }
+    expect(await posted()).toEqual([expect.stringContaining('On me → On you')])
+    // Done by the next session of the thread.
+    await fresh(); withdrawItems(s, NOW); const next = session('a2', { threadId: 't-a' })
+    say(next, null, one); say(next, null, done)
+    expect(await posted()).toEqual([expect.stringContaining('removed')])
+    // By that session too, done and moved on, or left again with other words.
+    await fresh(); withdrawItems(s, NOW); const mover = session('a3', { threadId: 't-a' })
+    say(mover, null, one); say(mover, null, done, { key: 'B-2', on: 'me', text: 'other' }); moveKept('t-a', 't-b', 'a')
+    expect(await posted()).toEqual([expect.stringContaining('removed')])
+    await fresh(); withdrawItems(s, NOW); const later = session('a4', { threadId: 't-a' })
+    say(later, null, { ...one, text: 'fix v2' }); withdrawItems(later, NOW)
+    expect(await posted()).toEqual([expect.stringMatching(/fix v1.*→.*fix v2/), expect.stringMatching(/new.*fix v2/)])
+    // It left this thread alone: a guest's list and another thread's had none of it.
+    await fresh(); const other = { key: 'B-3', on: 'me', text: 'other' }
+    say(session('g', { sessionType: 'thread_guest', threadId: 't-a' }), null, other); say(session('c'), null, other); withdrawItems(s, NOW)
+    expect(await posted()).toEqual([])
+    // A guest's own item left its list, and no other guest's.
+    const guest = session('g2', { sessionType: 'thread_guest', threadId: 't-a' }); say(guest, null, one); await posted()
+    say(registry.get('s-g')!, null, { ...other, text: 'more' }); withdrawItems(guest, NOW)
+    expect(await posted()).toEqual([])
+    // Moved once nobody is in the thread any more.
+    await fresh(); say(s, 'x'); registry.delete(s.sessionId); registry.deleteThread('t-a'); moveKept('t-a', 't-b', 'a')
+    expect((await posted()).filter(l => l.includes('removed'))).toEqual([])
+    // Done, and then the thread's work moved, which leaves no record of it there.
+    await fresh(); withdrawItems(s, NOW); say(s, null, one); say(s, null, done, { key: 'B-1', on: 'me', text: 'other' }); moveKept('t-a', 't-b', 'a')
+    expect(threadRegistry.get('t-a')!.items).toBeUndefined()
+    expect(await posted()).toEqual([expect.stringContaining('removed')])
+  } finally { send.mockRestore() }
+})
+
+// Guards: a session complete or not by the order its items are kept in, when two ended at one ms.
+test('of items that ended at one ms, each must be its own done for the session to be complete', () => {
+  const s = session('a'), both = () => { const t = threadRegistry.get('t-a')!, was = isSessionComplete(s); t.items!.reverse(); return [was, isSessionComplete(s)] }
+  say(s, null, { key: 'A', on: 'me' }, { key: 'PR', on: 'you', ask: 'merge', url: PR })
+  closeItemsByPr(PR, 'merged', NOW); say(s, null, { key: 'A', on: 'done' })
+  expect(both()).toEqual([false, false])
+  setSystemTime(NOW + 1); say(s, null, { key: 'B', on: 'me' }, { key: 'C', on: 'me' }); say(s, null, { key: 'B', on: 'done' }, { key: 'C', on: 'done' })
+  expect(both()).toEqual([true, true])
+  setSystemTime(NOW + 2); say(s, null, { key: 'PR2', on: 'you', ask: 'merge', url: `${PR}0`, phase: 'complete' }); closeItemsByPr(`${PR}0`, 'merged', NOW + 2)
+  expect(both()).toEqual([true, true])
+})
+
 // Guards (G8.1): a letter asked of a session that is done, or a finished-looking one ended with work or an ask open.
 test('a session that speaks by items is complete only with nothing now, nothing open but complete, and no newer message', () => {
   const s = session('a')
@@ -354,6 +431,17 @@ test('what follows a thread follows its work to the next one, and becomes that t
   moveKept('t-kid', 't-next', 'x')
   expect(threadRegistry.get('t-pm')!.items![0]).toMatchObject({ on: { kind: 'session', threadId: 't-next' }, rev: 1 })
   expect(threadRegistry.get('t-next')!.items![0]!.on).toEqual({ kind: 'me' })
+})
+
+// Guards: every deleted thread rewriting threads.json.
+test('only a thread that took another over is written when it lets go of it', () => {
+  session('a'); const persist = spyOn(threadRegistry, 'persist').mockImplementation(() => {})
+  try {
+    unlinkRehomed('t-a'); unlinkRehomed('t-none')
+    expect(persist).not.toHaveBeenCalled()
+    threadRegistry.get('t-a')!.formerThreadIds = ['x']; unlinkRehomed('t-a')
+    expect([threadRegistry.get('t-a')!.formerThreadIds, persist.mock.calls.length]).toEqual([undefined, 1])
+  } finally { persist.mockRestore() }
 })
 
 // Guards: with decisions off, a deleted thread still answering for the one it took over.

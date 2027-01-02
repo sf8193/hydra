@@ -100,10 +100,10 @@ function rollup(entries: readonly Entry[], sessions: readonly BoardMember[]) {
   return { sameAs, topOf }
 }
 
-/** One PR is asked to be merged once: the ask an item above follows, else the oldest. */
-function oncePerPr(asks: readonly ProjectedAsk[]): ProjectedAsk[] {
-  const first = new Map<string, ProjectedAsk>()
-  for (const a of [...asks].sort((a, b) => Number(!!b.under) - Number(!!a.under))) if (a.kind === 'item' && a.ask === 'merge' && !first.has(a.prUrl)) first.set(a.prUrl, a)
+/** One PR is asked to be merged once: the ask an item above says as its own (`saidAbove`, ask ids), else one under an item above, else the oldest. */
+function oncePerPr(asks: readonly ProjectedAsk[], saidAbove: ReadonlySet<string>): ProjectedAsk[] {
+  const first = new Map<string, ProjectedAsk>(), rank = (a: ProjectedAsk): number => saidAbove.has(a.askId) ? 2 : a.under ? 1 : 0
+  for (const a of [...asks].sort((a, b) => rank(b) - rank(a))) if (a.kind === 'item' && a.ask === 'merge' && !first.has(a.prUrl)) first.set(a.prUrl, a)
   return asks.filter(a => a.kind !== 'item' || a.ask !== 'merge' || first.get(a.prUrl) === a)
 }
 
@@ -121,6 +121,7 @@ export function projectBoard({ threads, sessions, decisions = [], snoozedUntil =
     return { threadId, ...(sessionId && { sessionId }), ...(top && top !== own && { under: { threadId: top.threadId, normKey: top.item.normKey } }) }
   }
 
+  const saidAbove = new Set([...sameAs.keys()].flatMap(({ item: { on } }) => on.kind === 'operator' ? [on.askId] : []))
   const allAsks = oncePerPr([
     ...entries.flatMap((e): ProjectedAsk[] => {
       const { key, normKey, rev, text, on } = e.item
@@ -134,7 +135,7 @@ export function projectBoard({ threads, sessions, decisions = [], snoozedUntil =
       return { kind: 'choice', askId: d.id, rev: 1, text: d.question, askedAt: d.askedAt, ...placed(d.threadId, d.sessionId, about), ...(d.case && { key: d.case, normKey }), ...(d.url && { url: d.url }), canDone: false, canSnooze: true }
     }),
     ...sessions.flatMap(({ sessionId, threadId, trouble: t }): ProjectedAsk[] => t ? [{ kind: 'trouble', troubleKind: t.kind, askId: `tr:${sessionId}:${t.kind}`, rev: t.since, text: t.text, askedAt: t.since, ...placed(threadId, sessionId), canDone: t.kind === 'attention', canSnooze: false }] : []),
-  ].sort((a, b) => a.askedAt - b.askedAt || a.askId.localeCompare(b.askId)))
+  ].sort((a, b) => a.askedAt - b.askedAt || a.askId.localeCompare(b.askId)), saidAbove)
 
   const asked = new Set(allAsks.map(a => a.askId)), childOf = new Map([...sameAs].map(([child, parent]) => [parent, child]))
   const groups: Pick<ProjectedBoard, 'onYou' | 'onMe' | 'onOthers' | 'notStarted'> = { onYou: [], onMe: [], onOthers: [], notStarted: [] }
@@ -146,8 +147,11 @@ export function projectBoard({ threads, sessions, decisions = [], snoozedUntil =
       if (to?.threadId === e.threadId) break   // round a cycle, back to itself
       said = down; via = to ?? via
     }
-    const { on } = said.item, holder = on.kind === 'outside' ? byName.get(on.name.toLowerCase()) : undefined
-    if (on.kind === 'operator' && !asked.has(on.askId)) continue   // another ask for the same PR stands for it
+    // Another ask for the same PR stands for this one: an item that only follows it stays, on the child.
+    const unasked = said.item.on.kind === 'operator' && !asked.has(said.item.on.askId)
+    if (unasked && said === e) continue
+    if (unasked) said = e
+    const on = unasked ? via : said.item.on, holder = on.kind === 'outside' ? byName.get(on.name.toLowerCase()) : undefined
     const chip = holder ? { name: holder.name, threadId: holder.threadId } : via.kind === 'session' ? { name: liveIn.get(via.threadId)?.name ?? via.name, threadId: via.threadId } : undefined
     const url = linkOf(said.item) ?? linkOf(e.item), phase = said.item.phase ?? e.item.phase
     groups[on.kind === 'operator' ? 'onYou' : on.kind === 'queued' ? 'notStarted' : on.kind === 'outside' && !holder ? 'onOthers' : 'onMe'].push({

@@ -46,7 +46,9 @@ export function rehomeThread(from: string, to: string, sessionLabel: string): vo
 
 /** `to` was deleted before anything ran in it: the old id is asked for itself again. What had moved there ended with it, as with any deleted thread (app/destroy.ts). */
 export function unlinkRehomed(to: string): void {
-  delete threadRegistry.get(to)?.formerThreadIds
+  const thread = threadRegistry.get(to)
+  if (!thread?.formerThreadIds) return
+  delete thread.formerThreadIds
   threadRegistry.persist()
 }
 
