@@ -211,7 +211,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     const cards = data?.cards?.[to] ?? [], tapped = (inTurn ? answeredCards : tappedCards)(outbox.all)
     // The question screen leaves out what was put off, its card too: a letter must answer what is shown.
     const left = cards.filter(c => !tapped.has(c.id) && !(inTurn && answered(to, c)))
-    const now = left.filter(c => !board?.askedByCard(to, c.id).some(a => board.putOff(to, a)))
+    const now = left.filter(c => !board?.cardOff(to, c.id))
     // Elsewhere they show once nothing else is left, to be brought back.
     const open = inTurn || now.length ? now : left
     // No letter while a tap is on its way: a second press must not answer the next question.

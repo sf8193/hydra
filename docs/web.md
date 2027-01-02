@@ -119,6 +119,10 @@ A file a session names in a message, such as `web/chat.tsx:142`, is a link where
 
 Anyone who can open the app can read those files, a phone included.
 
+## Minimize a question
+
+A question that waits on you sits over the message box. To read the chat behind it, scroll up or press **Hide**: it goes down to one line. Press **Show** to open it again. It opens by itself when there is something new to decide or something is stuck; a plain reminder only adds to the count on the line.
+
 ## Groups
 
 `[groups.<id>]` in `hydra.toml` sorts the session list and Home into sections you can fold; see [`hydra.example.toml`](../hydra.example.toml) for the keys. A chat in no group is under **Other**. To move one, open its menu (or ⌘K) and pick a group; the sessions under it follow. With no groups and at most one Slack app, the list stays flat.

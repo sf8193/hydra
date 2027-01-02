@@ -197,6 +197,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         Object.assign(s, { holds: false, status: { ...s.status, state: 'working' }, progress: undefined })
         for (let i = asked.length; i--;) if (asked[i]!.session.sessionId === s.sessionId) asked.splice(i, 1)
         delete cards[`web-${s.sessionId}`]
+        if (s.sessionId === 'otter') mergeAsked = false
         emit({ type: 'board' })
         return Response.json({})
       }

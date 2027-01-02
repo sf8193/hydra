@@ -9,7 +9,9 @@
 .pk .cardnav{margin-left:-12px}
 /* Puts the card down to a line, and back. */
 .asked:has(>.hide){gap:4px}.cardnav:not(:last-child){margin-right:0}
-.app .hide{flex:none;height:44px;min-width:44px;margin:-10px -12px -10px 0;padding:0 12px;border-radius:var(--radius);color:var(--text-muted);font-size:calc(var(--text-size)*.867);text-align:center}.app .hide:hover{background:var(--surface-sunken);color:var(--text)}.app .min .hide{color:var(--link)}
+.app .hide{flex:none;height:44px;min-width:44px;margin:-10px -12px -10px 0;padding:0 12px;border-radius:var(--radius);color:var(--text-muted);font-size:calc(var(--text-size)*.867);text-align:center}.app .hide:hover{background:var(--surface-sunken);color:var(--text)}.app .min .hide{color:var(--link);border-radius:calc(var(--radius)*1.8)}
+/* Inside: the card clips what is drawn past its edge. */
+.app .hide:focus-visible{outline-offset:-4px}
 /* What else waits there, a line until opened. */
 .others{color:var(--text-muted);overflow-wrap:anywhere}.others summary{cursor:pointer;width:fit-content}.others summary:hover{color:var(--text)}
 .others ul{margin:4px 0 0;padding-left:18px}.others li+li{margin-top:4px}

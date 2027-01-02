@@ -65,6 +65,7 @@ export function boardOf(whole: BoardResponse) {
   }
   /** Whether Done clears all that waits there. */
   const canDoneIn = (thread: string): boolean => plainIn(thread) && needsIn(thread).every(w => !carried(w) && w.lines.every(doneClears))
+  const putOff = (thread: string, question: string): boolean => needsIn(thread).some(w => held(w).includes(question))
   const mergesIn = (thread: string): boolean => !!res.merges?.some(m => m.thread === thread)
   /** Whether the chat has a decision card or a merge to choose. */
   const callIn = (thread: string): boolean => !!res.cards?.[thread]?.length || mergesIn(thread)
@@ -127,7 +128,10 @@ export function boardOf(whole: BoardResponse) {
       const last = plainIn(thread) && w.lines.every(doneClears) ? 'last' : undefined
       return w.lines.every(l => same(l) || isCleared(whole, l)) ? last : line?.key ? { key: line.key } : 'ask'
     },
-    putOff: (thread: string, question: string): boolean => needsIn(thread).some(w => held(w).includes(question)),
+    putOff,
+    cardOff: (thread: string, id: string): boolean => askingFor(thread, id).some(n => putOff(thread, n.text)),
+    /** The merges asked there and not put off, by what names each (`need`). */
+    mergesDue: (thread: string): string[] => res.merges?.filter(m => m.thread === thread && !(m.ask && putOff(thread, m.ask))).map(m => m.need) ?? [],
     mutedIn: (thread: string): number | null | undefined => muted[thread],
     /** When something put off or muted next comes back. */
     wake: times.length ? Math.min(...times as number[]) : undefined,

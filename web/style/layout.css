@@ -86,7 +86,7 @@
 .else:empty{display:none}
 .else{display:flex;flex-wrap:wrap;gap:0 14px;align-items:center;padding:0 28px;min-height:34px}
 .pin{margin:0 28px 10px;padding:14px 16px;gap:10px}
-.pin .eyebrow{margin-bottom:4px}.pin .merge .acts{margin-top:8px}
+.pin .merge .acts{margin-top:8px}
 .pin>*{flex:none}
 .pin .acts{margin:0;padding:0}
 .pin{overflow-y:auto}
@@ -299,9 +299,11 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 :is(.pin.min,[data-keyboard] .pin:not(.full,:has(.later-at)))>div:first-child{flex:1}
 [data-keyboard] .pin:not(.min,.full,:has(.later-at)){padding-block:6px}
 [data-keyboard] .pin:not(.min,.full,:has(.later-at)) .asked{display:none}
+/* The button that opens it, back from what is hidden above. */
 [data-keyboard] .pin:not(.min,.full,:has(.later-at)) :is(.unfold,.acts:has(>.unfold)){display:block;margin-block:0}
 .pin.min{padding-block:0}
 .pin.min>div:first-child{display:flex;flex-direction:row-reverse;align-items:center;gap:12px}
 .pin.min :is(h2,.asked:only-child){flex:1}
 .pin.min :is(h2+h2,.cardnav button,.asked:not(:only-child)>.eyebrow){display:none}
-.pin.min :is(.cardnav,.hide,.eyebrow){margin-block:0}
+.pin.min :is(.cardnav,.hide){margin-block:0}
+.pin.min .asked{gap:10px}

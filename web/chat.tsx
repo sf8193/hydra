@@ -269,10 +269,10 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
   /** Whether the reader is at the end, as the log stands. */
   const here = (el: HTMLElement) => {
     // iOS stretches past either end: coming back from there is no scroll.
-    const at = Math.max(0, Math.min(el.scrollTop, el.scrollHeight - el.clientHeight)), resized = sizeOf(el) !== size.current
+    const at = Math.max(0, Math.min(el.scrollTop, el.scrollHeight - el.clientHeight)), now = sizeOf(el), resized = now !== size.current
     const up = !resized && peak.current - at >= AT_END_PX
     if (up || resized || at > peak.current) peak.current = at
-    size.current = sizeOf(el)
+    size.current = now
     top.current = el.scrollTop
     if (up) onScrollUp()
     mark(el, el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX)

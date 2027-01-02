@@ -31,16 +31,25 @@ const CALLED = { you: 'Needs your call', stuck: 'Stuck', later: 'Put off' }
 const calledAs = (mark: keyof typeof CALLED, call: boolean): string => mark === 'you' && !call ? 'Action needed' : CALLED[mark]
 export const Eyebrow = ({ mark, call }: { mark: keyof typeof CALLED; call: boolean }) => <span class="eyebrow">{calledAs(mark, call)}</span>
 
-/** On a phone each question folds to two lines; under a card only its context folds, to three (layout.css). New ones start folded: its caller keys it by the questions, and
- *  a card unfolds only itself. */
+/** On a phone each question folds to two lines; under a card only its context folds, to three (layout.css). New ones start folded. */
 export function Question({ deck, asks, call, stuck, later, fix, min, setMin, children }: { /** It is one line, until the operator opens it. */ min: boolean; setMin: (on: boolean) => void; /** A card or a merge here is for the operator to choose. */ call: boolean; /** Every question here is put off. */ later?: boolean; children?: ComponentChildren; /** The card to answer. */ deck: Deck | undefined; /** What waits, without what the cards ask. */ asks: string[]; stuck: boolean; /** Main's: every other session is restarted from Home, or by writing to it. */ fix: Fix | undefined }) {
-  const card = deck?.card.id ?? ''
-  /** The card it was unfolded on, so the next one starts folded. */
+  const showing = deck?.card.id ?? asks.join('\n')
+  /** The card, or the questions, it was unfolded on, so the next one starts folded. */
   const [fullOn, setFullOn] = useState<string>()
-  const full = !min && fullOn === card, setFull = (on: boolean) => setFullOn(on ? card : undefined)
+  const full = !min && fullOn === showing, setFull = (on: boolean) => setFullOn(on ? showing : undefined)
   /** Folding cut some words, so there is something to unfold. */
   const [long, setLong] = useState(false)
-  const box = useRef<HTMLElement>(null)
+  const box = useRef<HTMLElement>(null), toggle = useRef<HTMLButtonElement>(null)
+  // Read before its buttons are hidden: with them the focus would fall to the page.
+  const focused = !!box.current?.contains(document.activeElement)
+  /** When the minimized card was opened, by a tap or by what is new: its answers come up under the finger, so a tap meant for the line presses none. */
+  const shownAt = useRef(0)
+  useLayoutEffect(() => {
+    if (!min) return
+    setFullOn(undefined)
+    if (focused) toggle.current?.focus()
+    return () => { shownAt.current = nowMs() }
+  }, [min])
   useLayoutEffect(() => {
     if (full || min) return
     const measure = () => setLong([...box.current!.querySelectorAll('h2, p, .about')].some(h => h.scrollHeight > h.clientHeight + 1))
@@ -48,15 +57,13 @@ export function Question({ deck, asks, call, stuck, later, fix, min, setMin, chi
     const resized = new ResizeObserver(measure)
     resized.observe(box.current!)
     return () => resized.disconnect()
-  }, [full, min, card])
+  }, [full, min, showing])
   const mark = stuck ? 'stuck' : later ? 'later' : 'you'
   // With a phone's keyboard up this is one line: a tap on it puts the keyboard away and opens the whole. Its answers are hidden until then,
   // so the same tap cannot choose one.
   const keyboardUp = () => document.documentElement.hasAttribute('data-keyboard')
   const putAway = () => (document.activeElement as HTMLElement).blur()
-  /** When the minimized card was opened: its answers come up under the finger, so the second tap of a double one presses none. */
-  const shownAt = useRef(0)
-  const show = () => { if (keyboardUp()) putAway(); shownAt.current = nowMs(); setFull(false); setMin(false) }
+  const show = () => { if (keyboardUp()) putAway(); setMin(false) }
   const settle = (e: MouseEvent) => { if (nowMs() - shownAt.current < SETTLE_MS && (e.target as Element).closest('.btn, .cardnav, a')) { e.preventDefault(); e.stopPropagation() } }
   const openUp = (e: MouseEvent) => {
     // A button does its own thing: the click reaches here after it, when "Show less" has already folded the card.
@@ -69,7 +76,7 @@ export function Question({ deck, asks, call, stuck, later, fix, min, setMin, chi
   const unfold = <div class="acts"><button class="btn unfold" aria-expanded={full} onClick={() => { if (!full && keyboardUp()) putAway(); setFull(!full) }}>{full ? 'Show less' : deck ? 'Show more' : 'Read and answer'}</button></div>
   /** What else waits, which one line has no room to say. */
   const others = asks.length - (deck ? 0 : 1)
-  const hide = <>{min && others > 0 && <span class="sm mute">+{others}</span>}<button class="hide" aria-expanded={!min} onClick={min ? show : () => setMin(true)}>{min ? 'Show' : 'Hide'}</button></>
+  const hide = <>{min && others > 0 && <span class="sm mute">+{others}</span>}<button ref={toggle} class="hide" aria-label={min ? 'Show question' : 'Hide question'} aria-expanded={!min} onClick={min ? show : () => setMin(true)}>{min ? 'Show' : 'Hide'}</button></>
   return <section ref={box} class={`ask pin${min ? ' min' : ''}${long ? ' long' : ''}${full ? ' full' : ''}`} data-s={mark} aria-label={calledAs(mark, call)} onClickCapture={settle} onClick={openUp}>
     <div>{deck ? <Asked deck={deck} end={hide}><Eyebrow mark={mark} call={call} /></Asked> : <><div class="asked"><Eyebrow mark={mark} call={call} />{hide}</div>{asks.map(a => <h2>{a}</h2>)}</>}</div>
     {/* By the words it unfolds. */}
