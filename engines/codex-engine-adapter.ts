@@ -12,12 +12,8 @@ import { join } from 'path'
 import { nowMs } from '../shared/clock.js'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import type { SessionInfo, SessionRegistry } from '../sessions/registry.js'
-import type {
-  BlockingState, ContextUsage, DeliveryResult, EngineAdapter,
-  LaunchInput, LaunchResult, LogRecord, Notification,
-  RecoveryPlan, RecoverySource, ResumeContinuation, StopResult, Turn,
-} from './engine-adapter.js'
-import { type SessionLiveness } from '../shared/host-protocol.js'
+import { UnconfirmedStopError, type BlockingState, type ContextUsage, type DeliveryResult, type EngineAdapter, type LaunchInput, type LaunchResult, type LogRecord, type Notification, type RecoveryPlan, type RecoverySource, type ResumeContinuation, type StopResult, type Turn } from './engine-adapter.js'
+import { type SessionLiveness, type StopOutcome } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
 import { PLATFORM, SOCK_PATH, SPAWN_LOGS_DIR, drawsPlan } from '../infra/config.js'
@@ -36,6 +32,9 @@ import { codexContextUsageAtPath } from './codex-rollout.js'
 import { codexHookState, codexState, codexStateDir, codexStateFile, codexTurn } from './codex-session.js'
 import { PanePaster } from './tmux-paste.js'
 import { LOCAL_HOST } from '../shared/host-protocol.js'
+
+const uncertainStopReason = (tmuxName: string, outcome: Exclude<StopOutcome, 'stopped'>): string =>
+  outcome === 'unreachable' ? 'tmux not responding' : `tmux session ${tmuxName} is still running`
 
 /** Per-session CODEX_HOME directory under `codexRoot()`. */
 export function codexHomeDir(homeName: string): string {
@@ -227,16 +226,19 @@ export class CodexEngineAdapter implements EngineAdapter {
     }
   }
 
-  private async stopResumePane(input: LaunchInput, reason: string): Promise<string> {
+  private async stopAndThrow(input: LaunchInput, message: string): Promise<never> {
+    let reason: string | undefined
     try {
       const outcome = await hosts.of(input).stop(input.tmuxName)
-      if (outcome === 'stopped') return ''
-      process.stderr.write(`daemon: codex resume stop for ${input.tmuxName} returned ${outcome} (${reason})\n`)
-      return ` (stop returned ${outcome})`
+      if (outcome !== 'stopped') reason = uncertainStopReason(input.tmuxName, outcome)
     } catch (err) {
-      process.stderr.write(`daemon: codex resume stop for ${input.tmuxName} failed (${reason}): ${err}\n`)
-      return ` (stop failed: ${err})`
+      reason = String(err)
     }
+    if (reason !== undefined) {
+      process.stderr.write(`daemon: codex resume stop for ${input.tmuxName} unconfirmed (${message}): ${reason}\n`)
+      throw new UnconfirmedStopError(`${message} (stop unconfirmed: ${reason})`)
+    }
+    throw new Error(message)
   }
 
   /** Wait until a resumed Codex writes its first hook event for `expectedThreadId`, or fail if the pane exits, switches thread, or times out. */
@@ -246,8 +248,7 @@ export class CodexEngineAdapter implements EngineAdapter {
       const hook = codexHookState(input.sessionId)
       if (hook) {
         if (hook.threadId !== expectedThreadId) {
-          const stopNote = await this.stopResumePane(input, `opened thread ${hook.threadId} instead of ${expectedThreadId}`)
-          throw new Error(`codex resume for ${input.tmuxName} opened thread ${hook.threadId} instead of ${expectedThreadId}${stopNote}`)
+          await this.stopAndThrow(input, `codex resume for ${input.tmuxName} opened thread ${hook.threadId} instead of ${expectedThreadId}`)
         }
         return
       }
@@ -255,8 +256,7 @@ export class CodexEngineAdapter implements EngineAdapter {
         throw new Error(`codex resume for ${input.tmuxName} exited before reporting a session`)
       }
       if (nowMs() >= deadline) {
-        const stopNote = await this.stopResumePane(input, `timed out after ${Math.round(this.resumeStartMs / 1000)}s`)
-        throw new Error(`codex resume for ${input.tmuxName} did not report a session within ${Math.round(this.resumeStartMs / 1000)}s${stopNote}`)
+        await this.stopAndThrow(input, `codex resume for ${input.tmuxName} did not report a session within ${Math.round(this.resumeStartMs / 1000)}s`)
       }
       await Bun.sleep(this.pollMs)
     }
@@ -375,9 +375,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   isConnected(info: SessionInfo): boolean { return this.claude.liveness(info) === 'alive' }
   async stop(info: SessionInfo): Promise<StopResult> {
     const outcome = await hosts.of(info).stop(info.tmuxName)
-    return outcome === 'stopped' ? { status: 'stopped' }
-      : outcome === 'unreachable' ? { status: 'uncertain', reason: 'tmux not responding' }
-      : { status: 'uncertain', reason: `tmux session ${info.tmuxName} is still running` }
+    return outcome === 'stopped' ? { status: 'stopped' } : { status: 'uncertain', reason: uncertainStopReason(info.tmuxName, outcome) }
   }
   liveness(info: SessionInfo): SessionLiveness { return this.claude.liveness(info) }
   peek(info: SessionInfo, lines?: number): Promise<string> { return this.claude.peek(info, lines) }

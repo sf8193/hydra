@@ -393,11 +393,13 @@ describe('handleResumeIntercept — Codex', () => {
       const out1 = await reviveThread({
         thread: threadRegistry.get(THREAD)!,
         orphan: { info: orphan, reason: 'stale' },
+        backoffKey: `bk-det-${seq}`,
         beforeTearDown: async () => { beforeTearDownCalled = true; return undefined },
       })
       expect(out1.ok).toBe(false)
       if (!out1.ok) {
         expect(out1.refused).toBe(true)
+        expect(out1.backoff).toBeUndefined()
         expect(out1.tornDown).toBeUndefined()
         expect(out1.reason).toContain('does not support --no-daemon')
       }
@@ -419,6 +421,7 @@ describe('handleResumeIntercept — Codex', () => {
       expect(out2.ok).toBe(false)
       if (!out2.ok) {
         expect(out2.refused).toBeUndefined()
+        expect(out2.tornDown).toBeUndefined()
         expect(out2.backoff).toBeDefined()
         expect(out2.reason).toContain('exited 1')
       }
@@ -429,6 +432,28 @@ describe('handleResumeIntercept — Codex', () => {
       else process.env.HYDRA_CODEX_BIN = prevBin
       rmSync(dir, { recursive: true, force: true })
       rmSync(codexStateFile(orphan.sessionId), { force: true })
+      fake.restore()
+    }
+  })
+
+  test('UnconfirmedStopError halts cascade without falling through to tier 3 respawn', async () => {
+    const fake = withFakeTmux()
+    const dead = seedDead('codex', { codexHomeName: 'r16stop' })
+    const { UnconfirmedStopError } = await import('../../engines/engine-adapter.js')
+    const savedLaunch = engines.codex.launch
+    const attempted: Array<LaunchInput['continuation']> = []
+    engines.codex.launch = async (input: LaunchInput) => {
+      attempted.push(input.continuation)
+      throw new UnconfirmedStopError('codex resume timed out (stop unconfirmed: tmux session is still running)')
+    }
+    try {
+      const out = await reviveThread({ thread: threadRegistry.get(THREAD)!, dead })
+      expect(out.ok).toBe(false)
+      expect(attempted).toEqual([{ kind: 'resume-session', fromSessionId: dead.sessionId }])
+      if (!out.ok) expect(out.reason).toContain('stop unconfirmed')
+    } finally {
+      engines.codex.launch = savedLaunch
+      rmSync(codexStateFile(dead.sessionId), { force: true })
       fake.restore()
     }
   })
