@@ -536,7 +536,7 @@ describe('handleResumeIntercept — Codex', () => {
     try {
       const out = await reviveThread({ thread: threadRegistry.get(THREAD)!, dead })
       expect(out.ok).toBe(false)
-      expect(attempted).toEqual([{ kind: 'resume-session', fromSessionId: dead.sessionId }])
+      expect(attempted).toStrictEqual([{ kind: 'resume-session', fromSessionId: dead.sessionId }])
       if (!out.ok) {
         expect(out.stopUncertain).toBe(true)
         expect(out.reason).toContain('stop unconfirmed')
