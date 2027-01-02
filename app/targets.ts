@@ -107,13 +107,13 @@ export function parseTarget(raw: unknown, where: string): Target {
  */
 export function outcomeOf(result: DeliveryResult, queued: boolean):
   | { ok: true; status: 'delivered' | 'queued'; proof: 'socket_write' | 'persisted' | 'adapter' }
-  | { ok: false; failure: Extract<DeliverFailure, { kind: 'gone' | 'deferred' | 'failed' }> } {
+  | { ok: false; failure: Extract<DeliverFailure, { kind: 'gone' | 'uncertain-gone' | 'deferred' | 'failed' | 'unknown' }> } {
   const via = result.status === 'accepted' ? result.via : undefined
-  // A rejection the engine says may clear is `deferred` (exit 5, "busy, try again later"); one that cannot is `gone` (exit 3).
+  // A rejection the engine says may clear is `deferred` (exit 5, "busy, try again later"); one that cannot is `gone` or `uncertain-gone` (exit 3).
   if (result.status === 'rejected') return result.retryable
     ? { ok: false, failure: { kind: 'deferred', reason: `delivery rejected: ${result.reason} — transient, retry`, cause: result.reason } }
-    : { ok: false, failure: { kind: 'gone', reason: `delivery rejected: ${result.reason}`, cause: result.reason, ...(result.mayHaveLanded && { uncertain: true as const }) } }
-  if (result.status === 'unknown') return { ok: false, failure: { kind: 'failed', reason: `delivery outcome unknown: ${result.reason} — transient, retry`, cause: result.reason, uncertain: true } }
+    : { ok: false, failure: { kind: result.mayHaveLanded ? 'uncertain-gone' : 'gone', reason: `delivery rejected: ${result.reason}`, cause: result.reason } }
+  if (result.status === 'unknown') return { ok: false, failure: { kind: 'unknown', reason: `delivery outcome unknown: ${result.reason} — transient, retry`, cause: result.reason } }
   if (via === 'requeued' && !queued) return { ok: false, failure: { kind: 'failed', reason: 'bridge write failed (socket destroyed) — transient, retry' } }
   if (via === 'requeued') return { ok: true, status: 'queued', proof: 'persisted' }
   if (via === 'queued' && !queued) return { ok: false, failure: { kind: 'failed', reason: 'bridge unexpectedly absent after reachability check' } }
@@ -197,25 +197,13 @@ export async function deliverVia(land: () => Promise<DeliverOutcome>, text: stri
     registerIdempotency(key, '', Math.max(ttl, DELIVER_IDEMPOTENCY_TTL_MS), 'pending')
   }
   const r = await land().catch((err): DeliverOutcome => ({
-    ok: false, failure: failureForExit(err instanceof SpecialistError && isExit(err.exit) ? err.exit : 6, err instanceof Error ? err.message : String(err)),
+    ok: false, failure: err instanceof SpecialistError ? err.failure : { kind: 'failed', reason: err instanceof Error ? err.message : String(err) },
   }))
   if (key) {
     if (r.ok) registerIdempotency(key, r.sessionId, ttl, 'completed')
     else clearIdempotency(key)
   }
   return r
-}
-
-const isExit = (n: unknown): n is 3 | 4 | 5 | 6 | 8 => n === 3 || n === 4 || n === 5 || n === 6 || n === 8
-
-function failureForExit(exit: 3 | 4 | 5 | 6 | 8, reason: string): DeliverFailure {
-  switch (exit) {
-    case 3: return { kind: 'gone', reason }
-    case 4: return { kind: 'orphaned', reason }
-    case 5: return { kind: 'deferred', reason }
-    case 6: return { kind: 'failed', reason }
-    case 8: return { kind: 'no-specialist', reason }
-  }
 }
 
 async function route(t: Target, text: string, opts: DeliverOpts): Promise<DeliverOutcome> {
@@ -244,7 +232,7 @@ export async function toThread(threadId: string, text: string, opts: DeliverOpts
   let revived = false
   if (revive) {
     const r = await reviveThreadForDelivery(threadId, opts.initiator, opts.wanted)
-    if (!r.ok) return { ok: false, failure: failureForExit(r.exit, r.reason) }
+    if (!r.ok) return r
     revived = r.revived
   }
   const info = occupantOf(threadId)
@@ -270,7 +258,7 @@ async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived:
     if (refused) return refused
     info = occupantOf(info.threadId) ?? info
   }
-  if (opts.wanted && !opts.wanted()) return { ok: false, failure: { kind: 'gone', reason: WITHDRAWN.reason } }
+  if (opts.wanted && !opts.wanted()) return WITHDRAWN
   const r = await deliverToSession(info, text, { ...opts, ...(specialist && { meta: { specialist } }) })
   if (!r.ok) return r
   if (opts.fromOperator) { markOperatorWrote(info); registry.debouncedPersist() }
@@ -337,7 +325,7 @@ function nameFor(to: string, conversation: string, wanted: string | undefined): 
   const records = registry.usedNames()
   const held = (n: string) => records.has(n) || specialists.has(n) || SESSION_NAMES.includes(n) || deciding.has(n)
   const free = sessionNameForms(wanted).find(n => !held(n))
-  if (!free) throw new SpecialistError(`session name ${wanted} is held, and so are ${wanted}-2 to ${wanted}-99, by sessions that are running or recorded: wait for some to end, or change the schedule's session_name`, 3)
+  if (!free) throw new SpecialistError({ kind: 'gone', reason: `session name ${wanted} is held, and so are ${wanted}-2 to ${wanted}-99, by sessions that are running or recorded: wait for some to end, or change the schedule's session_name` })
   return free
 }
 

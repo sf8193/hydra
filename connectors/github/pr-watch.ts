@@ -298,8 +298,8 @@ function watchThreadTarget(entry: WatchEntry): string {
 
 function retryWatchFailure(kind: DeliverFailure['kind']): boolean {
   switch (kind) {
-    case 'orphaned': case 'wait': case 'deferred': case 'stuck': case 'failed': case 'in-flight': return true
-    case 'permanent': case 'gone': case 'no-specialist': case 'malformed': return false
+    case 'orphaned': case 'wait': case 'deferred': case 'stuck': case 'failed': case 'unknown': case 'in-flight': return true
+    case 'permanent': case 'gone': case 'uncertain-gone': case 'no-specialist': case 'malformed': return false
   }
 }
 

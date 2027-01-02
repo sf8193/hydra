@@ -32,7 +32,7 @@ import { gateway, STATE_DIR } from '../infra/config.js'
 import { markOperatorWrote } from '../infra/home-status.js'
 import { fromOperator } from '../sessions/access.js'
 import { ensureSpecialist, SpecialistError } from './specialist-deliver.js'
-import { deliverFailureExit, ensureConversation } from './targets.js'
+import { ensureConversation } from './targets.js'
 import { threadConversation, conversationInThread, lastOwnSession, type NotInThread } from './revive-identity.js'
 import { specialistForThread } from '../sessions/specialists.js'
 import { atomicWriteFileSync, safeSend } from '../infra/util.js'
@@ -61,7 +61,7 @@ export const specialistThreadDeps = {
   ensure: async (name: string, initiator: string, conversationId?: string): Promise<SessionInfo> => {
     if (conversationId === undefined) return (await ensureSpecialist(name, initiator)).info
     const r = await ensureConversation(name, conversationId, initiator)
-    if ('ok' in r) throw new SpecialistError(r.failure.reason, deliverFailureExit(r.failure))
+    if ('ok' in r) throw new SpecialistError(r.failure)
     return r.info
   },
   now: () => nowMs(),
@@ -203,7 +203,7 @@ async function drain(threadId: string, hold: Hold): Promise<void> {
       process.stderr.write(`daemon: specialist ${hold.specialist}: could not start for a message in its thread ${threadId}: ${reason}\n`)
       // 3: refused outright (no channel to open a thread in, another session holds its name); 8: no such specialist. Waiting changes nothing.
       // A conversation at max_sessions (5) waits like any start that cannot run yet.
-      if (err instanceof SpecialistError && (err.exit === 3 || err.exit === 8)) {
+      if (err instanceof SpecialistError && (err.failure.kind === 'gone' || err.failure.kind === 'no-specialist')) {
         // Cleared before telling: a message that arrives meanwhile starts a hold of its own.
         const dropped = hold.items.length
         hold.items = []

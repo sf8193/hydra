@@ -702,8 +702,9 @@ export class Delivery {
         this.failing.set(key, oneLine(f.reason, 200))
         if (f.kind === 'no-specialist' || f.kind === 'malformed') {
           if (fallback) {
-            this.host.deps.log(`daemon: slack connector: the guard redirected ${key} (${first}..${last}) to ${target.to}, which has no session record; delivering to ${fallback}\n`)
-            this.host.notices.alertOnce(`guard-redirect:${target.to}`, fallback, `⚠️ The guard redirected a Slack message in ${placeName(cfg, entry.channel)} to "${target.to}", which has no session record (${f.reason}), so it went to ${fallback} instead.`, appOfEntry(entry))
+            const why = f.kind === 'malformed' ? 'cannot be read as a target' : 'has no session record'
+            this.host.deps.log(`daemon: slack connector: the guard redirected ${key} (${first}..${last}) to ${target.to}, which ${why}; delivering to ${fallback}\n`)
+            this.host.notices.alertOnce(`guard-redirect:${target.to}`, fallback, `⚠️ The guard redirected a Slack message in ${placeName(cfg, entry.channel)} to "${target.to}", which ${why} (${f.reason}), so it went to ${fallback} instead.`, appOfEntry(entry))
             // The words the guard cleared were judged for this conversation's own specialist; the sidecar's, judged for the redirect's target, do not follow it there.
             await this.deliverGroup(key, entry, { to: fallback }, batch.map(i => i.spokenCleared === undefined ? i : { ...i, spoken: i.spokenCleared || undefined }), cfg)
             continue

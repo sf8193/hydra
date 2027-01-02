@@ -471,8 +471,8 @@ describe('wake_on "green": wakes the watching session via the merged/closed deli
 
   test('transient delivery failure (exits 4-7) retries next poll with the same key; dead session (exit 3) does not loop', async () => {
     const e = mkEntry()
-    for (const kind of ['orphaned', 'wait', 'deferred', 'stuck', 'failed', 'in-flight'] as const) {
-      answer = { ok: false, failure: { kind, reason: 'busy' } }
+    for (const kind of ['orphaned', 'wait', 'deferred', 'stuck', 'failed', 'unknown', 'in-flight'] as const) {
+      answer = { ok: false, failure: kind === 'unknown' ? { kind, reason: 'busy', cause: 'timeout' } : { kind, reason: 'busy' } }
       await applyCheckResult(e, ok('abc1234'))
       expect(e.greenWokenSha).toBeUndefined()
     }
@@ -482,10 +482,10 @@ describe('wake_on "green": wakes the watching session via the merged/closed deli
     expect(new Set(delivered.map(d => d.opts.idempotencyKey)).size).toBe(1)
 
     // Non-retryable failures record the SHA so polls don't hammer the target.
-    for (const kind of ['gone', 'permanent', 'no-specialist', 'malformed'] as const) {
+    for (const kind of ['gone', 'uncertain-gone', 'permanent', 'no-specialist', 'malformed'] as const) {
       const dead = mkEntry()
       const sha = `def-${kind}`
-      answer = { ok: false, failure: { kind, reason: 'session not running' } }
+      answer = { ok: false, failure: kind === 'uncertain-gone' ? { kind, reason: 'session not running', cause: 'rejected' } : { kind, reason: 'session not running' } }
       await applyCheckResult(dead, ok(sha))
       expect(dead.greenWokenSha).toBe(sha)
       await applyCheckResult(dead, ok(sha))

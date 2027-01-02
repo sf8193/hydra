@@ -178,7 +178,7 @@ async function wake(fromThreadId: string): Promise<void> {
     if (isUncertainDeliverFailure(f)) {
       const left = standing()
       if (!left.length) return
-      const text = waitsUncertainForOperator(nameIn(threadId), left, causeOf(f) ?? f.reason, now)
+      const text = waitsUncertainForOperator(nameIn(threadId), left, f.cause, now)
       dropWaits(threadId, 'its delivery may have landed, so it is not repeated', left)
       void safeSend(threadId, text)
       return

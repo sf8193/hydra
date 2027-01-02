@@ -146,7 +146,7 @@ async function handleSpawn(req: CLIRequestFor<'spawn'>): Promise<CLIResponse> {
     }
   } catch (err) {
     updateIdempotency(idempotencyKey, { status: 'failed' })
-    if (err instanceof SpecialistError) return respond(req, false, err.message, undefined, err.exit)
+    if (err instanceof SpecialistError) return respond(req, false, err.message, undefined, deliverFailureExit(err.failure))
     throw err
   }
 

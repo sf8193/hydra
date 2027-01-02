@@ -62,7 +62,7 @@ export async function fixSession(sessionId: string, shown: string, user: string)
   if (shown !== 'crashed') return 'it has crashed since'
   const revived = await reviveThreadForDelivery(crash.thread.threadId, user)
   refreshDashboardNow()
-  return revived.ok ? undefined : revived.reason
+  return revived.ok ? undefined : revived.failure.reason
 }
 
 /**

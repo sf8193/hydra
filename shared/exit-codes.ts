@@ -42,9 +42,6 @@ export function deliverWord(exit: number, error?: string): DeliverWord {
   return (DELIVER_WORD as Record<number, DeliverWord>)[exit] ?? 'failed'
 }
 
-/** A delivery its sender took back (`DeliverOpts.wanted`) before anyone was started or told. */
-export const WITHDRAWN = { ok: false, exit: 3, reason: 'withdrawn by its sender' } as const
-
 export type DeliverExit = 3 | 4 | 5 | 6 | 7 | 8
 export type DeliverFailureFlags = { permanent?: true; wait?: true; malformed?: true; uncertain?: true }
 
@@ -52,38 +49,47 @@ export type DeliverFailureFlags = { permanent?: true; wait?: true; malformed?: t
  * Tagged failure union for `DeliverOutcome` (matching `ReviveFailure` in `app/revive-thread.ts`).
  * Exit codes, result words, and CLI wire flags are derived solely by the helpers below.
  * - `permanent`: message exceeds `DELIVER_MAX_MESSAGE_BYTES`; drop it, alert, never retry.
- * - `gone`: dead, missing, withdrawn, contested/held elsewhere, held schedule names, `SpecialistError` exit 3, or non-retryable rejection (`uncertain` when `mayHaveLanded`).
+ * - `gone`: dead, missing, withdrawn, contested/held elsewhere, held schedule names, or non-retryable rejection.
+ * - `uncertain-gone`: non-retryable rejection that may have landed (`mayHaveLanded`); exit 3, wire `{ uncertain: true }`.
  * - `orphaned`: running with no bridge connected (or `main` disconnected).
  * - `wait`: per-conversation specialist at `max_sessions`, or older Slack waiters ahead.
- * - `deferred`: booting, unreachable, settling, still ending, retryable rejection, or `SpecialistError` exit 5.
+ * - `deferred`: booting, unreachable, settling, still ending, or retryable rejection.
  * - `stuck`: waiting on a dialog or prompt on screen (`STUCK_PREFIX`); exit 5, result word `failed` (waiting does not clear it).
- * - `failed`: backing off, relaunch hold, died during delivery, broken socket, bridge absent after reachability check, thrown deliver, `SpecialistError` exit 6, or unknown outcome (`uncertain` when outcome unknown).
+ * - `failed`: backing off, relaunch hold, died during delivery, broken socket, bridge absent after reachability check, or thrown deliver.
+ * - `unknown`: delivery outcome unknown (may have landed); exit 6, wire `{ uncertain: true }`.
  * - `in-flight`: a delivery with this idempotency key is still pending.
  * - `no-specialist`: declared target names no specialist record.
  * - `malformed`: target string could not be parsed.
  */
 export type DeliverFailure =
   | { kind: 'permanent'; reason: string }
-  | { kind: 'gone'; reason: string; cause?: string; uncertain?: true }
+  | { kind: 'gone'; reason: string; cause?: string }
+  | { kind: 'uncertain-gone'; reason: string; cause: string }
   | { kind: 'orphaned'; reason: string }
   | { kind: 'wait'; reason: string }
   | { kind: 'deferred'; reason: string; cause?: string }
   | { kind: 'stuck'; reason: string; cause?: string }
-  | { kind: 'failed'; reason: string; cause?: string; uncertain?: true }
+  | { kind: 'failed'; reason: string; cause?: string }
+  | { kind: 'unknown'; reason: string; cause: string }
   | { kind: 'in-flight'; reason: string }
   | { kind: 'no-specialist'; reason: string }
   | { kind: 'malformed'; reason: string }
+
+/** A delivery its sender took back (`DeliverOpts.wanted`) before anyone was started or told. */
+export const WITHDRAWN = { ok: false, failure: { kind: 'gone', reason: 'withdrawn by its sender' } } as const satisfies { ok: false; failure: DeliverFailure }
 
 /** Single owner of the CLI/delivery exit code for a failed delivery. */
 export function deliverFailureExit(failure: DeliverFailure): DeliverExit {
   switch (failure.kind) {
     case 'permanent':
-    case 'gone': return 3
+    case 'gone':
+    case 'uncertain-gone': return 3
     case 'orphaned': return 4
     case 'wait':
     case 'deferred':
     case 'stuck': return 5
-    case 'failed': return 6
+    case 'failed':
+    case 'unknown': return 6
     case 'in-flight': return 7
     case 'no-specialist':
     case 'malformed': return 8
@@ -98,9 +104,11 @@ export function deliverFailureWord(failure: DeliverFailure): DeliverWord {
     case 'in-flight': return 'deferred'
     case 'permanent':
     case 'gone':
+    case 'uncertain-gone':
     case 'orphaned':
     case 'stuck':
     case 'failed':
+    case 'unknown':
     case 'no-specialist':
     case 'malformed': return 'failed'
   }
@@ -112,16 +120,18 @@ export function deliverFailureFlags(failure: DeliverFailure): DeliverFailureFlag
     case 'permanent': return { permanent: true }
     case 'wait': return { wait: true }
     case 'malformed': return { malformed: true }
+    case 'uncertain-gone':
+    case 'unknown': return { uncertain: true }
     case 'gone':
-    case 'failed': return failure.uncertain ? { uncertain: true } : undefined
     case 'orphaned':
     case 'deferred':
     case 'stuck':
+    case 'failed':
     case 'in-flight':
     case 'no-specialist': return undefined
   }
 }
 
 /** Whether the message may have landed despite the failure, so a sender must not repeat it blindly. */
-export const isUncertainDeliverFailure = (failure: DeliverFailure): boolean =>
-  (failure.kind === 'gone' || failure.kind === 'failed') && !!failure.uncertain
+export const isUncertainDeliverFailure = (failure: DeliverFailure): failure is Extract<DeliverFailure, { kind: 'uncertain-gone' | 'unknown' }> =>
+  failure.kind === 'uncertain-gone' || failure.kind === 'unknown'

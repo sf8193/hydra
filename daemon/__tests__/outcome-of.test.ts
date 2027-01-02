@@ -18,7 +18,7 @@ test('a rejection that cannot clear is exit 3', () => {
 
 test('unknown still exits 6', () => {
   const l = outcomeOf({ status: 'unknown', reason: 'timeout' }, false)
-  expect(l).toMatchObject({ ok: false, failure: { kind: 'failed', cause: 'timeout', uncertain: true } })
+  expect(l).toMatchObject({ ok: false, failure: { kind: 'unknown', cause: 'timeout' } })
   expect(!l.ok && deliverFailureExit(l.failure)).toBe(6)
 })
 
@@ -37,13 +37,13 @@ test('deliverFailureExit, deliverFailureWord, and deliverFailureFlags derive the
   const cases: Array<[DeliverFailure, DeliverExit, DeliverWord, Record<string, true> | undefined, boolean]> = [
     [{ kind: 'permanent', reason: 'too large' }, 3, 'failed', { permanent: true }, false],
     [{ kind: 'gone', reason: 'dead' }, 3, 'failed', undefined, false],
-    [{ kind: 'gone', reason: 'rejected', uncertain: true }, 3, 'failed', { uncertain: true }, true],
+    [{ kind: 'uncertain-gone', reason: 'rejected', cause: 'rejected' }, 3, 'failed', { uncertain: true }, true],
     [{ kind: 'orphaned', reason: 'no bridge' }, 4, 'failed', undefined, false],
     [{ kind: 'wait', reason: 'at max' }, 5, 'deferred', { wait: true }, false],
     [{ kind: 'deferred', reason: 'booting' }, 5, 'deferred', undefined, false],
     [{ kind: 'stuck', reason: 'stuck: unknown_dialog — waiting' }, 5, 'failed', undefined, false],
     [{ kind: 'failed', reason: 'error' }, 6, 'failed', undefined, false],
-    [{ kind: 'failed', reason: 'unknown', uncertain: true }, 6, 'failed', { uncertain: true }, true],
+    [{ kind: 'unknown', reason: 'unknown', cause: 'timeout' }, 6, 'failed', { uncertain: true }, true],
     [{ kind: 'in-flight', reason: 'pending' }, 7, 'deferred', undefined, false],
     [{ kind: 'no-specialist', reason: 'missing' }, 8, 'failed', undefined, false],
     [{ kind: 'malformed', reason: 'bad' }, 8, 'failed', { malformed: true }, false],
