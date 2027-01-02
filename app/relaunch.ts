@@ -206,7 +206,7 @@ function saveServed(hash: string): void {
   try {
     atomicWriteFileSync(TOOLS_FILE(), `${JSON.stringify({ hash, relaunch: [...due.keys()].filter(id => registry.get(id)) } satisfies ToolsServed)}\n`)
   } catch (err) {
-    process.stderr.write(`daemon: relaunch: could not save which sessions are due a relaunch: ${err}\n`)
+    process.stderr.write(`daemon: relaunch: could not save ${TOOLS_FILE()}, the sessions due a relaunch: ${err}\n`)
   }
 }
 /** Whether a tools change left the session due a relaunch. */
