@@ -116,9 +116,9 @@ export const ROUTER_MAIN_NOTE = 'hydra: this Slack thread is new to main. Read t
 
 /**
  * A delivery's items as the session the conversation is bound to reads them: whether the app that heard the thread was tagged in each (the connector's
- * own tag detection, `kind`), and who sent it. Approved is declared in `[people]`, the roster: the default a specialist's `reachable_by` admits.
+ * own tag detection: in a DM only `routed` says so), and who sent it. Approved is declared in `[people]`, the roster: the default a specialist's `reachable_by` admits.
  */
-export const boundSessionFacts = (items: Item[]): Item[] => items.map(i => ({ ...i, tagged: i.kind === 'mention', from: i.operator ? 'operator' : i.person ? 'approved' : 'other' }))
+export const boundSessionFacts = (items: Item[]): Item[] => items.map(i => ({ ...i, tagged: i.kind === 'mention' || !!i.routed?.tagged, from: i.operator ? 'operator' : i.person ? 'approved' : 'other' }))
 
 /** Whether a message likely asks the session its conversation is bound to: the app was tagged in it by the operator or an approved person. */
 export const asksBoundSession = (i: Item): boolean => i.tagged === true && (i.from === 'operator' || i.from === 'approved')

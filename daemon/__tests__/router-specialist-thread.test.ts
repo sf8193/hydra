@@ -11,7 +11,7 @@ import { _resetBackoff } from '../../infra/recovery-backoff.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { setSpecialistThread } from '../../sessions/specialists.js'
 import { _forThreadForTesting, bindSpecialistThreadDrop, _forgetMemory, _resetHeld, drainRestored, heldCount, loadHeld, MAX_HOLD_MS, _restoreHeldForTesting, RETRY_MS, specialistThreadDeps } from '../../app/specialist-thread.js'
-import { _resetDelivery, _setDeliveryDeps } from '../../app/typed-delivery.js'
+import { flushAllHeld, _resetDelivery, _setDeliveryDeps } from '../../app/typed-delivery.js'
 import { fakeAdapter } from './test-harness.js'
 import { setHydra } from './test-hydra.js'
 import { needsOperator } from '../../infra/home-status.js'
@@ -221,16 +221,20 @@ test('a message to a session says whether it was taken; one held for a specialis
   expect(replied).toEqual([])   // and words nobody took close no question
 })
 
-// Guards: a merge from Home counted as told for a week while the message is only in memory, where a restart loses it.
+// Guards: a merge from Home counted as told for a week, or a question closed, while the message is only in memory, where a restart loses it.
 test('a message held in memory until the session is idle is not taken yet', async () => {
   occupy('st-plain-hold', { listening: true })
-  const env = { ...process.env }
+  const env = { ...process.env }, replied: unknown[] = [], off = on('operator:replied', e => { replied.push(e) }, 'test')
+  let working = true
   Object.assign(process.env, { HYDRA_TYPED_DELIVERY_MODE: 'hold', HYDRA_TYPED_DELIVERY_USER_IDS: OP })
-  _setDeliveryDeps({ isWorking: async () => true, occupancy: () => 'connected' })
+  _setDeliveryDeps({ isWorking: async () => working, occupancy: () => 'connected' })
   try {
     expect(await (await say('st-plain-hold'))?.took).toBe(false)
-    expect(landed).toEqual([])
-  } finally { process.env = env; _resetDelivery() }
+    expect([landed, replied]).toEqual([[], []])
+    working = false
+    await flushAllHeld(); await settle()
+    expect([landed.length, replied.length]).toEqual([1, 1])
+  } finally { off(); process.env = env; _resetDelivery() }
 })
 
 // Guards: a message lost for good. Its hold was deleted by the delivery of an earlier one, still waiting for the engine when the operator killed the session and wrote again.

@@ -198,10 +198,10 @@ function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId
     const { content, meta } = await buildNotificationPayload(msg, chatId, targetSessionId)
     // Trusted senders may be pasted or held (typed-delivery.ts) to avoid the harness's mid-turn "not from your user" warning.
     // A pasted or held message does not reach the bridge now, so the reply guard is armed here for every outcome.
-    held = (await deliverUserMessage(targetSessionId, content, meta, () => { sent = transport.deliver(targetSessionId, { type: 'notification', content, allowPiggyback: true, deferUntilTurnComplete: true, meta }) })).by === 'held'
+    held = (await deliverUserMessage(targetSessionId, content, meta, () => { sent = transport.deliver(targetSessionId, { type: 'notification', content, allowPiggyback: true, deferUntilTurnComplete: true, meta }) }, () => { void answerOnceTaken(sent, targetSessionId, msg) })).by === 'held'
     notePendingReply(transport.current(targetSessionId), meta)   // relaunched for the tools since it was picked: the new launch owes it
   }, { before })
-  const taken = handed.then(() => answerOnceTaken(sent, targetSessionId, msg, held))
+  const taken = handed.then(() => !held && answerOnceTaken(sent, targetSessionId, msg))   // held, it is only in memory, and a restart loses it
   taken.catch(() => {})   // for a caller that waits only for `handed`
   return { handed, taken }
 }

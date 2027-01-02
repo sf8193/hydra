@@ -27,7 +27,7 @@ import { openMergeAsks } from '../../sessions/items.js'
 import { isThreadAbove } from '../../sessions/lineage.js'
 import { fetchCommentsForGroup, type CommentLookup } from './pr-comments.js'
 import { recordMergedPr } from './merged-prs.js'
-import { forgetPrClosed, tellingPrEnd, tellPrEndedOnce } from './pr-end.js'
+import { forgetPrClosed, reopenedSince, tellPrEndedOnce } from './pr-end.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 export {
@@ -451,13 +451,13 @@ async function pollPrGroup(prUrl: string, group: WatchEntry[]): Promise<void> {
   try {
     prData = await fetchPr(ref)
     const reason = endedAs(prData), sha = prData?.head?.sha
-    // One being told already (a merge from Home) is left for the next poll: every other PR waits behind this one.
-    const untold = reason ? live.filter(e => !tellingPrEnd({ prUrl, how: reason, to: watchThreadTarget(e) })) : []
+    if (reason === 'closed' && reopenedSince(prUrl, at)) return
     if (reason || sha) emit('pr:observed', { prUrl, state: reason === 'merged' ? 'MERGED' : reason ? 'CLOSED' : 'OPEN', ...(sha && { sha }), ...(prData?.title && { title: prData.title }), at })
     if (reason) {
-      await Promise.allSettled(untold.map(entry => handlePrEnded(entry, reason).catch(err => {
+      // Not waited for: a notice can take minutes, and every other PR is polled after this one.
+      ends = Promise.all([ends, Promise.allSettled(live.map(entry => handlePrEnded(entry, reason).catch(err => {
         process.stderr.write(`daemon: pr-watch: end delivery failed for ${prUrl} → ${spelledBare(entry.to)}: ${err}\n`)
-      })))
+      })))]).then(() => {})
       return
     }
   } catch (err) {
@@ -500,6 +500,7 @@ function groupByPr(entries: Iterable<WatchEntry>): Map<string, WatchEntry[]> {
 // ---------------------------------------------------------------------------
 
 let polling = false
+let ends: Promise<void> = Promise.resolve()   // the end notices under way: only a test waits for them
 
 // One cycle at a time: a delivery may revive its target, which can outlast the poll interval.
 async function pollAll(): Promise<void> {
@@ -893,7 +894,7 @@ export function stopPrWatcher(): void {
 }
 
 export const _setPortsForTesting = (wired: PrWatchPorts): void => { ports = wired }
-export const _pollForTesting = (entry: WatchEntry): Promise<void> => pollPrGroup(prKey(entry.prUrl), [entry])
+export const _pollForTesting = (entry: WatchEntry): Promise<void> => pollPrGroup(prKey(entry.prUrl), [entry]).then(() => ends)
 export const _loadForTesting = (): void => loadPersisted()
-export const _pollAllForTesting = (): Promise<void> => pollAll()
+export const _pollAllForTesting = (): Promise<void> => pollAll().then(() => ends)
 export function _setWatchForTesting(entry: WatchEntry): void { watches.set(watchKey(entry.prUrl, entry.to), entry) }

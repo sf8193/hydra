@@ -103,7 +103,7 @@ export type DeliveryOutcome =
   | { by: 'held'; queued: number }
   | { by: 'flushed'; via: 'channel' | 'paste'; reason: 'idle' | 'max-hold' | 'death' }
 
-type Held = { content: string; meta: Record<string, string>; channel: () => void; heldAt: number }
+type Held = { content: string; meta: Record<string, string>; channel: () => void; released: () => void; heldAt: number }
 
 /** The only stored state: per-session FIFO of messages waiting for idle. */
 const held = new Map<string, Held[]>()
@@ -144,18 +144,20 @@ const needsTyping = (info: SessionInfo | undefined): info is SessionInfo =>
 async function release(info: SessionInfo | undefined, h: Held, how: 'channel' | 'paste', reason: 'idle' | 'max-hold' | 'death'): Promise<void> {
   const pasted = how === 'paste' && needsTyping(info) && await deps.paste(info, h.content, h.meta)
   if (!pasted) h.channel()
+  h.released()
   deps.onOutcome(info?.sessionId ?? '', h.meta, { by: 'flushed', via: pasted ? 'paste' : 'channel', reason })
 }
 
 /**
  * Deliver a user message. `channel` sends the normal notification; it is the fallback for every other path.
- * The caller arms the reply guard for every outcome.
+ * `released`: a message that was held has now gone, by either path. The caller arms the reply guard for every outcome.
  */
 export async function deliverUserMessage(
   sessionId: string,
   content: string,
   meta: Record<string, string>,
   channel: () => void,
+  released: () => void = () => {},
 ): Promise<DeliveryOutcome> {
   noteDelivered(sessionId, { content, meta })   // kept so a turn lost to an expired login can be delivered again
   const info = deps.getSession(sessionId)
@@ -170,7 +172,7 @@ export async function deliverUserMessage(
   switch (decision.kind) {
     case 'hold': {
       const q = queue ?? []
-      q.push({ content, meta, channel, heldAt: deps.now() })
+      q.push({ content, meta, channel, released, heldAt: deps.now() })
       held.set(sessionId, q)
       outcome = { by: 'held', queued: q.length }
       break

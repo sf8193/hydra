@@ -513,7 +513,7 @@ test('what the operator writes in Slack answers only when it was to the session,
 })
 
 // Guards: every PR's polling stopped for as long as one merged PR's message from Home takes to land.
-test('a poll leaves a PR whose end is being told for the next one, and polls the others', async () => {
+test('a poll does not keep the other PRs waiting for an end being told from Home, and its watch ends once it is', async () => {
   const s = session('kid'), peer = session('peer'), api = prWatchDeps.api, polled: string[] = []
   say(s, merge)
   await watchPr('https://github.com/o/r/pull/43', peer.sessionId, peer.threadId, { wakeOn: ['close'] })
@@ -521,12 +521,41 @@ test('a poll leaves a PR whose end is being told for the next one, and polls the
   let take!: (took: boolean) => void
   const merging = tap({ askId: ask(s).askId }, webDeps({ say: () => new Promise(r => { take = r }) }))
   while (!take) await settle()
-  await _pollAllForTesting()   // never returns, when it waits for the message
+  const poll = _pollAllForTesting()
+  await settle(); await settle()
   expect([polled.some(e => e.endsWith('pulls/43')), told, listWatches().some(w => w.to === 't-kid')]).toEqual([true, [], true])
   take(true)
   await merging
-  await _pollAllForTesting()
+  await poll
   expect([told, listWatches().map(w => w.to)]).toEqual([[], ['t-peer']])
+})
+
+// Guards: the same stall when the poll itself is the first to see the PR end, and the notice it starts is slow.
+test('a poll that tells of a PR\'s end does not keep the next PR waiting for it', async () => {
+  const s = session('kid'), peer = session('peer'), api = prWatchDeps.api, polled: string[] = []
+  say(s, merge)
+  await watchPr('https://github.com/o/r/pull/43', peer.sessionId, peer.threadId, { wakeOn: ['close'] })
+  prWatchDeps.api = async e => { polled.push(e); return api(e) }
+  let land!: () => void
+  const slow = async ({ to }: { to: string }): Promise<DeliverOutcome> => { await new Promise<void>(r => { land = r }); return deliver({ to }) }
+  _unbindItemClosersForTesting()
+  bindItemClosers({ deliver: slow, readHead: () => new Promise(() => {}) })
+  pr = { ...pr, state: 'closed', merged: true }
+  const poll = _pollAllForTesting()
+  await settle(); await settle()
+  expect([polled.some(e => e.endsWith('pulls/43')), told]).toEqual([true, []])
+  land()
+  await poll
+  expect([told, listWatches().map(w => w.to)]).toEqual([['t-kid'], ['t-peer']])
+})
+
+// Guards: a watch on an open PR ended, and its session told, by an answer from before the PR was opened again.
+test('a poll answered late with CLOSED ends no watch of a PR opened since', async () => {
+  const s = session('kid'), api = prWatchDeps.api
+  await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['close'] })
+  prWatchDeps.api = async e => { setSystemTime(NOW + 10); emit('pr:observed', { prUrl: PR, state: 'OPEN', at: NOW + 10 }); return { ...(await api(e) as object), state: 'closed' } }
+  await _pollAllForTesting()
+  expect([told, listWatches().length, observed.length]).toEqual([[], 1, 1])
 })
 
 // Guards: an asker that had stopped watching, and whose session has ended, never told when the one notice did not land.
@@ -576,7 +605,7 @@ test('a reply from Slack delivered during a relaunch answers the new launch\'s q
     return { status: 'accepted', via: 'bridge-socket' }
   } } as never })
   say(s, question)
-  await deliverForSlack({ to: thread }, 'yes', 'k3', true, NOW + 5)
+  expect(await deliverForSlack({ to: thread }, 'yes', 'k3', true, NOW + 5)).toMatchObject({ ok: true, sessionId: 's-new' })
   expect([replied.map(r => r.sessionId), lives(s), registry.get('s-new')!.lastOperatorMessageAt]).toEqual([['s-new'], ['answered'], NOW])
 })
 
