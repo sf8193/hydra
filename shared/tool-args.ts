@@ -572,7 +572,7 @@ export function currentArgNames(name: string, args: Record<string, unknown>, onR
 /** Whether a call speaks by `now` and `items`, not by `progress`. */
 export const saysItems = (args: ItemsArgs): boolean => args.now !== undefined || args.items !== undefined || args.plan !== undefined
 
-/** The object `hydra progress` was given, as set_progress's arguments: those themselves, or a bare progress. */
+/** The object `hydra progress` was given, as set_progress's arguments: those themselves, or a bare progress (which may have a `plan` of its own). */
 export function progressArgs(raw: unknown): Record<string, unknown> {
   const o = record(raw)
   return o && ('now' in o || 'items' in o || 'progress' in o) ? o : { progress: raw }

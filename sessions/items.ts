@@ -67,6 +67,9 @@ export function resolveChild(info: SessionInfo, name: string): { threadId: strin
   return child && { threadId: child.threadId, name: child.tmuxName }
 }
 
+/** It says what it does with `progress` again (app/progress.ts): the older `now` no longer stands before that. */
+export function dropNow(info: SessionInfo): void { delete info.now; delete info.nowSeen }
+
 /** What a session says of its work: `nowText`, what it is doing (null: nothing), and the changes to its items. Refused while it is being killed, whose withdrawal must be the last word. */
 export function applySessionItems(
   info: SessionInfo, nowText: string | null, deltas: readonly unknown[], context: { contextMsgId?: string; contextMsgUrl?: string } = {},

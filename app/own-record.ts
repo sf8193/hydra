@@ -60,6 +60,7 @@ export function setProgress(callerSessionId: string | undefined, { progress, ...
   const info = registry.get(callerSessionId ?? '')
   if (!info) throw new Error('set_progress: no session record to keep progress on')
   if (progress === undefined && (saysItems(said) || usesV5ItemsApi(info.sessionId))) {
+    if (!Array.isArray(said.items) || !(said.now === null || typeof said.now === 'string')) throw new Error('nothing was changed: send now (what you are doing, or null when idle) and items (a list of what changed, [] when nothing did)')
     const { told, refused } = sayItems(info, said)
     refreshDashboard()
     if (refused) throw new Error(`${refused}${told && `\n${told}`}`)

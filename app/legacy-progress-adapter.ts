@@ -1,6 +1,7 @@
 // Temporary, until every session says its work with items: reads what one says with `progress` as the board reads items, so a parent and a child
 // follow each other whichever of the two each speaks. Nothing read here is stored, so what a `progress` drops or changes is so on the next read.
 
+import { emit } from '../infra/event-bus.js'
 import { openLines, standingProgress, turnSeenOf, type CardsByThread } from '../infra/home-status.js'
 import { resolveChild } from '../sessions/items.js'
 import { registry, sessionItemsOf, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
@@ -56,7 +57,9 @@ export const saidItems = (info: SessionInfo, asks: readonly BoardSaid[]): Thread
 export function clearSaid(info: SessionInfo): string {
   if (!info.progress) return ''
   const asks = saidAsks(info).map(a => `"${a.key ? `${a.key}: ` : ''}${a.text}"`)
+  const was = standingProgress(info)
   delete info.progress
   registry.debouncedPersist()
+  emit('session:progress-set', { info, was })
   return asks.length ? `your earlier progress is cleared, and with it what it asked the operator: ${asks.join(', ')}. Send again, as an item on "you", each that still stands` : ''
 }

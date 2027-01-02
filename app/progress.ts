@@ -15,6 +15,7 @@ import { drawsChats } from '../infra/config.js'
 import { keepPlan } from './plan.js'
 import { emit } from '../infra/event-bus.js'
 import { gateway } from '../infra/config.js'
+import { dropNow } from '../sessions/items.js'
 import { progressBefore } from '../sessions/ended-progress.js'
 import { hasHoldIntent } from '../shared/holds.js'
 import { readsAsChoice } from '../shared/items.js'
@@ -285,6 +286,7 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
     const before = progressBefore(thread, prev, progress?.overview !== undefined && !r.refused)
     const wasAnswered = Boolean(prev?.holder === 'you' && prev.at <= answeredAt(info))
     info.progress = r.progress
+    dropNow(info)
     registry.debouncedPersist()
     const planNote = keepPlan(info, progress!.plan, r.progress.at)
     if (planNote) r.note = [r.note, planNote].filter(Boolean).join('; ')

@@ -22,7 +22,7 @@ export interface EventMap {
   'session:marked-dead': { sessionId: string; tmuxName: string; conversation?: SessionConversation }
   // `deliberate`: ended on purpose (a kill), not by a crash, a handoff, a respawn or a resumable idle end.
   'session:death': { deliberate?: boolean; sessionId: string; threadId: string; wasOwner: boolean; tmuxName: string; conversation?: SessionConversation }
-  // A session's stored progress was replaced (app/progress.ts applyProgress, its one writer). `was` is the one before: its own, else the turn the thread's last
+  // A session's stored progress was replaced (app/progress.ts applyProgress), or ended by items (app/legacy-progress-adapter.ts clearSaid). `was` is the one before: its own, else the turn the thread's last
   // session ended on; absent when there is neither. `items`: those that session left, on the report where this one first speaks of its items (sessions/ended-progress.ts).
   // `wasAnswered`: set when `was` was the session's own "you" turn and the operator had already answered it (`standingProgress`).
   'session:progress-set': { info: SessionInfo; was?: FeedState; items?: FeedState['overview']; wasAnswered?: true; /** When the turn this one replaces began, ms. */ heldSince?: number }

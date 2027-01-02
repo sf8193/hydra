@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { __test as dash } from '../../app/dashboard.js'
 import { saidAsks, saidItems } from '../../app/legacy-progress-adapter.js'
 import { recordReply, setProgress } from '../../app/own-record.js'
-import { asksNow, saidOf } from '../../app/thread-board.js'
+import { asksNow, boardNow, saidOf } from '../../app/thread-board.js'
 import { dismissAsks } from '../../app/web-quiet.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { applySessionItems } from '../../sessions/items.js'
@@ -111,6 +111,14 @@ test('a session with both keeps its `progress` items as it sent them', () => {
   items(s, { key: 'Wire', on: 'me', text: 'send' })
   progress(s, { overview: { items: [{ key: 'Tax', name: 'The tax', label: 'filed', move: 'pay', holder: 'me' }] } })
   expect(saidOf(s)!.overview!.items.map(i => [i.key, i.name, i.label])).toEqual([['Wire', undefined, undefined], ['Tax', 'The tax', 'filed']])
+})
+
+// Guards: an ask placed under an item of a session the board leaves out.
+test('a board of some sessions reads no other\'s `progress`', () => {
+  const pm = session('pm'), kid = session('kid', { parentId: 's-pm' })
+  progress(pm, { overview: { items: [{ key: 'K', move: 'it', builder: 'kid' }] } })
+  items(kid, { key: 'K', on: 'you', text: 'Sign it' })
+  expect([boardNow(), boardNow(id => id === 's-kid')].map(b => b.allAsks[0]!.under?.threadId)).toEqual(['t-pm', undefined])
 })
 
 test('an item follows down through a `progress` session between two on items', async () => {

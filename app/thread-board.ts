@@ -53,7 +53,7 @@ export function boardNow(include: (sessionId: string) => boolean = () => true, l
   const said = new Map([...registry.values()].filter(s => include(s.sessionId)).map(s => [s.sessionId, saidAsks(s, carded.has(s.sessionId))]))
   const members = [...registry.values()].map((s): BoardMember => ({
     sessionId: s.sessionId, threadId: s.threadId, name: s.tmuxName, parentId: authorityId(s) ?? undefined, live: live(s),
-    saidItems: saidItems(s, said.get(s.sessionId) ?? []),
+    ...(said.has(s.sessionId) && { saidItems: saidItems(s, said.get(s.sessionId)!) }),
     trouble: troubleOf?.(s),
     ...(s.sessionType === 'thread_guest' && { guest: true, guestItems: include(s.sessionId) ? s.guestItems : undefined }),
   }))

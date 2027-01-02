@@ -120,9 +120,9 @@ const withheldFromHelper = (sessionId: string, toolName: string): boolean =>
 export const hasWaits = (sessionId: string, kind: ToolBase = sessionId === 'main' ? 'master_orchestrator' : registry.get(sessionId)?.sessionType ?? 'thread_owner'): boolean =>
   BASE_TOOLS[kind].has(WAIT_TOOL) && !withheldFromHelper(sessionId, WAIT_TOOL)
 
-/** Whether `HYDRA_V5_SESSIONS` (names or ids, comma-separated, or `*`) puts a session launched now on the items API: `reply` and `set_progress` with `now` and `items`. */
-export const launchesOnItemsApi = (sessionId: string, name?: string): boolean =>
-  (process.env.HYDRA_V5_SESSIONS || '').split(',').map(s => s.trim()).some(s => s !== '' && (s === '*' || s === sessionId || s === name))
+/** Whether `HYDRA_V5_SESSIONS` (names, comma-separated, or `*`) puts a session launched now as `name` on the items API: `reply` and `set_progress` with `now` and `items`. */
+export const launchesOnItemsApi = (name: string): boolean =>
+  (process.env.HYDRA_V5_SESSIONS || '').split(',').map(s => s.trim()).some(s => s !== '' && (s === '*' || s === name))
 
 /** Whether this session is on the items API: as its launch had it, so the tools it loaded never change under it. Main has no record. */
 export const usesV5ItemsApi = (sessionId: string): boolean => sessionId === 'main' ? launchesOnItemsApi(sessionId) : registry.get(sessionId)?.itemsApi === true

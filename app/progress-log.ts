@@ -34,8 +34,8 @@ function followersFor(builder: { sessionId: string; name: string }): FollowedRef
 }
 
 function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: FeedState['overview'], wasAnswered?: true, heldSince?: number): void {
-  const now = standingProgress(info)
-  if (!now) return
+  // With no `progress` left, its items speak for it.
+  const now: FeedState = standingProgress(info) ?? sentBy(undefined, info.threadId, sessionItemsOf(info)) ?? { next: '' }
   // When the operator already answered the previous "you" turn, its holder ended on that answered line: drop it here so
   // the next update compares against the answered state rather than repeating `{ from: "you" }` or hiding a fresh `"you"` turn.
   const priorTurn = wasAnswered && was ? (({ holder: _h, ...rest }) => rest)(was) : was
@@ -45,7 +45,7 @@ function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: Fee
   const forRefs = changes.some(c => c.turn) ? followersFor({ sessionId: info.sessionId, name: info.tmuxName }) : []
   const stamped = forRefs.length ? changes.map(c => c.turn ? { ...c, for: forRefs } : c) : changes
   const meta: ProgressSessionMeta = { session: info.tmuxName, sessionId: info.sessionId, threadId: info.threadId }
-  recordProgressChanges(meta, stamped, now.at)
+  recordProgressChanges(meta, stamped, info.progress?.at ?? nowMs())
 }
 
 function onOperatorAnswered(ev: EventMap['session:operator-answered']): void {

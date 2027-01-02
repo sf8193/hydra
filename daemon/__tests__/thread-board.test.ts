@@ -9,6 +9,7 @@ import { _closeFeedWindowsForTesting, _resetFeedsForTesting, bindFeeds } from '.
 import { __test as classic } from '../../app/home-classic.js'
 import { _unbindItemClosersForTesting, bindItemClosers } from '../../app/item-closers.js'
 import { _unbindProgressLogForTesting, bindProgressLog } from '../../app/progress-log.js'
+import { setProgress } from '../../app/own-record.js'
 import { asksNow, boardNow } from '../../app/thread-board.js'
 import { moveKept, recordHome, unlinkRehomed } from '../../app/thread-kept.js'
 import { effectiveTurnOf, itemsListed, lenderOf, lendersOf, liveNamesOf, turnOf } from '../../app/turn.js'
@@ -484,4 +485,12 @@ test('a deleted thread no longer stands for the one it took over, with decisions
     onThreadDeleted('t-new')
     expect(recordHome('472d35be-061a-43d8-bd50-eba33b094694')).toBe('472d35be-061a-43d8-bd50-eba33b094694')
   }
+})
+
+// Guards: an ask of a `progress` that the first write with items ended staying open for good in the log.
+test('the log says what went with a `progress` that items took the place of', () => {
+  bindProgressLog()
+  const s = session('a', { progress: { inFlight: 'x', next: 'build', needsYou: [], holder: 'me', at: NOW, overview: { at: NOW, items: [{ key: 'Tax', move: 'file', holder: 'you', seen: NOW }] } } })
+  setProgress(s.sessionId, { now: null, items: [] })
+  expect(logged()).toMatchObject([{ key: 'a', turn: true, holder: { from: 'me' } }, { key: 'Tax', holder: { from: 'you', to: 'removed' } }])
 })

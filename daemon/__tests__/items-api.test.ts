@@ -2,10 +2,11 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { handleCLIRequest } from '../../app/cli-handler.js'
 import { executeTool } from '../../app/bridge-dispatch.js'
-import { asksNow } from '../../app/thread-board.js'
+import { asksNow, doingOf } from '../../app/thread-board.js'
 import * as slackRuntime from '../../connectors/slack/runtime.js'
 import { codexStaticTools, withPlan, withPreview, type SessionTool } from '../../engines/bridge-tools.js'
 import { gateway } from '../../infra/config.js'
+import { on } from '../../infra/event-bus.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { issueSessionToken } from '../../sessions/cli-caller.js'
 import { killsInProgress } from '../../sessions/kills.js'
@@ -64,9 +65,9 @@ test('reply, set_progress and hold together are at most 4,300 bytes, the checkli
 })
 
 // Guards: a running session's tools changing when the daemon restarts with another list; a name matched in part; main told of fields nothing stores.
-test('a session has the tools its launch had; HYDRA_V5_SESSIONS decides only the next launch, by name, by id or for all', () => {
-  const launches = (v: string | undefined) => { if (v === undefined) delete process.env.HYDRA_V5_SESSIONS; else process.env.HYDRA_V5_SESSIONS = v; return [launchesOnItemsApi('id-1', 'otter'), launchesOnItemsApi('id-2', 'ot')] }
-  expect([undefined, '', ' , ', 'otter', 'x, id-2', '*'].map(launches)).toEqual([[false, false], [false, false], [false, false], [true, false], [false, true], [true, true]])
+test('a session has the tools its launch had; HYDRA_V5_SESSIONS decides only the next launch, by name or for all', () => {
+  const launches = (v: string | undefined) => { if (v === undefined) delete process.env.HYDRA_V5_SESSIONS; else process.env.HYDRA_V5_SESSIONS = v; return [launchesOnItemsApi('otter'), launchesOnItemsApi('ot')] }
+  expect([undefined, '', ' , ', 'otter', 'x, ot', '*'].map(launches)).toEqual([[false, false], [false, false], [false, false], [true, false], [false, true], [true, true]])
   session('old')
   expect([fields(replyOf(getToolsForSession('old'))), fields(replyOf(getToolsForSession('v5')))]).toEqual([expect.arrayContaining(['progress']), expect.arrayContaining(['now', 'items'])])
   expect(fields(replyOf(getToolsForSession('v5')))).not.toContain('progress')
@@ -136,7 +137,10 @@ test('set_progress posts nothing, and an idle session with work on "me" and no a
   expect(await say(null, { key: 'Docs', on: 'me' })).toMatch(/^set, nothing posted\nopen: Docs → me\nyou are idle.*\(Docs\)$/)
   expect(await say('writing')).not.toContain('idle')
   expect(await say(null, { key: 'Wire', on: 'you' })).not.toContain('idle')
-  expect([posts, (await call('set_progress', { now: null, items: {} })).failed]).toEqual([[], true])
+  discord.drawsChats = true
+  for (const bad of [{ now: 'new', items: {} }, { now: 7, items: [{ key: 'X', on: 'me' }] }]) expect(await call('set_progress', { ...bad, plan: [{ step: 'build', state: 'now' }] })).toMatchObject({ failed: true, text: expect.stringContaining('nothing was changed') })
+  const info = registry.get('v5')!
+  expect([posts, info.now, sessionItemsOf(info).map(i => i.key), threadRegistry.get(info.threadId)!.plan]).toEqual([[], undefined, ['Docs', 'Wire'], undefined])
 })
 
 test('a merge whose PR was pushed since it was asked says so in what is open', async () => {
@@ -158,12 +162,14 @@ test('the checklist sent beside items is kept on the thread', async () => {
 test('the first write with items ends the old `progress`, and names what it asked and the items do not', async () => {
   const info = registry.get('v5')!
   const old = () => { info.progress = { inFlight: 'x', next: 'y', needsYou: ['Pay it?'], holder: 'me', at: Date.now(), overview: { at: 1, items: [{ key: 'Tax', move: 'file it', holder: 'you', seen: 1 }, { key: 'Wire', move: 'send it', holder: 'you', seen: 1 }] } } }
+  const ended: unknown[] = [], off = on('session:progress-set', e => { ended.push([e.was?.next, e.info.progress]) }, 'test')
   old()
   expect((await reply({ now: null, items: 'x' })).text).not.toContain('cleared')
   const { text } = await reply({ now: null, items: [{ key: 'Wire', on: 'you', text: 'send it' }] })
   expect(text).toContain('"Tax: file it", "Pay it?". Send again')
   expect([info.progress, asksNow().map(a => a.text)]).toEqual([undefined, ['send it']])
   expect((await reply({ now: null, items: [] })).text).not.toContain('cleared')
+  off(); expect(ended).toEqual([['y', undefined]])
   old()
   await reply({ progress: null })   // the mod's relay of a last message
   expect(info.progress).toBeDefined()
@@ -180,5 +186,8 @@ test('`hydra progress` takes now and items, a bare progress, or one under its na
   expect(info.progress!.next).toBe('c')
   expect(await send({ now: 'merging', items: [{ key: 'PR', on: 'me' }] })).toMatchObject({ ok: true, data: 'set, nothing posted\nopen: PR → me' })
   expect([info.now, info.progress]).toEqual(['merging', undefined])
+  // Guards: what it was doing said for good, once it speaks by `progress` again.
+  expect(await send({ ...old, plan: [] })).toMatchObject({ ok: true })
+  expect([info.now, info.nowSeen, doingOf(info).inFlight]).toEqual([undefined, undefined, 'a'])
   expect(await send({ now: 'x', items: [], next: 'b' })).toMatchObject({ ok: false, error: expect.stringContaining('"next"') })
 })
