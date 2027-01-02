@@ -20,7 +20,7 @@ function inbound(overrides: Partial<InboundMessage> = {}): InboundMessage {
     content: 'look at this',
     isDM: true,
     isThread: false,
-    isBot: false,
+    isBot: false, byHand: true,
     parentChannelId: null,
     hasExistingThread: false,
     existingThreadId: null,
@@ -150,6 +150,11 @@ describe('buildNotificationPayload operator stamp', () => {
     expect((await buildNotificationPayload(inbound({ authorId: 'U0PAT', attachments: [] }), CHANNEL)).meta).not.toHaveProperty('operator')
     configure()
     expect((await buildNotificationPayload(inbound({ authorId: 'U0OP', attachments: [] }), CHANNEL)).meta).not.toHaveProperty('operator')
+  })
+
+  test('a message that names the operator but that they did not write by hand carries no stamp', async () => {
+    configure('op')
+    expect((await buildNotificationPayload(inbound({ authorId: 'U0OP', byHand: false, attachments: [] }), CHANNEL)).meta).not.toHaveProperty('operator')
   })
 
   test('an operator change applies to the next message, with no respawn', async () => {

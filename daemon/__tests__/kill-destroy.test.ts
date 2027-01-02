@@ -91,7 +91,7 @@ afterEach(() => {
 function msg(content: string): InboundMessage {
   return {
     id: 'msg-kd', channelId: THREAD, authorId: 'u1', authorUsername: 'operator',
-    content, isDM: false, isThread: true, isBot: false,
+    content, isDM: false, isThread: true, isBot: false, byHand: true,
     parentChannelId: PARENT, hasExistingThread: false, existingThreadId: null,
     referenceMessageId: null, effectiveThreadId: THREAD, attachments: [], createdAt: new Date(),
   }

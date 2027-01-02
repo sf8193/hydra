@@ -130,15 +130,18 @@ test('a typed answer is recorded only from the operator\'s own message in the th
   registry.set('s1', { sessionId: 's1', tmuxName: 'sloth', threadId: 't1' } as any)
   registry.setThread('t1', 's1')
   operatorConfig()
-  const msgs: Record<string, { authorId: string; content: string; at: string }> = {
+  const msgs: Record<string, { authorId: string; content: string; at: string; byHand?: boolean }> = {
+    app: { authorId: '100', content: 'b', at: '2026-12-13T00:02:00Z', byHand: false },
     early: { authorId: '100', content: 'a', at: '2026-12-12T23:59:00Z' }, guest: { authorId: '300', content: 'b', at: '2026-12-13T00:02:00Z' },
     first: { authorId: '100', content: '1b', at: '2026-12-13T00:02:00Z' }, second: { authorId: '100', content: 'actually none', at: '2026-12-13T00:03:00Z' },
   }
   ;(gateway as any).fetchMessageById = async (thread: string, id: string) => thread === 't1' && msgs[id]
-    ? { id, authorId: msgs[id].authorId, authorUsername: 'x', content: msgs[id].content, attachmentCount: 0, createdAt: new Date(msgs[id].at) } : null
+    ? { id, authorId: msgs[id].authorId, byHand: msgs[id].byHand ?? true, authorUsername: 'x', content: msgs[id].content, attachmentCount: 0, createdAt: new Date(msgs[id].at) } : null
   const answer = (message_id: string, choice = 'b') => answerDecision('s1', { id: asked.id, choice, message_id }, dir)
   await expect(answer('early')).rejects.toThrow('before')
   await expect(answer('guest')).rejects.toThrow("not the operator's")
+  // An app posted it under the operator's account.
+  await expect(answer('app')).rejects.toThrow("not the operator's")
   await expect(answer('nope')).rejects.toThrow('no message')
   await expect(answer('first', 'e')).rejects.toThrow('choice is one of')
   const edits: string[] = []

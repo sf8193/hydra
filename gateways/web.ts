@@ -134,7 +134,7 @@ export class WebGateway implements ChatGateway {
     if (!this.isThreadId(channelId)) throw new Error(`${channelId} is not a web thread id`)
     const { messages, notices } = this.chat(channelId)
     const line = (id: string, at: string, author: string, content: string, attachmentCount = 0): FetchedMessage =>
-      ({ id, createdAt: new Date(at), authorId: author, authorUsername: author, content, attachmentCount })
+      ({ id, createdAt: new Date(at), authorId: author, byHand: author !== this.botId && author !== 'hydra', authorUsername: author, content, attachmentCount })
     const said = messages.map(m => {
       const who = m.from.who === 'operator' ? this.page.operator() : m.from.who === 'session' ? this.botId : m.from.name
       return line(m.id, m.at, who, m.text, m.files.length)
@@ -185,7 +185,7 @@ export class WebGateway implements ChatGateway {
       const isThread = !gatewayProfile('web').isDmId(thread)
       // The same message the other gateways hand the router, so it is gated, queued and delivered by the same rules.
       void this.handlers.message!({
-        id, channelId: thread, authorId: operator, authorUsername: operator, content: text, isDM: true, isThread, isBot: false,
+        id, channelId: thread, authorId: operator, authorUsername: operator, content: text, isDM: true, isThread, isBot: false, byHand: true,
         parentChannelId: isThread ? dmId(operator) : null, hasExistingThread: false, existingThreadId: null, referenceMessageId: null,
         effectiveThreadId: isThread ? thread : null, attachments: attached.map((f, i) => ({ id: String(i), name: f.name, contentType: f.type, size: f.size, url: '' })), createdAt: at, sentFrom,
       }).catch(err => process.stderr.write(`web gateway: message ${id} in ${thread} was not delivered: ${err}\n`))

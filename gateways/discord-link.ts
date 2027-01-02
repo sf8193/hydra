@@ -1,18 +1,22 @@
 import { readDiscordMessage, type Readable } from './discord-history.js'
 import type { FetchedMessage } from './gateway.js'
 
+/** Discord's hosts, whole: the site, its old name, and the test builds people run. */
+const HOST = String.raw`(?:ptb\.|canary\.)?discord(?:app)?\.com`
+const MESSAGE_LINK = new RegExp(String.raw`^https://${HOST}/channels/(?:\d+|@me)/(\d+)/(\d+)$`)
+
 /** The message a Discord message link names, when it lies in `within` (a thread or channel id); undefined for any other link or a message that cannot be read. */
 export async function readDiscordLink(url: string, within: string, channelOf: (id: string) => Promise<Readable>): Promise<FetchedMessage | undefined> {
-  const link = url.match(/^https:\/\/discord\.com\/channels\/(?:\d+|@me)\/(\d+)\/(\d+)$/)
+  const link = url.match(MESSAGE_LINK)
   if (!link || link[1] !== within) return undefined
   try {
     return await readDiscordMessage(channelOf(within), link[2]) ?? undefined
   } catch { return undefined }
 }
 
-const DISCORD_ME_LINK = /^https?:\/\/(?:(?:ptb\.|canary\.)?discord(?:app)?\.com)\/channels\/@me(?:\/(.*))?$/i
+const DISCORD_ME_LINK = new RegExp(String.raw`^https?://${HOST}/channels/@me(?:/(.*))?$`, 'i')
 const DISCORD_ME_PATH = /^(\d+)(?:\/(\d+))?\/?([?#].*)?$/
-const DISCORD_GUILD_URL = /^https?:\/\/(?:(?:ptb\.|canary\.)?discord(?:app)?\.com)\/channels\/(\d+)\/\d+/i
+const DISCORD_GUILD_URL = new RegExp(String.raw`^https?://${HOST}/channels/(\d+)/\d+`, 'i')
 const UNPLACED_WHY = 'Discord @me link could not be placed to a known thread or DM; use the full server link'
 
 export type CachedDiscordChannel = { guildId?: string | null; isDMBased?: () => boolean }

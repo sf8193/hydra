@@ -17,7 +17,7 @@ const config = (): HydraConfig => ({
   },
 })
 const inbound = (authorId: string, over: Partial<InboundMessage> = {}): InboundMessage => ({
-  id: '5', channelId: 'C1', authorId, authorUsername: 'x', content: 'ship it', isDM: false, isThread: false, isBot: false,
+  id: '5', channelId: 'C1', authorId, authorUsername: 'x', content: 'ship it', isDM: false, isThread: false, isBot: false, byHand: true,
   parentChannelId: null, hasExistingThread: false, existingThreadId: null, referenceMessageId: null, effectiveThreadId: null,
   attachments: [], createdAt: new Date('2026-12-20T05:33:20Z'), ...over,
 })

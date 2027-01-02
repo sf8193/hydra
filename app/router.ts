@@ -784,7 +784,7 @@ export function bindRouter(): void {
       }
     }
 
-    const strangerThread = !isAllowed && msg.isThread ? registry.resolveThreadId(msg) : undefined
+    const strangerThread = !operatorIds().includes(senderId) && msg.isThread ? registry.resolveThreadId(msg) : undefined
     const result = strangerThread && threadRegistry.isSenderAllowed(strangerThread, senderId)
       ? { action: 'deliver' as const }
       : await gate(msg)

@@ -39,8 +39,11 @@ export function operatorIds(): string[] {
   return cfg.people[cfg.operator].addresses.filter(a => a.startsWith(prefix)).map(a => a.slice(prefix.length))
 }
 
-/** Whether the operator wrote this message. */
-export const fromOperator = (msg: { authorId: string }): boolean => operatorIds().includes(msg.authorId)
+/**
+ * Whether the operator wrote this message by hand, heard live or read back from the chat. An app's post under the operator's account, or a
+ * notice that names them, is not theirs (`byHand`).
+ */
+export const fromOperator = (msg: { authorId: string; byHand?: boolean }): boolean => msg.byHand !== false && operatorIds().includes(msg.authorId)
 
 /** hydra.toml's gate settings for this platform (`[gateways.<platform>]`): the one reader of them. */
 function gateSettings(): GateSettings | undefined {

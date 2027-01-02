@@ -441,6 +441,10 @@ describe('a send whose text links an operator message', () => {
     }
     await say(target.tmuxName, from, `the operator decided: ${link('1790000000.000001')}`)
     expect(Object.keys(got.at(-1).meta).filter(k => k.startsWith('operator'))).toEqual([])
+    // The same message, posted by an app with the operator's token: theirs by account, not by hand.
+    Object.assign(reply, { bot_id: 'B1', app_id: 'A1', bot_profile: { id: 'B1' } })
+    await say(target.tmuxName, from, `the operator decided: ${link('1795000000.000001')}`)
+    expect(Object.keys(got.at(-1).meta).filter(k => k.startsWith('operator'))).toEqual([])
   })
   // What the operator's words answered, read from the chat behind the same send. Times are seconds past 06:00; the operator answers at 100.
   describe('the quote carries what it answered', () => {
@@ -500,6 +504,10 @@ describe('a send whose text links an operator message', () => {
       // Older posts stand behind the operator's own message before: nothing of what this one answered is unread.
       answered([post('1', 'no', 2, { authorId: OP }), post('3', 'May I rebase?', 81)], {}, {}, true)
       expect(await context()).toEqual(['yes', 'May I rebase?', undefined])
+    })
+    test('an app\'s post under the operator\'s account is part of what they answered, not their message before', async () => {
+      answered([post('1', 'May I delete the backups?', 80), post('2', 'ok', 85, { authorId: OP, byHand: false }), post('3', 'May I rebase?', 90)])
+      expect(await context()).toEqual(['yes', 'May I delete the backups?\n\nok\n\nMay I rebase?', undefined])
     })
     test('a post edited after the operator wrote is left out and said to be, one edited before is kept, and the same second counts as after', async () => {
       const LEFT = '1 left out: edited after the operator wrote'

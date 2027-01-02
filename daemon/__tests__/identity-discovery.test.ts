@@ -136,7 +136,7 @@ describe('G2: handleForkIntercept discovers only for Claude→Claude', () => {
     registry.setThread(info.threadId, info.sessionId)
     return {
       id: 'msg-idd', channelId: info.threadId, authorId: 'u1', authorUsername: 'operator',
-      content: 'fork', isDM: false, isThread: true, isBot: false,
+      content: 'fork', isDM: false, isThread: true, isBot: false, byHand: true,
       parentChannelId: 'parent-idd', hasExistingThread: false, existingThreadId: null,
       referenceMessageId: null, effectiveThreadId: info.threadId, attachments: [], createdAt: new Date(),
     }

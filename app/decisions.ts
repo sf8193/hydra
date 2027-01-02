@@ -13,7 +13,7 @@ import { basename } from 'path'
 import { STATE_DIR, gateway } from '../infra/config.js'
 import { decisionsEnabled, hydraConfigLoadedOk, onHydraConfigLoad } from '../infra/hydra-config.js'
 import { formatDuration, safeSend } from '../infra/util.js'
-import { operatorIds } from '../sessions/access.js'
+import { fromOperator, operatorIds } from '../sessions/access.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
@@ -304,7 +304,7 @@ export async function answerDecision(callerSessionId: string | undefined, args: 
   if (!valid.includes(choice)) throw new Error(`answer_decision: choice is one of ${valid.join(', ')}`)
   const m = await (gateway.readTyped?.(asked.thread, args.message_id) ?? gateway.fetchMessageById(asked.thread, args.message_id))
   if (!m) throw new Error(`answer_decision: no message ${args.message_id} in your thread`)
-  if (!operatorIds().includes(m.authorId)) throw new Error(`answer_decision: message ${args.message_id} is not the operator's`)
+  if (!fromOperator(m)) throw new Error(`answer_decision: message ${args.message_id} is not the operator's`)
   if (m.createdAt.getTime() < Date.parse(asked.at)) throw new Error(`answer_decision: message ${args.message_id} was sent before decision ${asked.id} was asked`)
   // Silence is never the operator's answer: a reply sent at or after the expiry answers nothing (an expiry has been or will be written).
   if (expiredBy(asked, m.createdAt.getTime())) throw new Error(`answer_decision: message ${args.message_id} was sent after decision ${asked.id} expired (${asked.expiresAt}); if it still needs a choice, ask again`)

@@ -1,4 +1,5 @@
 import { appOfEntry, archiveUrl, conversationId, TOP_LEVEL } from '../../shared/slack-conversation.js'
+import { HUMAN_SUBTYPES } from '../../shared/slack-author.js'
 import { isDmPlace } from '../../config/types.js'
 import { HYDRA_ACTOR } from '../../shared/events.js'
 import { hearsApp } from '../../config/hears.js'
@@ -39,8 +40,6 @@ const OURS_KEEP = 300
 
 // Event subtypes that are ordinary messages. Edits, deletes, joins and the rest are not.
 const PLAIN_SUBTYPES = new Set([undefined, 'thread_broadcast', 'file_share', 'bot_message'])
-// Human-authored message subtypes eligible for operator edit delivery (excludes bot_message and system notices).
-const HUMAN_SUBTYPES = new Set([undefined, 'thread_broadcast', 'file_share'])
 
 /**
  * What the table does with a Slack event: which app hears it, what it means (a tag, a DM, a follow-up, a reaction), whether the sender may be heard,

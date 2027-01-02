@@ -30,7 +30,7 @@ const mk = (id: string, extra: Record<string, unknown> = {}) => registry.set(id,
   adapter: { stop: async () => {}, liveness: () => 'alive', isConnected: () => false }, sessionType: 'thread_owner', specialist: 'ops', ...extra,
 } as any)
 const inbound = (): InboundMessage => ({
-  id: '111', channelId: 'chan', authorId: 'u1', authorUsername: 'person', content: 'see file', isDM: false, isThread: false, isBot: false, parentChannelId: null,
+  id: '111', channelId: 'chan', authorId: 'u1', authorUsername: 'person', content: 'see file', isDM: false, isThread: false, isBot: false, byHand: true, parentChannelId: null,
   hasExistingThread: false, existingThreadId: null, referenceMessageId: null, effectiveThreadId: null,
   attachments: [{ id: 'A1', name: 'report.pdf', contentType: 'application/pdf', size: 4, url: 'https://x/a' }], createdAt: new Date(0),
 })
