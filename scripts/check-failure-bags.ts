@@ -3,7 +3,8 @@
 // Uses TypeScript's own parser (`ts.createSourceFile`, devDependency pinned to 6.x — TS 7 dropped the JS compiler API).
 // Scoped to failure shapes so config bags, request objects, React props, and static profile tables stay untouched.
 // Out of scope: `.tsx` (0 files contain `ok: false` or `Failure`), non-`ok` `status: 'rejected'` unions (e.g. DeliveryResult),
-// cross-file `& ImportedType`, `interface extends`, `Partial<...>`, and optional methods (`foo?(): void`).
+// cross-file `& ImportedType`, `interface extends`, `Partial<...>`, `NonNullable<...>`, generic alias `typeArguments`,
+// namespace/merged interfaces, boolean type aliases, `true | never`, computed property names, and optional methods (`foo?(): void`).
 //   bun scripts/check-failure-bags.ts
 //   bun scripts/check-failure-bags.ts --list
 
@@ -20,7 +21,7 @@ export const MAX_OPTIONAL_BOOLS = 1
 export const ALLOWED: readonly string[] = []
 
 const MAX_PRODUCT_ARMS = 64
-const UNWRAP_WRAPPERS = new Set(['Readonly', 'Promise', 'Array', 'ReadonlyArray'])
+const CONTAINER_WRAPPERS = new Set(['Promise', 'Array', 'ReadonlyArray'])
 const skip = (p: string) =>
   !p.endsWith('.ts')
   || p.endsWith('.d.ts')
@@ -64,11 +65,23 @@ function classifyBoolNode(node: ts.TypeNode | undefined): 'bool' | 'nullish' | '
   return 'other'
 }
 
-function unwrapTransparent(node: ts.TypeNode): ts.TypeNode | null {
+/** Wrappers that keep object shape intact inside `&` intersections (`(...)`, `Readonly<T>`, `readonly T`). */
+function unwrapShapeWrapper(node: ts.TypeNode): ts.TypeNode | null {
   if (ts.isParenthesizedTypeNode(node)) return node.type
   if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) return node.type
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && node.typeName.text === 'Readonly' && node.typeArguments?.length === 1) {
+    return node.typeArguments[0]
+  }
+  return null
+}
+
+/** Container wrappers unwrapped only outside `&` factors so `{ ok: false }[] & { b?: true }` does not merge `{ b?: true }` inward. */
+function unwrapContainerWrapper(node: ts.TypeNode): ts.TypeNode | null {
   if (ts.isArrayTypeNode(node)) return node.elementType
-  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && UNWRAP_WRAPPERS.has(node.typeName.text) && node.typeArguments?.length === 1) {
+  if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword && ts.isArrayTypeNode(node.type)) {
+    return node.type.elementType
+  }
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && CONTAINER_WRAPPERS.has(node.typeName.text) && node.typeArguments?.length === 1) {
     return node.typeArguments[0]
   }
   return null
@@ -88,9 +101,14 @@ function expandType(
   visiting: Set<string>,
   consumedLiterals: Set<ts.TypeLiteralNode>,
   recordConsumed: boolean,
+  inIntersection = false,
 ): { arms: Arm[]; overflow: boolean } {
-  const inner = unwrapTransparent(node)
-  if (inner) return expandType(inner, byName, visiting, consumedLiterals, recordConsumed)
+  const shapeInner = unwrapShapeWrapper(node)
+  if (shapeInner) return expandType(shapeInner, byName, visiting, consumedLiterals, recordConsumed, inIntersection)
+  if (!inIntersection) {
+    const containerInner = unwrapContainerWrapper(node)
+    if (containerInner) return expandType(containerInner, byName, visiting, consumedLiterals, recordConsumed, false)
+  }
   if (ts.isTypeLiteralNode(node)) {
     if (recordConsumed) consumedLiterals.add(node)
     return { arms: [[node.members]], overflow: false }
@@ -98,16 +116,17 @@ function expandType(
   if (ts.isUnionTypeNode(node)) {
     const arms: Arm[] = []
     for (const part of node.types) {
-      const res = expandType(part, byName, visiting, consumedLiterals, recordConsumed)
+      const res = expandType(part, byName, visiting, consumedLiterals, recordConsumed, false)
       if (res.overflow) return res
       arms.push(...res.arms)
+      if (arms.length > MAX_PRODUCT_ARMS) return { arms: [], overflow: true }
     }
     return { arms, overflow: false }
   }
   if (ts.isIntersectionTypeNode(node)) {
     let arms: Arm[] = [[]]
     for (const factor of node.types) {
-      const res = expandType(factor, byName, visiting, consumedLiterals, recordConsumed)
+      const res = expandType(factor, byName, visiting, consumedLiterals, recordConsumed, true)
       if (res.overflow) return res
       const next: Arm[] = []
       for (const a of arms) {
@@ -127,7 +146,7 @@ function expandType(
       visiting.add(name)
       const res = ts.isInterfaceDeclaration(def.node)
         ? { arms: [[def.node.members]], overflow: false }
-        : expandType(def.node, byName, visiting, consumedLiterals, false)
+        : expandType(def.node, byName, visiting, consumedLiterals, false, inIntersection)
       visiting.delete(name)
       return res
     }
@@ -160,19 +179,23 @@ function mentionsOkFalse(
   node: ts.TypeNode | ts.InterfaceDeclaration,
   byName: ReadonlyMap<string, TypeDef>,
   visited: Set<string>,
+  inIntersection = false,
 ): boolean {
   if (ts.isInterfaceDeclaration(node)) return node.members.some(isOkFalseProperty)
-  const inner = unwrapTransparent(node)
-  if (inner) return mentionsOkFalse(inner, byName, visited)
-  if (ts.isTypeLiteralNode(node)) return node.members.some(isOkFalseProperty)
-  if (ts.isUnionTypeNode(node) || ts.isIntersectionTypeNode(node)) {
-    return node.types.some(t => mentionsOkFalse(t, byName, visited))
+  const shapeInner = unwrapShapeWrapper(node)
+  if (shapeInner) return mentionsOkFalse(shapeInner, byName, visited, inIntersection)
+  if (!inIntersection) {
+    const containerInner = unwrapContainerWrapper(node)
+    if (containerInner) return mentionsOkFalse(containerInner, byName, visited, false)
   }
+  if (ts.isTypeLiteralNode(node)) return node.members.some(isOkFalseProperty)
+  if (ts.isUnionTypeNode(node)) return node.types.some(t => mentionsOkFalse(t, byName, visited, false))
+  if (ts.isIntersectionTypeNode(node)) return node.types.some(t => mentionsOkFalse(t, byName, visited, true))
   if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
     const def = byName.get(node.typeName.text)
     if (def && !visited.has(def.name)) {
       visited.add(def.name)
-      return mentionsOkFalse(def.node, byName, visited)
+      return mentionsOkFalse(def.node, byName, visited, inIntersection)
     }
   }
   return false
@@ -215,6 +238,7 @@ export function scanFailureBags(
     }
 
     const consumedLiterals = new Set<ts.TypeLiteralNode>()
+    const seenInline = new Set<ts.Node>()
     const checkArm = (line: number, arm: Arm, forceFailure: boolean) => {
       const { isOkFalse, optFields, optBools } = analyzeArm(arm)
       if (!forceFailure && !isOkFalse) return
@@ -240,6 +264,7 @@ export function scanFailureBags(
 
     for (const def of defs) {
       const isFailureName = /Failure$/.test(def.name)
+      if (!ts.isInterfaceDeclaration(def.node)) seenInline.add(def.node)
       const arms = ts.isInterfaceDeclaration(def.node)
         ? [[def.node.members]]
         : expandTopLevel(def.line, def.node, new Set([def.name]), isFailureName)
@@ -247,13 +272,30 @@ export function scanFailureBags(
     }
 
     // Also inspect `{ ok: false }` nodes outside top-level type aliases (e.g. inline return types, nested properties).
-    // Climb through parens, intersections, and unions that participate in an enclosing intersection so distributed arms expand once.
-    const seenInline = new Set<ts.Node>()
+    // Only climb a union when an enclosing intersection sits above it so `Bad | { ok: true }` never re-expands `Bad`.
+    const hasEnclosingIntersection = (start: ts.TypeNode): boolean => {
+      let cur = start
+      while (cur.parent && ts.isTypeNode(cur.parent)) {
+        const p = cur.parent
+        if (ts.isIntersectionTypeNode(p)) return true
+        if (unwrapShapeWrapper(p) === cur || ts.isUnionTypeNode(p)) { cur = p; continue }
+        return false
+      }
+      return false
+    }
     const enclosingTypeRoot = (start: ts.TypeNode): ts.TypeNode => {
       let cur = start
       while (cur.parent && ts.isTypeNode(cur.parent)) {
         const p = cur.parent
-        if (ts.isIntersectionTypeNode(p) || ts.isUnionTypeNode(p) || unwrapTransparent(p) === cur) {
+        if (ts.isIntersectionTypeNode(p) || unwrapShapeWrapper(p) === cur) {
+          cur = p
+          continue
+        }
+        if (ts.isUnionTypeNode(p) && hasEnclosingIntersection(p)) {
+          cur = p
+          continue
+        }
+        if (unwrapContainerWrapper(p) === cur && !hasEnclosingIntersection(p)) {
           cur = p
           continue
         }
@@ -327,7 +369,12 @@ if (import.meta.main) {
   const paths = execFileSync('git', ['ls-files', '*.ts'], { cwd, env, encoding: 'utf8' }).split('\n').filter(Boolean)
   const files = paths.map(path => ({ path, text: readFileSync(join(cwd, path), 'utf8') }))
   if (process.argv.includes('--list')) {
-    for (const h of findFailureBags(files)) console.log(`  '${hitKey(h)}',`)
+    const { hits, overflows } = scanFailureBags(files)
+    for (const h of hits) console.log(`  '${hitKey(h)}',`)
+    if (overflows.length) {
+      console.error(`check-failure-bags: ${overflows.length} overflow(s)\n${overflows.map(o => `${o.path}:${o.line}`).join('\n')}`)
+      process.exit(1)
+    }
     process.exit(0)
   }
   const found = violations(files)
