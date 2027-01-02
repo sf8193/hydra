@@ -5,6 +5,8 @@
 //
 // An ask is new when its words change. A session that pushes and asks again in the same words is not told apart: nothing records which
 // reply sent an ask again, so it is still warned.
+//
+// It goes once web/merge.tsx merges by `askId`: an item's ask keeps its own head (shared/items.ts askedSha).
 
 import { existsSync, readFileSync } from 'fs'
 import { githubGql, readPr, type Gql } from '../connectors/github/pr-merge.js'

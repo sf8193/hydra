@@ -2,13 +2,18 @@
 
 import { githubGql, mergePr, readPr, type Gql } from '../connectors/github/pr-merge.js'
 import { recordMergedPr } from '../connectors/github/merged-prs.js'
+import { endWatchesAbove } from '../connectors/github/pr-watch.js'
+import { emit } from '../infra/event-bus.js'
 import { standingProgress } from '../infra/home-status.js'
+import { prEndedTold, tellPrEndedOnce } from '../infra/idempotency.js'
 import { registry, type SessionProgress } from '../sessions/registry.js'
+import { openMergeAsks } from '../sessions/items.js'
 import { nowMs } from '../shared/clock.js'
-import { PR } from '../shared/pr-url.js'
+import { PR, prKey } from '../shared/pr-url.js'
 import { linesAreNeeds, mergePrUrl, type BoardNeed, type HomeBoard } from '../shared/home-board.js'
 import type { Act, BoardResponse, MergeAsk, MergeCard } from '../shared/web-api.js'
 import { attr } from '../shared/untrusted-text.js'
+import { notifyPrEndedOnce } from './item-closers.js'
 
 export type MergeDeps = {
   board: () => Promise<BoardResponse>
@@ -59,8 +64,14 @@ export async function mergeCards(thread: string, deps: Pick<MergeDeps, 'board' |
 /** One PR, asked of or not, to say what became of a merge whose answer was lost. Reading only; it waits for a merge under way. */
 export async function prState(url: string, gql: Gql = githubGql): Promise<MergeCard[]> {
   if (!PR.test(url)) return []
-  await running.get(url)
+  await running.get(prKey(url))
   return [await card('', url, gql)]
+}
+
+/** Told in the thread that asked, wherever the operator tapped. */
+const askOf = (askId: string): { thread: string; url: string } | undefined => {
+  const ask = openMergeAsks().find(a => a.askId === askId)
+  return ask && { thread: ask.threadId, url: ask.prUrl }
 }
 
 type Tapped = Extract<Act, { kind: 'merge' }>
@@ -68,9 +79,9 @@ type Tapped = Extract<Act, { kind: 'merge' }>
 /** undefined: it is merged and the session told. A string says why not. Safe to repeat: the PR is read first. */
 export function mergeAct(thread: string, act: Tapped, deps: MergeDeps): Promise<string | undefined> {
   // Noted before anything is awaited. `merge` never throws, so the next in line always runs.
-  const turn = (running.get(act.url) ?? Promise.resolve()).then(() => merge(thread, act, deps))
-  running.set(act.url, turn)
-  void turn.then(() => { if (running.get(act.url) === turn) running.delete(act.url) })
+  const turn = (running.get(prKey(act.url)) ?? Promise.resolve()).then(() => merge(thread, act, deps))
+  running.set(prKey(act.url), turn)
+  void turn.then(() => { if (running.get(prKey(act.url)) === turn) running.delete(prKey(act.url)) })
   return turn
 }
 
@@ -79,8 +90,10 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
   // Nothing here throws: a thrown act would answer every retry of its key with the same failure.
   try {
     // Looked up again now: the question may have closed since it was shown.
-    const asked = asksIn(await deps.board(), thread).find(m => m.need === act.need)
+    const asked = act.askId ? askOf(act.askId) : asksIn(await deps.board(), thread).find(m => m.need === act.need)
     if (!asked) return 'Nobody is asking for this merge any more'
+    // The tap holds its place by the address it came with (`running`).
+    if (prKey(asked.url) !== prKey(act.url)) return 'It changed since you looked'
     let pr = await readPr(asked.url, gql)
     if (pr.facts.state === 'CLOSED') return 'It was closed without merging'
     if (pr.facts.state === 'OPEN') {
@@ -95,9 +108,18 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
       }
     }
     // The title is its author's words sent in the operator's name: quoted so it cannot end its own quote.
-    recordMergedPr({ prUrl: pr.facts.url, ...(pr.facts.title && { title: pr.facts.title }), threadId: thread, at: nowMs() })
-    try { await deps.say(thread, `merge ${asked.url} ${act.sha}`, `Merged: ${attr(pr.facts.title)} (${pr.facts.repo}#${pr.facts.number})`) }
-    catch (err) { return `Merged, but the session was not told: ${why(err)}` }
+    recordMergedPr({ prUrl: pr.facts.url, ...(pr.facts.title && { title: pr.facts.title }), threadId: asked.thread, at: nowMs() })
+    endWatchesAbove(pr.facts.url, asked.thread)
+    const told = tellPrEndedOnce(pr.facts.url, 'merged', asked.thread, () =>
+      deps.say(asked.thread, `merge ${asked.url} ${act.sha}`, `Merged: ${attr(pr.facts.title)} (${pr.facts.repo}#${pr.facts.number})`).then(() => true))
+    // Only once the telling is under way: what closes the ask tells its thread too, unless someone is.
+    emit('pr:observed', { prUrl: pr.facts.url, state: 'MERGED', title: pr.facts.title, sha: pr.facts.sha, at: nowMs() })
+    try { await told }
+    catch (err) {
+      // Then hydra tells it, unless what closed the ask is doing so already.
+      await notifyPrEndedOnce({ prUrl: pr.facts.url, how: 'merged', ownerThreadId: asked.thread, title: pr.facts.title })
+      if (!prEndedTold(pr.facts.url, 'merged', asked.thread)) return `Merged, but the session was not told: ${why(err)}`
+    }
     return undefined
   } catch (err) {
     return `Couldn't confirm the merge: ${why(err)}`

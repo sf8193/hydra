@@ -1,5 +1,6 @@
 // The production router: an operator's message in a specialist's own thread while no session is home there.
 // It is held for the specialist, the specialist is started by the rule, and the message lands in its session: never main's.
+import { on } from '../../infra/event-bus.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { gateway, STATE_DIR } from '../../infra/config.js'
 import * as access from '../../sessions/access.js'
@@ -99,8 +100,8 @@ const specialist = (threadId: string, extra: Record<string, unknown> = {}) => {
   setSpecialistThread(name, threadId)
   return name
 }
-const say = (threadId: string, content = 'proceed with it', authorId = OP) =>
-  onMessage({ id: `m${++n}`, channelId: threadId, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: threadId, attachments: [], createdAt: new Date() })
+const say = (threadId: string, content = 'proceed with it', authorId = OP, tapped?: true) =>
+  onMessage({ id: `m${++n}`, channelId: threadId, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: threadId, attachments: [], createdAt: new Date(), ...(tapped && { tapped }) })
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)) }
 const toMain = () => landed.filter(l => l.to === 'main')
 
@@ -173,6 +174,23 @@ test("a chat message from the operator answers what waits on them; a guest's rea
     expect(rec().lastOperatorMessageAt).toBeGreaterThan(5)
     expect(needsOperator(rec(), [])).toBe(false)
   } finally { transport.bridges.delete(live.sessionId) }
+})
+
+// Guards: Merge on Home, which posts "Merged" for the operator, answering a question the session still has open (operator:replied closes it).
+test('what a tap says for the operator ends the turn and is no reply, to a live session or held for a specialist', async () => {
+  const replied: (string | undefined)[] = [], off = on('operator:replied', e => { replied.push(e.messageId) }, 'test')
+  const live = occupy('st-plain-tap', { listening: true })
+  transport.bridges.set(live.sessionId, { sessionId: live.sessionId, socket: { destroyed: false, write: () => true } } as any)
+  specialist('st-thread-tap')
+  try {
+    for (const thread of ['st-plain-tap', 'st-thread-tap']) {
+      await say(thread, 'Merged', OP, true); await settle()
+      expect(registry.get(registry.getByThread(thread)!)!.lastOperatorMessageAt).toBeGreaterThan(0)
+    }
+    expect(replied).toEqual([])
+    await say('st-plain-tap'); await settle()
+    expect(replied).toHaveLength(1)
+  } finally { off(); transport.bridges.delete(live.sessionId) }
 })
 
 test('golden: an ordinary session thread is unchanged. Occupied goes to its session; vacant still goes to main, nothing started', async () => {

@@ -3,6 +3,7 @@ import { join } from 'path'
 import { STATE_DIR } from './config.js'
 import { atomicWriteFileSync } from './util.js'
 import { nowMs } from '../shared/clock.js'
+import { prKey } from '../shared/pr-url.js'
 
 export type IdempotencyEntry = {
   key: string
@@ -106,6 +107,36 @@ export function clearIdempotency(key: string): boolean {
 export function listIdempotencyEntries(): IdempotencyEntry[] {
   prune()
   return [...entries.values()]
+}
+
+// ---------------------------------------------------------------------------
+// A PR's end is told to a thread once, whoever sees it first: the poll, a merge from Home, or the ask that closed.
+// ---------------------------------------------------------------------------
+
+const PR_ENDED_TTL_MS = 7 * 24 * 60 * 60_000
+type PrEnd = 'merged' | 'closed'
+const prEndedKeys = (prUrl: string, how: PrEnd): string => `pr-ended:${prKey(prUrl)}:${how}:`
+export const prEndedKey = (prUrl: string, how: PrEnd, threadId: string): string => prEndedKeys(prUrl, how) + threadId
+
+const telling = new Map<string, Promise<boolean>>()
+
+/** Runs `tell` unless the thread has been told. Another caller telling it now is waited for, and its failure leaves this one to tell. True: `tell` landed. */
+export async function tellPrEndedOnce(prUrl: string, how: PrEnd, threadId: string, tell: () => Promise<boolean>): Promise<boolean> {
+  const key = prEndedKey(prUrl, how, threadId)
+  for (let other = telling.get(key); other; other = telling.get(key)) if (await other) return false
+  if (prEndedTold(prUrl, how, threadId)) return false
+  const run = tell().then(landed => { if (landed) registerIdempotency(key, '', PR_ENDED_TTL_MS, 'completed'); return landed }).finally(() => telling.delete(key))
+  telling.set(key, run.catch(() => false))
+  return run
+}
+
+/** Whether the thread has been told. */
+export const prEndedTold = (prUrl: string, how: PrEnd, threadId: string): boolean => checkIdempotency(prEndedKey(prUrl, how, threadId)).blocked
+
+/** A closed PR seen open again: its next close is news, to the watch's own delivery key (pr-watch.ts deliverToWatchThread) too. */
+export function forgetPrClosed(prUrl: string): void {
+  const keys = [prEndedKeys(prUrl, 'closed'), `prwatch:${prKey(prUrl)}:closed:`]
+  for (const e of listIdempotencyEntries()) if (keys.some(k => e.key.startsWith(k))) clearIdempotency(e.key)
 }
 
 load()

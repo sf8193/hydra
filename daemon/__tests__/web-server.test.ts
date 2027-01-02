@@ -301,7 +301,7 @@ test('a session that could not start may be tried again with the same key', asyn
 test('what a tap tells the session goes once for two devices, and a tap it could not tell may be tried again', async () => {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   const heard: unknown[] = []
-  web.onMessage(async msg => { heard.push([msg.content, msg.sentFrom]) })
+  web.onMessage(async msg => { heard.push([msg.content, msg.sentFrom, msg.tapped]) })
   let down: string | undefined = 'the session is still ending'
   const sends = webSends(web.page, {
     sentFile: join(mkdtempSync(join(tmpdir(), 'web-sends-')), 'sent.json'),
@@ -314,7 +314,7 @@ test('what a tap tells the session goes once for two devices, and a tap it could
   expect(await tap('phone')).toBe('the session is still ending')
   down = undefined
   expect(await Promise.all([tap('phone'), tap('computer')])).toEqual([undefined, undefined])
-  expect(heard).toEqual([['Merged', 'phone']])
+  expect(heard).toEqual([['Merged', 'phone', true]])   // and not as the operator's own words, which would answer its open questions
 })
 
 test('the page hears its key back, deletes, and that main got a message', async () => {

@@ -68,16 +68,26 @@ export const canCrossThread = (caller: SessionInfo): boolean =>
  * unrelated session spawned into an ended parent's thread never inherits authority over the old parent's lineage.
  */
 export function isAboveThreadByParent(caller: SessionInfo, targetThreadId: string): boolean {
-  if (!canCrossThread(caller)) return false
-  const parentOf = parentsOf()
-  const startId = registry.getByThread(targetThreadId) ?? threadRegistry.get(targetThreadId)?.sessionHistory.at(-1)?.sessionId
-  if (!startId) return false
-  const seen = new Set<string>()
-  for (let at: string | null | undefined = parentOf.get(startId); at && !seen.has(at); at = parentOf.get(at)) {
-    if (at === caller.sessionId) return true
+  return canCrossThread(caller) && hasAncestor(targetThreadId, caller.sessionId)
+}
+
+/** The session in a thread, else the last one that was. */
+const lastIn = (threadId: string): string | undefined => registry.getByThread(threadId) ?? threadRegistry.get(threadId)?.sessionHistory.at(-1)?.sessionId
+
+function hasAncestor(threadId: string, sessionId: string): boolean {
+  const parentOf = parentsOf(), seen = new Set<string>()
+  for (let at = parentOf.get(lastIn(threadId) ?? ''); at && !seen.has(at); at = parentOf.get(at)) {
+    if (at === sessionId) return true
     seen.add(at)
   }
   return false
+}
+
+/** Whether `above`'s session, live or ended, is above `threadId`'s by parent at any depth. Kinship, not permission: what a
+ *  session may do asks isAboveThread. Not by spawnerThreadId: the session in the spawner's thread now may be another's. */
+export function isThreadAbove(above: string, threadId: string): boolean {
+  const id = lastIn(above)
+  return !!id && hasAncestor(threadId, id)
 }
 
 /**

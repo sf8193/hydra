@@ -116,10 +116,10 @@ export function clearReplied(info: ReplyFields, chatId: string, messageId: strin
   return true
 }
 
-/** A message delivered to the session; `fromOperator` when the operator wrote it, which answers what waits on them (needsOperator). */
-export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = nowMs(), message?: string): void {
+/** A message delivered to the session; `fromOperator` when the operator wrote it, which answers what waits on them (needsOperator), or `tapped` what sent it. */
+export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = nowMs(), message?: string, tapped?: true): void {
   info.lastUserMessageAt = now
-  if (fromOperator) markOperatorWrote(info, now, message)
+  if (fromOperator) (tapped ? markOperatorTapped : markOperatorWrote)(info, now, message)
 }
 
 type OperatorMarkTarget = ReplyMarks & WaitFields & Partial<Pick<SessionInfo, 'sessionId' | 'tmuxName' | 'threadId'>>
@@ -131,7 +131,11 @@ const waitsForAnswer = (info: OperatorMarkTarget): boolean =>
 /** The operator's message reached the session, by any path: it answers what waits on them (needsOperator) and ends a standing "you" turn once per turn. */
 export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs(), message?: string): void {
   markAnswered(info, now, { message })
+  if (info.sessionId && info.threadId) emit('operator:replied', { sessionId: info.sessionId, threadId: info.threadId, ...(message && { messageId: message }), at: now })
 }
+
+/** The operator tapped a button that answers the session (its last decision card, Merge): its turn ends, and the questions it asked in words stay open. */
+export const markOperatorTapped = (info: OperatorMarkTarget, now: number, message?: string): void => markAnswered(info, now, { message })
 
 /** The operator cleared what waits on them with nothing sent (Done): it closes as a message closes it, and is not logged as an answer. */
 export function markOperatorDismissed(info: OperatorMarkTarget, now = nowMs()): void {

@@ -22,7 +22,7 @@ export type CloseReason = 'done' | 'answered' | 'merged' | 'pr_closed' | 'withdr
 type AskMeta = { askId: string; askedAt: number; contextMsgId?: string; contextMsgUrl?: string }
 export type OperatorAskMeta =
   | ({ ask: 'answer' | 'do' } & AskMeta)
-  | ({ ask: 'merge'; prUrl: string; /** The PR's head when it was asked; null: not known (yet). */ askedSha: string | null; /** The newest head seen on GitHub. */ headSha?: string } & AskMeta)
+  | ({ ask: 'merge'; prUrl: string; /** The PR's head when it was asked; null: not known (yet). */ askedSha: string | null; /** The newest head seen on GitHub, and when it was asked for, ms. */ headSha?: string; headShaAt?: number } & AskMeta)
 
 export type ItemHolder =
   | { kind: 'me' | 'queued' }
@@ -60,6 +60,8 @@ export type DeltaContext = {
   resolveChild: (name: string) => { threadId: string; name: string } | undefined
   /** An ask id no stored item has. */
   mintAskId: () => string
+  /** Whether hydra knows this PR merged (connectors/github/merged-prs.ts). It outlives the item that asked, whose key may be another task's by now. */
+  isMergedPr?: (canonicalPrUrl: string) => boolean
 } & Pick<AskMeta, 'contextMsgId' | 'contextMsgUrl'>
 
 /** `ended`: what nothing waits on any more, as it ended: items closed, and asks that another ask or holder took the place of (`withdrawn`). */
@@ -124,7 +126,7 @@ function nextItem(was: ThreadItem | undefined, { key, on: onWord, raw }: ItemDel
     const plain = sent === 'answer' ? sent : 'do'
     const ask: AskKind = prUrl ? 'merge' : plain
     if (sent !== undefined && ask !== sent) notes.push(`"${key}": stored as ask "do" (${sent === 'merge' ? 'a merge needs its GitHub PR url' : 'ask must be "answer", "merge" or "do"'})`)
-    if (prUrl && [...all].some(i => mergedPr(i) === prUrl)) {
+    if (prUrl && (ctx.isMergedPr?.(prUrl) || [...all].some(i => mergedPr(i) === prUrl))) {
       notes.push(`"${key}": not asked, ${prUrl} is already merged`)
       return undefined
     }
@@ -137,7 +139,7 @@ function nextItem(was: ThreadItem | undefined, { key, on: onWord, raw }: ItemDel
     }
     // Asked again (ask: "merge" sent), a merge covers the PR's head as it is now: unknown until it is read (mergeAsksToRefresh). An edit that leaves ask out asks nothing anew.
     const merge = kept?.ask === 'merge' ? kept : undefined
-    on = prUrl ? { kind: 'operator', ask: 'merge', ...meta, prUrl, askedSha: raw.ask === undefined && merge ? merge.askedSha : null, ...(merge?.headSha && { headSha: merge.headSha }) }
+    on = prUrl ? { kind: 'operator', ask: 'merge', ...meta, prUrl, askedSha: raw.ask === undefined && merge ? merge.askedSha : null, ...(merge?.headSha && { headSha: merge.headSha, headShaAt: merge.headShaAt }) }
       : { kind: 'operator', ask: plain, ...meta }
   } else {
     const child = ctx.resolveChild(onWord)
@@ -208,7 +210,7 @@ function storedHolder(raw: unknown): ItemHolder | undefined {
   const meta: AskMeta = { askId: o.askId, askedAt: o.askedAt, ...(str(o.contextMsgId) && { contextMsgId: o.contextMsgId }), ...(str(o.contextMsgUrl) && { contextMsgUrl: o.contextMsgUrl }) }
   if (o.ask !== 'merge') return { kind: 'operator', ask: o.ask, ...meta }
   const pr = str(o.prUrl) ? canonicalPr(o.prUrl) : null
-  return pr ? { kind: 'operator', ask: 'merge', ...meta, prUrl: pr.prUrl, askedSha: str(o.askedSha) ? o.askedSha : null, ...(str(o.headSha) && { headSha: o.headSha }) } : undefined
+  return pr ? { kind: 'operator', ask: 'merge', ...meta, prUrl: pr.prUrl, askedSha: str(o.askedSha) ? o.askedSha : null, ...(str(o.headSha) && { headSha: o.headSha, ...(num(o.headShaAt) && { headShaAt: o.headShaAt }) }) } : undefined
 }
 
 function storedLife(raw: unknown): ItemLife | undefined {

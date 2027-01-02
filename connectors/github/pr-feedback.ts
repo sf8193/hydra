@@ -37,10 +37,13 @@ export type WatchEntry = {
   greenWokenSha?: string
   // Last seen merge-conflict state (GitHub mergeable === false). Alert only on the flip to true.
   lastConflict?: boolean
-  // Started by a link in a reply (autoWatch), not asked for: the first session to name a PR is not always the one
+  // Started by a link in a reply (autoWatch), or by asking for its merge (isCloseOnlyAuto), not asked for: the first session to name a PR is not always the one
   // working on it, so an explicit feedback watch from another target takes this watch over.
   auto?: true
 }
+
+/** Made when its session asked for the PR's merge (pr-watch.ts ensureMergeCloseWatch), only to hear it end: no other session takes it over. */
+export const isCloseOnlyAuto = (e: WatchEntry): boolean => !!e.auto && e.wakeOn?.length === 1 && e.wakeOn[0] === 'close'
 
 /** Order for pr-watches.json: for each PR, watches WITH feedback come last (explicit feedback last of all),
  *  so an older build that loads into Map<prUrl, WatchEntry> keeps the builder's feedback watch on revert. */

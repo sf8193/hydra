@@ -6,6 +6,7 @@ import { join } from 'path'
 import { askedHeads } from '../app/web-merge-heads.js'
 import { mergeAct, mergeAsks, type MergeDeps } from '../app/web-merge.js'
 import { MERGE, READ, readPr } from '../connectors/github/pr-merge.js'
+import { clearIdempotency, prEndedKey } from '../infra/idempotency.js'
 import { kept } from '../web/store.js'
 import type { HomeBoard } from '../shared/home-board.js'
 import type { BoardResponse } from '../shared/web-api.js'
@@ -66,7 +67,9 @@ test('a moved head, a closed need and a refusal merge nothing and tell nothing',
 test('already merged, or merged with its answer lost, is merged: one call at most, and the session is told', async () => {
   const done = github({ state: 'MERGED' })
   const lost = github({ lose: true })
-  expect([await tap(done.deps), await tap(lost.deps)]).toEqual([undefined, undefined])
+  expect(await tap(done.deps)).toBeUndefined()
+  clearIdempotency(prEndedKey(url, 'merged', 'web-otter'))   // two merges, not one tapped twice
+  expect(await tap(lost.deps)).toBeUndefined()
   expect([done.seen.merges, lost.seen.merges]).toEqual([0, 1])
   expect(lost.seen.said).toEqual(['Merged: "Fix" (o/r#7)'])
 })

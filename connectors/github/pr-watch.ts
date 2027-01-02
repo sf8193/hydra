@@ -16,12 +16,16 @@ import {
   type CheckResult, type CheckStatusType, type GhCheckRunsResponse, type GhCombinedStatusResponse, type WakeEvent,
 } from './pr-checks.js'
 import {
-  advanceSince, earliestSince, filterSince, formatFeedbackMessage, maxId, mergeById, mergeWatchCollision,
+  advanceSince, formatFeedbackMessage, isCloseOnlyAuto, maxId, mergeWatchCollision,
   selectNewIssueComments, selectNewReviewComments, selectNewReviews, serializeWatches,
   type GhIssueComment, type GhReview, type GhReviewComment, type PRComment, type PRReview, type WatchEntry,
 } from './pr-feedback.js'
 import { spelledBare, spelledTo } from '../../shared/target-kind.js'
-import { parsePrUrl } from '../../shared/pr-url.js'
+import { canonicalPr, parsePrUrl, prKey } from '../../shared/pr-url.js'
+import { emit } from '../../infra/event-bus.js'
+import { tellPrEndedOnce } from '../../infra/idempotency.js'
+import { isThreadAbove } from '../../sessions/lineage.js'
+import { fetchCommentsForGroup, type CommentLookup } from './pr-comments.js'
 import { recordMergedPr } from './merged-prs.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
@@ -102,10 +106,10 @@ export function reportGithubPost(sessionId: string, since: string, args: { done?
 // State — keyed by (prUrl, to) so several sessions can watch one PR
 // ---------------------------------------------------------------------------
 
-const watchKey = (prUrl: string, to: string): string => `${prUrl}\0${to}`
+const watchKey = (prUrl: string, to: string): string => `${prKey(prUrl)}\0${to}`
 const watches = new Map<string, WatchEntry>()
 const hasWatch = (entry: WatchEntry): boolean => watches.get(watchKey(entry.prUrl, entry.to)) === entry
-const watchesForPr = (prUrl: string): WatchEntry[] => [...watches.values()].filter(e => e.prUrl === prUrl)
+const watchesForPr = (prUrl: string): WatchEntry[] => [...watches.values()].filter(e => e.prUrl === prKey(prUrl))
 
 const toldUnreadable = new WeakSet<WatchEntry>()
 // In-flight green claims stay out of WatchEntry so a sibling's persist() never writes an unlanded claim to disk.
@@ -118,7 +122,6 @@ const tryClaimSha = (map: WeakMap<WatchEntry, Set<string>>, entry: WatchEntry, s
   set.add(sha)
   return true
 }
-const MAX_COMMENT_PAGES = 5
 const PERSIST_FILE = join(STATE_DIR, 'pr-watches.json')
 const POLL_INTERVAL_MS = 3 * 60 * 1000
 let pollTimer: ReturnType<typeof setInterval> | undefined
@@ -187,6 +190,7 @@ export function parsePersistedWatches(raw: string): WatchEntry[] {
       Object.assign(entry, targetOf(owner.sessionId, owner.threadId))
     }
     delete entry.sessionId
+    entry.prUrl = prKey(entry.prUrl)
     kept.push(entry)
   }
   return kept
@@ -232,9 +236,6 @@ async function fetchCheckStatus(ref: PrRef & { prUrl: string }, prData?: GhPullR
   return summarizeCheckStatus(headSha, checks, combinedStatus, ref.prUrl)
 }
 
-type CommentBatch<T> = { items: T[]; capped: boolean }
-type CommentLookup<T> = (cursor: string) => CommentBatch<T> | null
-
 type SharedPrFetch = {
   prData: GhPullRequest | null
   reviewComments: CommentLookup<GhReviewComment> | null
@@ -243,49 +244,12 @@ type SharedPrFetch = {
   checkResult: CheckResult | null
 }
 
-/** Page a single cursor from page 1 (or an already-fetched page 1) up to MAX_COMMENT_PAGES with no gaps. */
-async function fetchCursorPages<T extends { id: number }>(
-  basePath: string, cursor: string, prUrl: string, label: string, firstPage?: T[],
-): Promise<CommentBatch<T> | null> {
-  const first = firstPage ?? await ghApi<T[]>(`${basePath}?since=${cursor}&per_page=100`)
-  if (!Array.isArray(first)) return null
-  if (first.length < 100) return { items: first, capped: false }
-  const byId = new Map<number, T>()
-  mergeById(byId, first)
-  let capped = true
-  for (let page = 2; page <= MAX_COMMENT_PAGES; page++) {
-    const next = await ghApi<T[]>(`${basePath}?since=${cursor}&per_page=100&page=${page}`)
-    if (!Array.isArray(next)) return null
-    const added = mergeById(byId, next)
-    if (next.length < 100 || added === 0) { capped = false; break }
-  }
-  if (capped) process.stderr.write(`daemon: pr-watch: ${prUrl} hit ${MAX_COMMENT_PAGES * 100} ${label} in one poll — resuming next poll\n`)
-  return { items: [...byId.values()], capped }
-}
-
-/** One shared fetch while under 100 items; on overflow, page separately from each distinct cursor so no watcher sees a gap. */
-async function fetchCommentsForGroup<T extends { id: number; updated_at?: string; created_at?: string }>(
-  basePath: string, cursors: readonly string[], prUrl: string, label: string,
-): Promise<CommentLookup<T>> {
-  const earliest = earliestSince(cursors)
-  const first = await ghApi<T[]>(`${basePath}?since=${earliest}&per_page=100`)
-  if (!Array.isArray(first)) return () => null
-  if (first.length < 100) return (cursor: string) => ({ items: filterSince(first, cursor), capped: false })
-  const distinct = [...new Set(cursors)]
-  const entries = await Promise.all(distinct.map(async c => [
-    c,
-    await fetchCursorPages<T>(basePath, c, prUrl, label, c === earliest ? first : undefined),
-  ] as const))
-  const byCursor = new Map(entries)
-  return (cursor: string) => byCursor.get(cursor) ?? null
-}
-
 async function fetchSharedFeedback(ref: PrRef & { prUrl: string }, feedbackEntries: readonly WatchEntry[], wantsChecks: boolean, prData: GhPullRequest | null): Promise<SharedPrFetch> {
   const wantFb = feedbackEntries.length > 0
   const [reviewComments, reviews, issueComments, checkResult] = await Promise.all([
-    wantFb ? fetchCommentsForGroup<GhReviewComment>(`${prPath(ref)}/comments`, feedbackEntries.map(e => e.reviewCommentsSince ?? e.lastCheckedAt), ref.prUrl, 'review comments') : Promise.resolve(null),
+    wantFb ? fetchCommentsForGroup<GhReviewComment>(ghApi, `${prPath(ref)}/comments`, feedbackEntries.map(e => e.reviewCommentsSince ?? e.lastCheckedAt), ref.prUrl, 'review comments') : Promise.resolve(null),
     wantFb ? ghApi<GhReview[]>(`${prPath(ref)}/reviews?per_page=100`) : Promise.resolve(null),
-    wantFb ? fetchCommentsForGroup<GhIssueComment>(`repos/${ref.owner}/${ref.repo}/issues/${ref.prNumber}/comments`, feedbackEntries.map(e => e.issueCommentsSince ?? e.lastCheckedAt), ref.prUrl, 'issue comments') : Promise.resolve(null),
+    wantFb ? fetchCommentsForGroup<GhIssueComment>(ghApi, `repos/${ref.owner}/${ref.repo}/issues/${ref.prNumber}/comments`, feedbackEntries.map(e => e.issueCommentsSince ?? e.lastCheckedAt), ref.prUrl, 'issue comments') : Promise.resolve(null),
     wantsChecks ? fetchCheckStatus(ref, prData) : Promise.resolve(null),
   ])
   return { prData, reviewComments, reviews: Array.isArray(reviews) ? reviews : null, issueComments, checkResult }
@@ -358,20 +322,35 @@ export async function applyCheckResult(entry: WatchEntry, check: CheckResult | n
 // Poll a PR (shared fetch, isolated per-watcher delivery)
 // ---------------------------------------------------------------------------
 
+/** Merged from Home: the thread that asked is told, so an auto-watch of a thread above it ends here, untold, whether or not a session is in it now. */
+export function endWatchesAbove(prUrl: string, askerThreadId: string): void {
+  for (const entry of watchesForPr(prUrl)) if (entry.auto && isThreadAbove(watchThreadTarget(entry), askerThreadId)) endWatch(entry, 'merged')
+}
+
 async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed'): Promise<void> {
   if (!hasWatch(entry)) return
   if (wakesOn(entry, 'close')) {
     const note = `[PR Watch] ${entry.owner}/${entry.repo}#${entry.prNumber} was ${reason === 'merged' ? 'merged' : 'closed without merging'} (${entry.prUrl}), and is no longer watched. Clear any ask about it from your progress, then do what comes next.`
-    const { transient, changed } = await deliverToWatchThread(entry, reason, note)
-    if (transient || changed) return
+    let owed = false
+    // Keyed by the thread it lands in: a specialist's watch names the specialist, the ask that closed names the thread.
+    await tellPrEndedOnce(entry.prUrl, reason, watchThreadTarget(entry), async () => {
+      const { outcome, transient, changed } = await deliverToWatchThread(entry, reason, note)
+      owed = transient || changed
+      return outcome.ok
+    })
+    if (owed) return
   }
   if (!hasWatch(entry)) return
-  process.stderr.write(`daemon: pr-watch: #${entry.prNumber} ${reason} (→ ${spelledBare(entry.to)}), auto-unwatching\n`)
-  watches.delete(watchKey(entry.prUrl, entry.to))
-  persist()
+  endWatch(entry, reason)
   if (reason === 'merged') {
     recordMergedPr({ prUrl: entry.prUrl, ...(entry.title && { title: entry.title }), threadId: entry.to, at: nowMs() })
   }
+}
+
+function endWatch(entry: WatchEntry, reason: 'merged' | 'closed'): void {
+  process.stderr.write(`daemon: pr-watch: #${entry.prNumber} ${reason} (→ ${spelledBare(entry.to)}), auto-unwatching\n`)
+  watches.delete(watchKey(entry.prUrl, entry.to))
+  persist()
   unpinWatch(entry)
   if (watchesForPr(entry.prUrl).length === 0) ports.onWatchRemoved(entry)
 }
@@ -468,13 +447,14 @@ async function deliverPollToWatch(entry: WatchEntry, shared: SharedPrFetch, poll
 async function pollPrGroup(prUrl: string, group: WatchEntry[]): Promise<void> {
   const live = group.filter(hasWatch)
   if (live.length === 0) return
-  const pollTime = nowDate().toISOString()
+  const at = nowMs(), pollTime = new Date(at).toISOString()
   const ref = live[0]
 
   let prData: GhPullRequest | null = null
   try {
     prData = await fetchPr(ref)
-    const reason = endedAs(prData)
+    const reason = endedAs(prData), sha = prData?.head?.sha
+    if (reason || sha) emit('pr:observed', { prUrl, state: reason === 'merged' ? 'MERGED' : reason ? 'CLOSED' : 'OPEN', ...(sha && { sha }), ...(prData?.title && { title: prData.title }), at })
     if (reason) {
       await Promise.allSettled(live.map(entry => handlePrEnded(entry, reason).catch(err => {
         process.stderr.write(`daemon: pr-watch: end delivery failed for ${prUrl} → ${spelledBare(entry.to)}: ${err}\n`)
@@ -548,6 +528,21 @@ export async function watchPr(prUrl: string, sessionId: string, threadId: string
   return (await startWatch(prUrl, sessionId, threadId, opts)).text
 }
 
+/** A session asked for this PR's merge: its thread hears when the PR ends. A watch it has keeps what it wakes on. */
+export function ensureMergeCloseWatch(prUrl: string, sessionId: string, threadId: string): void {
+  const pr = canonicalPr(prUrl), parsed = pr && parsePrUrl(pr.prUrl)
+  if (!parsed) return
+  const target = targetOf(sessionId, threadId)
+  const own = watches.get(watchKey(pr.prUrl, target.to))
+  if (own && wakesOn(own, 'close')) return
+  if (own) own.wakeOn = [...effectiveWakeOn(own), 'close']
+  else watches.set(watchKey(pr.prUrl, target.to), {
+    prUrl: pr.prUrl, ...parsed, ...target, threadId, lastCheckedAt: nowDate().toISOString(), lastReviewCommentId: 0, lastIssueCommentId: 0, lastReviewId: 0,
+    lastHeadSha: '', lastCheckStatus: 'unknown', createdAt: nowMs(), wakeOn: ['close'], auto: true,
+  })
+  persist()
+}
+
 const PR_URL_RE = /https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/g
 
 /**
@@ -574,16 +569,17 @@ function endedAs(pr: GhPullRequest | null): 'merged' | 'closed' | undefined {
   return pr?.merged ? 'merged' : pr?.state === 'closed' ? 'closed' : undefined
 }
 
-async function startWatch(prUrl: string, sessionId: string, threadId: string, opts: WatchOpts & { auto?: true }): Promise<{ started: boolean; text: string }> {
+async function startWatch(url: string, sessionId: string, threadId: string, opts: WatchOpts & { auto?: true }): Promise<{ started: boolean; text: string }> {
   const wakeList = parseWakeOn(opts.wakeOn)
-  const target = targetOf(sessionId, threadId)
+  const prUrl = prKey(url), target = targetOf(sessionId, threadId)
   const key = watchKey(prUrl, target.to)
   const wantsFeedback = !wakeList || wakeList.includes('feedback')
 
   // Check existing watches before fetching GitHub.
   const existingCheck = (): { started: false; text: string } | undefined => {
     const own = watches.get(key)
-    if (own) {
+    // A link in a reply starts the full watch in place of one made only to hear the PR end (ensureMergeCloseWatch).
+    if (own && !(opts.auto && isCloseOnlyAuto(own))) {
       if (opts.auto) return { started: false, text: `already watching ${prUrl} (→ ${targetName(own)})` }
       return { started: false, text: rewatchOwn(own, { notifyGreen: opts.notifyGreen, wakeList }) }
     }
@@ -595,7 +591,7 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
     }
     // An explicit watch WITH 'feedback' claims an auto-watch from another thread; one WITHOUT 'feedback' leaves it alone.
     if (wantsFeedback) {
-      const strayAuto = watchesForPr(prUrl).find(e => e.auto)
+      const strayAuto = watchesForPr(prUrl).find(e => e.auto && !isCloseOnlyAuto(e))
       if (strayAuto) return { started: false, text: claimAutoWatch(strayAuto, { sessionId, threadId }, { notifyGreen: opts.notifyGreen, wakeList }) }
     }
     return undefined
@@ -718,7 +714,7 @@ function rewatchOwn(entry: WatchEntry, opts: { notifyGreen?: boolean; wakeList?:
   const { logSuffix, textSuffix } = applyWatchUpdates(entry, opts)
   if (updatesWake && opts.wakeList!.includes('feedback')) {
     for (const other of watchesForPr(entry.prUrl)) {
-      if (other !== entry && other.auto) {
+      if (other !== entry && other.auto && !isCloseOnlyAuto(other)) {
         if (addsFeedback && entry.lastReviewCommentId === 0 && entry.lastIssueCommentId === 0 && entry.lastReviewId === 0) {
           Object.assign(entry, {
             lastCheckedAt: other.lastCheckedAt, lastReviewCommentId: other.lastReviewCommentId,

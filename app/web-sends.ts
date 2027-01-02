@@ -110,7 +110,7 @@ export function webSends(page: PageLink, deps: SendDeps) {
   /** One at a time in a chat, so they go in order. Its own lock: the revive takes the thread's. */
   const inOrder = <T>(thread: string, run: () => Promise<T>) => withTargetLock(`web-send ${thread}`, run)
 
-  async function deliver(thread: string, { key, text: typed, files = [], session: to, asks, about, after }: PostRequest, sentFrom: SentFrom): Promise<Outcome> {
+  async function deliver(thread: string, { key, text: typed, files = [], session: to, asks, about, after }: PostRequest, sentFrom: SentFrom, tapped?: true): Promise<Outcome> {
     try {
       const crashed = typeof to === 'object' ? to.crashed : undefined
       const session = crashed === undefined ? to : broughtBack.get(crashed) ?? to
@@ -126,7 +126,7 @@ export function webSends(page: PageLink, deps: SendDeps) {
       if (!deps.takes(page.operator())) return { refused: UNHEARD }
       const text = about && !isTypedCommand(typed, { liveThread: !!revived }) ? answerTo(about, typed) : typed
       const command = hydraAnswers(text, { liveThread: !!revived }) || undefined
-      const id = page.post(thread, text, key, sentFrom, files, command)
+      const id = page.post(thread, text, key, sentFrom, files, { command, tapped })
       answeredLater(thread)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)
@@ -142,7 +142,7 @@ export function webSends(page: PageLink, deps: SendDeps) {
   /** Says something in a chat as the operator, once a key: what a tapped act tells the session. */
   async function say(thread: string, key: string, text: string, sentFrom: SentFrom): Promise<void> {
     // Looked for inside the lock: two devices tapping at once tell it once.
-    const said = await inOrder(thread, async (): Promise<Outcome> => done.get(`${thread} ${key}`) ? { id: '' } : deliver(thread, { key, text }, sentFrom))
+    const said = await inOrder(thread, async (): Promise<Outcome> => done.get(`${thread} ${key}`) ? { id: '' } : deliver(thread, { key, text }, sentFrom, true))
     if (said === 'later' || 'refused' in said) throw new Error(said === 'later' ? 'sessions are still coming back' : said.refused)
   }
 

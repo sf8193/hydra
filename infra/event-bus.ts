@@ -41,6 +41,10 @@ export interface EventMap {
   'items:merge-asked': { threadId: string; sessionId?: string; asks: MergeAskRef[] }
   // Items were closed or dismissed (`life` says which, and how), or an open ask gave way to another ask or holder on its item (`withdrawn`): nothing waits on these asks any more.
   'items:closed': { threadId: string; sessionId?: string; items: ThreadItem[] }
+  // What GitHub said of a PR: its head while open, or that it ended. `at`: when it was asked, ms.
+  'pr:observed': { prUrl: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; sha?: string; title?: string; at: number }
+  // The operator's own message reached a session (infra/home-status.ts markOperatorWrote): not Done, nor what a tap says for them (a decision card, Merge).
+  'operator:replied': { sessionId: string; threadId: string; messageId?: string; at: number }
   // A session was woken by an inbound message while waiting (sessions/message-tally.ts).
   'session:woken': { sessionId: string; wokenAt: number }
   // A thread's waits were set, cancelled, delivered, dropped or moved (sessions/waits.ts).

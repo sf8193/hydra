@@ -1,3 +1,4 @@
+import { prKey } from '../shared/pr-url.js'
 import { endIsTrouble, seeEnd, type SessionEnd, type SessionEndRecord } from './session-end.js'
 import { keepEndedProgress, type EndedProgress } from './ended-progress.js'; import { keepThreadLinks, type KeptLinks } from './thread-links.js'
 import { randomBytes } from 'crypto'
@@ -434,11 +435,10 @@ export class SessionRegistry {
 
   /** Drop a URL from every session's artifact list (a merged or closed PR is no longer a deliverable); persists only when something changed. */
   dropArtifact(url: string): void {
-    let changed = false
+    const target = prKey(url); let changed = false
     for (const info of this.sessions.values()) {
-      if (!info.artifacts?.includes(url)) continue
-      info.artifacts = info.artifacts.filter(u => u !== url)
-      changed = true
+      const next = info.artifacts?.filter(u => prKey(u) !== target)
+      if (next && next.length !== info.artifacts!.length) { info.artifacts = next; changed = true }
     }
     if (changed) this.persist()
   }

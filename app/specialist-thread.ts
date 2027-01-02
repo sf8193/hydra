@@ -29,7 +29,7 @@ import { join } from 'path'
 import type { InboundMessage } from '../gateways/gateway.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { gateway, STATE_DIR } from '../infra/config.js'
-import { markOperatorWrote } from '../infra/home-status.js'
+import { markOperatorTapped, markOperatorWrote } from '../infra/home-status.js'
 import { fromOperator } from '../sessions/access.js'
 import { ensureSpecialist, SpecialistError } from './specialist-deliver.js'
 import { ensureConversation } from './targets.js'
@@ -232,7 +232,7 @@ async function drain(threadId: string, hold: Hold): Promise<void> {
         if (!deliver) throw new Error('no delivery is set')
         const deliveredAt = nowMs()
         await deliver(item.msg, info)
-        if (fromOperator(item.msg)) markOperatorWrote(info, deliveredAt, item.msg.id)   // only the Home board: a held message changes neither the idle reaper nor the login fallback
+        if (fromOperator(item.msg)) (item.msg.tapped ? markOperatorTapped : markOperatorWrote)(info, deliveredAt, item.msg.id)   // only the Home board: a held message changes neither the idle reaper nor the login fallback
       } catch (err) {
         process.stderr.write(`daemon: specialist ${hold.specialist}: could not deliver a waiting message to ${info.tmuxName}: ${err}\n`)
         await tell(threadId, hold, `⚠️ ${who(hold)} started, but your message could not be delivered to it: ${err instanceof Error ? err.message : err}. Send it again.`, item.msg.id)

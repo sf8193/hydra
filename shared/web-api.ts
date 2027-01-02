@@ -188,7 +188,7 @@ export type DecisionsResponse = {
 }
 export type Card = { id: string; question: string; /** The session's lines on it, one a line. */ context?: string; options: { choice: string; label: string; pick?: true }[] }
 /** POST /api/chats/:thread/act: `{ key, act }`, something tapped. 200 {} or 409 { error }; the same key again does nothing more. */
-export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merge'; need: string; /** As shown: a retargeted or pushed PR is refused. */ sha: string; base: string; url: string; /** As the card showed them: worse by the tap is refused. */ failed: boolean; open: number }
+export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merge'; need: string; /** The ask itself (shared/items.ts), in place of `need`. */ askId?: string; /** As shown: a retargeted or pushed PR is refused. */ sha: string; base: string; url: string; /** As the card showed them: worse by the tap is refused. */ failed: boolean; open: number }
 
 /** What the operator put off or muted, by chat. `later`: a question's words, and until when (ms). `muted`: until when, null until turned on. */
 export type Quiet = { later: Record<string, Record<string, number>>; muted: Record<string, number | null>; /** Reminders cleared one by one: when (ms), by chat, session and question. */ done?: Record<string, Record<string, Record<string, number>>> }

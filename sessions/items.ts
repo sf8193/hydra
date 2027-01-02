@@ -4,7 +4,7 @@
 import { randomBytes } from 'crypto'
 import { emit } from '../infra/event-bus.js'
 import { nowMs } from '../shared/clock.js'
-import { applyItemDelta, closeItem, isOpen, mergedPr, pruneTombstones, type AppliedItemDelta, type ClosedItem, type CloseReason, type OperatorAskMeta, type ThreadItem, type WithdrawnItem } from '../shared/items.js'
+import { applyItemDelta, closeItem, isOpen, mergedPr, pruneTombstones, type AppliedItemDelta, type ClosedItem, type CloseReason, type MergeAskRef, type OperatorAskMeta, type ThreadItem, type WithdrawnItem } from '../shared/items.js'
 import { progressField } from '../shared/text.js'
 import { killsInProgress } from './kills.js'
 import { isAboveThread } from './lineage.js'
@@ -35,12 +35,17 @@ function write(store: Store, items: ThreadItem[], ended: ThreadItem[] = []): voi
   if (ended.length) emit('items:closed', { ...placeOf(store), items: ended })
 }
 
-/** Closes the store's open items that `match`, and returns them closed. */
-function closeIn(store: Store | undefined, match: (i: ThreadItem) => boolean, how: CloseReason, at: number): ClosedItem[] {
-  const closed = new Map(store?.items.filter(i => isOpen(i) && match(i)).map(i => [i, closeItem(i, how, at)]))
-  if (store && closed.size) write(store, store.items.map(i => closed.get(i) ?? i), [...closed.values()])
-  return [...closed.values()]
+/** Ends the store's open items that `match` in one write, and returns them as `end` left them. */
+function endIn<T extends ThreadItem>(store: Store | undefined, match: (i: ThreadItem) => boolean, end: (i: ThreadItem) => T): T[] {
+  const ended = new Map(store?.items.filter(i => isOpen(i) && match(i)).map(i => [i, end(i)]))
+  if (store && ended.size) write(store, store.items.map(i => ended.get(i) ?? i), [...ended.values()])
+  return [...ended.values()]
 }
+const closeIn = (store: Store | undefined, match: (i: ThreadItem) => boolean, how: CloseReason, at: number): ClosedItem[] => endIn(store, match, i => closeItem(i, how, at))
+
+/** Whether a PR is known to have merged. The record of it is a connector's, a tier above: app/item-closers.ts hands it in. */
+let isMergedPr: (canonicalPrUrl: string) => boolean = () => false
+export const setMergedPrLookup = (lookup: (canonicalPrUrl: string) => boolean): void => { isMergedPr = lookup }
 
 const askOf = (i: ThreadItem): OperatorAskMeta | undefined => i.on.kind === 'operator' ? i.on : undefined
 
@@ -73,7 +78,7 @@ export function applySessionItems(
   const now = progressField(nowText) || undefined
   const nowChanged = now !== info.now
   if (nowChanged) { info.now = now; info.nowSeen = now ? at : undefined; registry.debouncedPersist() }
-  const { mergeAsksToRefresh, ...applied } = applyItemDelta(store.items, deltas, { ...context, now: at, ownThreadId: info.threadId, resolveChild: name => resolveChild(info, name), mintAskId: askMinter() })
+  const { mergeAsksToRefresh, ...applied } = applyItemDelta(store.items, deltas, { ...context, now: at, ownThreadId: info.threadId, resolveChild: name => resolveChild(info, name), mintAskId: askMinter(), isMergedPr })
   if (applied.changed) write(store, applied.items, applied.ended)
   else if (nowChanged) emit('items:changed', placeOf(store))
   if (mergeAsksToRefresh.length) emit('items:merge-asked', { ...placeOf(store), asks: mergeAsksToRefresh })
@@ -95,9 +100,9 @@ export function moveItems(fromThreadId: string, toThreadId: string): void {
   if (!from?.items?.length || !to || from === to) return
   const moves = (i: ThreadItem): boolean => i.life.state !== 'closed' || !!mergedPr(i)
   if (!from.items.some(moves)) return
-  // A PR one of the two saw merged is asked for in neither.
+  // A PR known to have merged, or that one of the two saw merge, is asked for in neither.
   const merged = new Set([...from.items, ...to.items ?? []].map(mergedPr).filter(pr => pr !== undefined))
-  if (merged.size) for (const thread of [from, to]) closeIn(threadStore(thread), i => { const ask = askOf(i); return ask?.ask === 'merge' && merged.has(ask.prUrl) }, 'merged', nowMs())
+  for (const thread of [from, to]) closeIn(threadStore(thread), i => { const ask = askOf(i); return ask?.ask === 'merge' && (merged.has(ask.prUrl) || isMergedPr(ask.prUrl)) }, 'merged', nowMs())
   const moving = from.items.filter(moves), byKey = new Map((to.items ?? []).map(i => [i.normKey, i]))
   const lostHere: ClosedItem[] = [], lostThere: ClosedItem[] = []
   for (const item of moving) {
@@ -125,14 +130,27 @@ export function moveGuestItems(from: SessionInfo, to: SessionInfo): void {
 
 const findAsk = (askId: string): { store: Store; item: ThreadItem; ask: OperatorAskMeta } | undefined =>
   allStores().flatMap(store => store.items.flatMap(item => { const ask = askOf(item); return ask?.askId === askId ? [{ store, item, ask }] : [] }))[0]
-const replaceIn = ({ store, item }: { store: Store; item: ThreadItem }, next: ThreadItem, ended?: ThreadItem[]): void => write(store, store.items.map(i => i === item ? next : i), ended)
 
-/** Writes the head GitHub gave for a merge ask, unless the ask changed while it was read (moved to another thread, it is the same ask). `observedOnly`: a head seen later, which the ask does not cover. */
-export function stampMergeSha(askId: string, expectedRev: number, sha: string, observedOnly: boolean): boolean {
+export type OpenMergeAsk = MergeAskRef & { threadId: string }
+/** The open asks to merge a PR, in any thread or guest. `threadId`: the thread of the session that asked. */
+export const openMergeAsks = (): OpenMergeAsk[] => allStores().flatMap(({ threadId, items }) => items.flatMap(i => {
+  const ask = askOf(i)
+  return isOpen(i) && ask?.ask === 'merge' ? [{ askId: ask.askId, rev: i.rev, prUrl: ask.prUrl, threadId }] : []
+}))
+
+/**
+ * Writes the head GitHub gave for a merge ask, unless the ask changed while it was read (moved to another thread, it is the same ask).
+ * `observedOnly`: a head seen later, which the ask does not cover. `fetchedAt`: when GitHub was asked, so an answer that took longer than a
+ * newer one never takes the newest head back; the ask still covers the head its own read gave.
+ */
+export function stampMergeSha(askId: string, expectedRev: number, sha: string, observedOnly: boolean, fetchedAt = nowMs()): boolean {
   const at = findAsk(askId)
   if (at?.ask.ask !== 'merge' || !isOpen(at.item) || at.item.rev !== expectedRev) return false
-  if (at.ask.headSha === sha && (observedOnly || at.ask.askedSha === sha)) return true
-  replaceIn(at, { ...at.item, on: { kind: 'operator', ...at.ask, headSha: sha, ...(!observedOnly && { askedSha: sha }) } })
+  const { store, item, ask } = at
+  const covers = !observedOnly && ask.askedSha === null, newer = ask.headSha !== sha && (fetchedAt > (ask.headShaAt ?? -1) || (observedOnly && fetchedAt === ask.headShaAt))
+  if (!covers && !newer) return true
+  const on = { kind: 'operator' as const, ...ask, ...(newer && { headSha: sha, headShaAt: fetchedAt }), ...(covers && { askedSha: sha }) }
+  write(store, store.items.map(i => i === item ? { ...item, on } : i))
   return true
 }
 
@@ -145,14 +163,25 @@ export const closeItemsByPr = (canonicalUrl: string, how: 'merged' | 'pr_closed'
 export const closeAnswerItems = (info: SessionInfo, at: number): ClosedItem[] =>
   closeIn(storeOf(info), i => { const ask = askOf(i); return ask?.ask === 'answer' && ask.askedAt <= at }, 'answered', at)
 
-/** The operator's Done on an ask as they saw it (`expectedRev`). A merge ends on GitHub, never by Done. */
-export function dismissItem(askId: string, expectedRev: number, at: number): 'ok' | 'already_closed' | 'stale_rev' | 'not_dismissible' | 'not_found' {
-  const found = findAsk(askId)
-  if (!found) return 'not_found'
-  if (!isOpen(found.item)) return 'already_closed'
-  if (found.ask.ask === 'merge') return 'not_dismissible'
-  if (found.item.rev !== expectedRev) return 'stale_rev'
-  const dismissed: ThreadItem = { ...found.item, updatedAt: at, life: { state: 'dismissed', at } }
-  replaceIn(found, dismissed, [dismissed])
+export type DoneRefusal = 'stale_rev' | 'not_dismissible' | 'not_found'
+/** Why Done cannot end this ask as the operator saw it (`expectedRev`). A merge ends on GitHub, never by Done. */
+function doneRefusal(found: ReturnType<typeof findAsk>, expectedRev: number): DoneRefusal | 'already_closed' | undefined {
+  return !found ? 'not_found' : !isOpen(found.item) ? 'already_closed' : found.ask.ask === 'merge' ? 'not_dismissible' : found.item.rev !== expectedRev ? 'stale_rev' : undefined
+}
+
+const dismissedAt = (at: number) => (i: ThreadItem): ThreadItem => ({ ...i, updatedAt: at, life: { state: 'dismissed', at } })
+
+/** The operator's Done on several asks at once: all of them, or none when one is refused. One that has ended already is no refusal. */
+export function dismissItems(targets: readonly { askId: string; expectedRev: number }[], at: number): 'ok' | { failed: { askId: string; why: DoneRefusal }[] } {
+  const failed = targets.flatMap(({ askId, expectedRev }) => { const why = doneRefusal(findAsk(askId), expectedRev); return why && why !== 'already_closed' ? [{ askId, why }] : [] })
+  if (failed.length) return { failed }
+  const ids = new Set(targets.map(t => t.askId))
+  for (const store of allStores()) endIn(store, i => ids.has(askOf(i)?.askId ?? ''), dismissedAt(at))
   return 'ok'
+}
+
+export function dismissItem(askId: string, expectedRev: number, at: number): 'ok' | 'already_closed' | DoneRefusal {
+  const found = findAsk(askId), why = doneRefusal(found, expectedRev)
+  if (!why) endIn(found?.store, i => i === found?.item, dismissedAt(at))
+  return why ?? 'ok'
 }

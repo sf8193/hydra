@@ -47,6 +47,8 @@ export type InboundMessage = {
   /** True when the gateway fetched this message after a gap in its connection: it was sent at `createdAt`, and arrives now. */
   late?: true
   sentFrom?: SentFrom
+  /** The operator tapped a button that says it (Merge), and wrote nothing: it answers no question. */
+  tapped?: true
 }
 
 /** What a gateway fetched again after an outage: messages handed on late, the older ones left past its per-conversation cap, and whether the gap was too long to fill. */
@@ -260,7 +262,7 @@ export type PageLink = {
   /** The operator's user id. */
   operator(): string
   /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event; `files` are waiting ones, by id (infra/web-files.ts). */
-  post(thread: string, text: string, key: string, sentFrom: SentFrom, files?: readonly string[], command?: true): string
+  post(thread: string, text: string, key: string, sentFrom: SentFrom, files?: readonly string[], opts?: { command?: true; tapped?: true }): string
   /** The server hands over how it puts a chat together, so the gateway's history reads answer with the chat the page shows. */
   setChatReader(chat: (thread: string) => ChatResponse): void
   /** The board changed in a way only the page reads: it asks for it again. */
