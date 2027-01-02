@@ -15,8 +15,10 @@ import { codexHomeDir } from '../../engines/codex-engine-adapter.js'
 import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { withFakeTmux } from './fake-tmux.js'
 import { engines } from '../../sessions/engine-instances.js'
-import { handleResumeIntercept } from '../../app/commands/thread.js'
+import { handleResumeIntercept, handleRespawnIntercept } from '../../app/commands/thread.js'
 import { reviveThread } from '../../app/recovery.js'
+import * as sessionReachability from '../../sessions/session-reachability.js'
+import { hosts } from '../../infra/host/pool.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { gateway } from '../../infra/config.js'
@@ -431,6 +433,91 @@ describe('handleResumeIntercept — Codex', () => {
       if (prevBin === undefined) delete process.env.HYDRA_CODEX_BIN
       else process.env.HYDRA_CODEX_BIN = prevBin
       rmSync(dir, { recursive: true, force: true })
+      rmSync(codexStateFile(orphan.sessionId), { force: true })
+      fake.restore()
+    }
+  })
+
+  test('resume and respawn surface transient preflight reason when live orphan stays intact', async () => {
+    const fake = withFakeTmux()
+    const orphan = seedDead('codex', { codexHomeName: 'r16tr', deadAt: undefined })
+    const dir = join(tmpdir(), `codex-tr-${++seq}`)
+    mkdirSync(dir, { recursive: true })
+    const bin = join(dir, 'codex')
+    writeFileSync(bin, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const prevBin = process.env.HYDRA_CODEX_BIN
+    process.env.HYDRA_CODEX_BIN = bin
+    const occSpy = spyOn(sessionReachability, 'occupancy').mockReturnValue('orphaned')
+    try {
+      sent = []
+      const resumeErr = await handleResumeIntercept(msg())
+      expect(resumeErr).toContain('exited 1')
+      expect(sent.join('\n')).toContain('exited 1')
+      expect(registry.get(orphan.sessionId)?.deadAt).toBeUndefined()
+
+      sent = []
+      await handleRespawnIntercept(msg())
+      expect(sent.join('\n')).toContain('exited 1')
+      expect(registry.get(orphan.sessionId)?.deadAt).toBeUndefined()
+    } finally {
+      occSpy.mockRestore()
+      if (prevBin === undefined) delete process.env.HYDRA_CODEX_BIN
+      else process.env.HYDRA_CODEX_BIN = prevBin
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(codexStateFile(orphan.sessionId), { force: true })
+      fake.restore()
+    }
+  })
+
+  test('reviveThread preserves late-discovered claudeSessionId from orphan teardown', async () => {
+    const fake = withFakeTmux()
+    const orphan = seedDead('claude', { claudeSessionId: undefined, deadAt: undefined })
+    const origStop = engines.claude.stop
+    engines.claude.stop = async (info: SessionInfo) => {
+      info.claudeSessionId = 'C-late-discovered'
+      return { status: 'stopped' }
+    }
+    const { _setRecoveryDeps } = await import('../../app/recovery.js')
+    let resumedId: string | undefined
+    _setRecoveryDeps({
+      tryResume: async (opts: any) => {
+        resumedId = opts.claudeSessionId
+        return { sessionId: 'new-c', name: orphan.tmuxName, threadId: THREAD, threadUrl: 'https://x/t' } as any
+      },
+    })
+    try {
+      const out = await reviveThread({ thread: threadRegistry.get(THREAD)!, orphan: { info: orphan, reason: 'stale' } })
+      expect(out.ok).toBe(true)
+      expect(resumedId).toBe('C-late-discovered')
+    } finally {
+      _setRecoveryDeps({})
+      engines.claude.stop = origStop
+      fake.restore()
+    }
+  })
+
+  test('reviveThread checks remote host eligibility via hostEngineRefusal before tearing down a remote orphan', async () => {
+    const fake = withFakeTmux()
+    const orphan = seedDead('codex', { codexHomeName: 'r16rem', deadAt: undefined, host: 'mini' as any })
+    const nameSpy = spyOn(hosts, 'nameOf').mockReturnValue('mini' as any)
+    let beforeTearDownCalled = false
+    try {
+      const out = await reviveThread({
+        thread: threadRegistry.get(THREAD)!,
+        orphan: { info: orphan, reason: 'stale' },
+        engine: 'codex',
+        beforeTearDown: async () => { beforeTearDownCalled = true; return undefined },
+      })
+      expect(out.ok).toBe(false)
+      if (!out.ok) {
+        expect(out.refused).toBe(true)
+        expect(out.tornDown).toBeUndefined()
+        expect(out.reason).toContain('runs only on local')
+      }
+      expect(beforeTearDownCalled).toBe(false)
+      expect(registry.get(orphan.sessionId)?.deadAt).toBeUndefined()
+    } finally {
+      nameSpy.mockRestore()
       rmSync(codexStateFile(orphan.sessionId), { force: true })
       fake.restore()
     }
