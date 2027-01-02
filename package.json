@@ -11,7 +11,8 @@
     "ws": "^8.21.0"
   },
   "devDependencies": {
-    "@types/bun": "^1.2.0"
+    "@types/bun": "^1.2.0",
+    "typescript": "6.0.3"
   },
   "bin": "./bridge.ts",
   "license": "Apache-2.0",

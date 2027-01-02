@@ -59,6 +59,10 @@ jobs:
       - name: File sizes
         run: bun scripts/check-file-size.ts
 
+      # Failure-bag ratchet: no `{ ok: false }`, inline `{ ok: false } & { ... }`, or `*Failure` type/interface arm may grow past 2 optional fields or 1 optional boolean.
+      - name: Failure bags
+        run: bun scripts/check-failure-bags.ts
+
       # Wall-clock reads only through shared/clock.ts (scripts/check-clock.ts).
       - name: Clock
         run: bun scripts/check-clock.ts
