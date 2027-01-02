@@ -59,7 +59,7 @@ jobs:
       - name: File sizes
         run: bun scripts/check-file-size.ts
 
-      # Failure-bag ratchet: no `{ ok: false }` type arm may grow past 2 optional fields or 1 optional boolean (split into a tagged union instead).
+      # Failure-bag ratchet: no `{ ok: false }`, inline `{ ok: false } & { ... }`, or `type *Failure` arm may grow past 2 optional fields or 1 optional boolean.
       - name: Failure bags
         run: bun scripts/check-failure-bags.ts
 
