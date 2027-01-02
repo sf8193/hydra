@@ -65,23 +65,10 @@ export type SessionRef = { tmuxName: string; sessionId: string; threadId: string
 /** A session on the fallback, with its engine's login and fallback on its `host` (absent: local). */
 export type FallbackSession = SessionRef & { login: LoginRenewal; fallback: LoginFallback; host?: HostName }
 
-/**
- * Tagged failure union for a relaunch attempt (replacing overlapping optional flags).
- * - `busy`: still running and cannot relaunch right now; retry later.
- * - `not-started`: refused or failed before tearing down the session; do not retry as busy.
- * - `torn-down`: old session was torn down and no new session started; `dropped` notifications were discarded.
- * - `unconnected`: old session was torn down and a new launch started, but its bridge has not connected; `waiting` notifications remain queued.
- */
-export type RelaunchFailure =
-  | { kind: 'busy'; reason: string }
-  | { kind: 'not-started'; reason: string }
-  | { kind: 'torn-down'; reason: string; dropped: number }
-  | { kind: 'unconnected'; reason: string; waiting: number }
-
-/** What a relaunch for the sign-in did: which tier ran and the session it started, or a tagged failure. */
+/** What a relaunch for the sign-in did: which tier ran and the session it started, or why it could not (`busy`: retry later; `failed`: stop trying). */
 export type SignInRelaunch =
   | { ok: true; method: 'resumed' | 'forked' | 'respawned'; sessionId: string; tmuxName: string }
-  | ({ ok: false } & RelaunchFailure)
+  | { ok: false; kind: 'busy' | 'failed'; reason: string }
 
 /** A user message as the router delivered it, kept so a turn lost to the login can be delivered again. */
 export type Delivery = { content: string; meta: Record<string, string> }
@@ -133,7 +120,7 @@ const defaultIO: LoginOutageIO = {
   defaultChannel: () => probe ? probe.defaultChannel() : DEFAULT_SESSION_CHANNEL,
   sleep: (ms) => new Promise(r => setTimeout(r, ms)),
   now: () => probe ? probe.now() : nowMs(),
-  relaunch: (s, onto) => relauncher ? relauncher(s, onto) : Promise.resolve({ ok: false, kind: 'not-started', reason: 'no relaunch is bound' }),
+  relaunch: (s, onto) => relauncher ? relauncher(s, onto) : Promise.resolve({ ok: false, kind: 'failed', reason: 'no relaunch is bound' }),
   onFallback: () => [...registry.values()].flatMap(info => {
     const fallback = info.signInVia === 'fallback' && live(info) ? info.adapter.loginFallback?.(info) : null
     return fallback && info.adapter.login ? [{ tmuxName: info.tmuxName, sessionId: info.sessionId, threadId: info.threadId, login: info.adapter.login, fallback, host: hosts.nameOf(info) }] : []
@@ -537,7 +524,7 @@ async function moveToFallback(p: PausedSession, f: LoginFallback): Promise<void>
   const delivery = resendable(p)
   const failure = failureId(p)
   // A remote machine that cannot be told leaves the session in the alert, as a relaunch that fails does.
-  const r = await f.loginLapsed().then(() => io.relaunch(p, 'fallback')).catch((err): SignInRelaunch => ({ ok: false, kind: 'not-started', reason: err instanceof Error ? err.message : String(err) }))
+  const r = await f.loginLapsed().then(() => io.relaunch(p, 'fallback')).catch((err): SignInRelaunch => ({ ok: false, kind: 'failed', reason: err instanceof Error ? err.message : String(err) }))
   if (!r.ok) {
     process.stderr.write(`daemon: login-outage: ${p.tmuxName} not moved to the fallback sign-in: ${r.reason}\n`)
     await pauseInAlert(p, `**${p.tmuxName}** could not be relaunched on the fallback sign-in: ${r.reason}.`)
@@ -586,7 +573,7 @@ export async function returnToLogin(): Promise<void> {
       const key = outageKey(s.login, s.host)
       if (!back.has(key)) back.set(key, await s.fallback.loginBack().catch(() => false))
       if (!back.get(key)) continue
-      const r = await io.relaunch(s, 'login').catch((err): SignInRelaunch => ({ ok: false, kind: 'not-started', reason: err instanceof Error ? err.message : String(err) }))
+      const r = await io.relaunch(s, 'login').catch((err): SignInRelaunch => ({ ok: false, kind: 'failed', reason: err instanceof Error ? err.message : String(err) }))
       if (!r.ok && r.kind === 'busy') continue
       moved.delete(s.threadId)
       if (!r.ok) { notReturned.add(s.sessionId); process.stderr.write(`daemon: login-outage: ${s.tmuxName} not moved back to the login: ${r.reason}\n`); continue }

@@ -508,7 +508,7 @@ describe('probeAllSessions', () => {
     const deadTokenTail = '⏺ Failed to authenticate. API Error: 401 OAuth access token is invalid.\n\n────\n❯\n────\n  ctx: 26%'
     const relaunched: string[] = []
     let lapses = 0
-    _setLoginOutageIO({ sleep: async () => {}, relaunch: async p => { relaunched.push(p.tmuxName); return { ok: false, kind: 'not-started', reason: 'unused' } } })
+    _setLoginOutageIO({ sleep: async () => {}, relaunch: async p => { relaunched.push(p.tmuxName); return { ok: false, kind: 'failed', reason: 'unused' } } })
     addSession('s1', { tmuxName: 'vale', threadId: 'thread-1', signInVia: 'fallback' })
     const withFallback = Object.create(registryEntries.get('s1').adapter)
     withFallback.loginFallback = () => ({ loginLapsed: async () => { lapses++ }, loginBack: async () => false, goesWithout: 'claude.ai connectors and Remote Control' })
@@ -574,7 +574,7 @@ describe('probeAllSessions', () => {
   it('a session whose engine gives it no fallback (a confined one) waits for a renewal as before', async () => {
     const failedTail = '⏺ Login reached its time limit · Please run /login\n\n────\n❯\n────\n  ctx: 26%'
     const relaunched: string[] = []
-    _setLoginOutageIO({ sleep: async () => {}, relaunch: async p => { relaunched.push(p.tmuxName); return { ok: false, kind: 'not-started', reason: 'unused' } } })
+    _setLoginOutageIO({ sleep: async () => {}, relaunch: async p => { relaunched.push(p.tmuxName); return { ok: false, kind: 'failed', reason: 'unused' } } })
     addSession('s1', { tmuxName: 'vale', threadId: 'thread-1' })
     const confined = Object.create(registryEntries.get('s1').adapter)
     confined.loginFallback = () => null
