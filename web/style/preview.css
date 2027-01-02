@@ -11,11 +11,17 @@
 /* A plan keeps a line that reads well, however wide the column. */
 .pvw>*{max-width:700px;margin-inline:auto}.pvw .tx{white-space:normal;line-height:1.6;text-wrap:pretty}
 .pvw pre{white-space:pre-wrap;font:calc(var(--text-size)*.867)/1.55 var(--font-mono)}
+/* A Mermaid diagram in a Markdown file, on the ground its colours are made for. */
+.app .mermaid-box{display:block;width:100%;padding:12px;background:var(--surface-page);border-radius:0 0 var(--radius) var(--radius);cursor:zoom-in}.app .mermaid-box:focus-visible{outline-offset:-2px}
+.mermaid-box img{display:block;max-width:100%;max-height:70dvh;height:auto;margin-inline:auto}
+.app .tx .cardhead .mmt{min-width:32px;min-height:28px;padding:0 8px;display:grid;place-items:center;color:var(--link);font:inherit}.app .tx .cardhead .mmt:has(svg){color:inherit}.cardhead .mmt:first-of-type{margin-left:auto}.app .tx .cardhead .mmt~.copy{margin-left:0}
+@media(max-width:800px){.app .tx .cardhead .mmt{min-width:44px;min-height:44px}}
 .pvn{flex:none;display:flex;align-items:center;gap:10px;padding:4px 10px 4px 20px;border-top:1px solid var(--border)}.pvn span{flex:1}.app .pvn button{min-height:44px;padding:0 10px;color:var(--link);font-weight:calc((var(--weight-regular) + var(--weight-strong))/2)}
 /* Drawings come with dark lines on nothing, so they lie on light paper at night too. */
 .zoom{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none;cursor:grab;background:Canvas;color-scheme:light}.zoom:active{cursor:grabbing}
 .app .zoom img{position:absolute;inset:4%;width:92%;height:92%;object-fit:contain;user-select:none;-webkit-user-select:none}
 .zb{position:absolute;right:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;color-scheme:light dark;background:var(--surface-raised);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-raised)}
+.zoom.themed{background:var(--surface-page);color-scheme:inherit}
 :root[data-theme=light] .zb{color-scheme:light}:root[data-theme=dark] .zb{color-scheme:dark}
 .app .zb button{min-width:48px;height:44px;display:grid;place-items:center;color:var(--text)}
 .large.pv{display:flex;background:var(--surface-page);padding:env(safe-area-inset-top,0px) 0 0;-webkit-backdrop-filter:none;backdrop-filter:none}

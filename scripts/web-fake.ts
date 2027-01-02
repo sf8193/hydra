@@ -14,6 +14,7 @@ import { DEFAULT_ICON, type BuiltInIcon } from '../shared/web-look.js'
 import { buildPage, choiceFile, framePolicy, iconFile, manifestOf, withHydras, WORKER } from '../web/build.js'
 import { citedIn, type CitedFileResponse } from '../shared/cited.js'
 import { previewAt, previewHeaders } from '../shared/web-files.js'
+import { mermaidRoute } from '../app/web-mermaid.js'
 import { readerWrite } from '../app/web-reader.js'
 import { pageChatBefore, sliceChat } from '../app/web-chat.js'
 import { apply, differs, type Reader } from '../shared/web-reader.js'
@@ -32,6 +33,8 @@ const CITED_FIXTURES: Readonly<Record<string, Omit<CitedFileResponse, 'line'>>> 
     name: 'diagrams/flow.svg',
     text: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" width="240" height="120" onload="parent.postMessage(\'svg-xss\',\'*\')"><script>parent.postMessage("svg-xss","*")</script><foreignObject width="1" height="1"><img src="x" onerror="parent.postMessage(\'svg-xss\',\'*\')"/></foreignObject><rect x="8" y="8" width="224" height="104" rx="12" fill="#e8eef7" stroke="#2c5282" stroke-width="2"/><text x="120" y="64" text-anchor="middle" font-family="system-ui" font-size="16" fill="#1a365d">Hydra Flow</text></svg>',
   },
+  'relaunch.md': { name: 'docs/relaunch.md', text: '## Relaunch\n\n```mermaid\nflowchart LR\n  A[Edit]-->B[Merge]\n```\n' },
+  'relaunch.mmd': { name: 'diagrams/relaunch.mmd', text: 'flowchart LR\n  A[Edit]-->B{Checks pass?}\n  B-->|yes| C[Merge]\n  B-->|no| A\n' },
 }
 
 /** Routes served by the fake server and the DOM selector proving each screen has loaded. */
@@ -312,6 +315,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       if (route === 'POST /_fake/hold-transcribe') { transcribeGate ??= Promise.withResolvers(); return Response.json({}) }
       if (route === 'POST /_fake/release-transcribe') { transcribeGate?.resolve(); transcribeGate = undefined; return Response.json({}) }
+      if (route === 'POST /api/mermaid') return mermaidRoute(req)
       if (route === 'POST /api/transcribe') {
         const bytes = (await req.arrayBuffer()).byteLength
         transcriptions.push({ type: url.searchParams.get('type') ?? '', behind: url.searchParams.has('behind'), hints: url.searchParams.get('hints'), bytes })

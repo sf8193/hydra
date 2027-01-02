@@ -14,7 +14,8 @@ export function zoomed(v: View, by: number, x = 0, y = 0): View {
   return scale === 1 ? FIT : { scale, x: x - (x - v.x) * k, y: y - (y - v.y) * k }
 }
 
-export function Zoom({ src, name }: { src: string; name: string }) {
+/** `themed`: drawn in the page's own colours, so it lies on the page's background, not on light paper. */
+export function Zoom({ src, name, themed }: { src: string; name: string; themed?: boolean }) {
   const [view, setView] = useState(FIT)
   const box = useRef<HTMLDivElement>(null)
   /** The fingers down, or the mouse's button. */
@@ -30,7 +31,7 @@ export function Zoom({ src, name }: { src: string; name: string }) {
     setView(v => zoomed(v, apart(now) / Math.max(1, apart(was)), (now.x + other.x) / 2, (now.y + other.y) / 2))
   }
   const up = (e: PointerEvent) => down.current.delete(e.pointerId)
-  return <div class="zoom" ref={box} onWheel={e => { e.preventDefault(); const p = from(e); setView(v => zoomed(v, 2 ** (-e.deltaY / WHEEL_PX * (e.ctrlKey ? 4 : 1)), p.x, p.y)) }}
+  return <div class={themed ? 'zoom themed' : 'zoom'} ref={box} onWheel={e => { e.preventDefault(); const p = from(e); setView(v => zoomed(v, 2 ** (-e.deltaY / WHEEL_PX * (e.ctrlKey ? 4 : 1)), p.x, p.y)) }}
     // Not the start of a swipe on what is around it.
     onTouchStart={e => e.stopPropagation()}
     onPointerDown={e => { if (e.button || (e.target as Element).closest('button')) return; box.current!.setPointerCapture(e.pointerId); down.current.set(e.pointerId, from(e)) }}

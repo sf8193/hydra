@@ -3,10 +3,12 @@
 import { createContext } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { citedIn, type CitedFileResponse, type CitedResponse } from '../shared/cited.js'
+import { MAX_DIAGRAM } from '../shared/web-api.js'
 import { previewKind } from '../shared/web-files.js'
 import { linesOf, MAX_WORDS } from './highlight.js'
 import { chatPath, useHydra } from './hydra.js'
 import { Text } from './markdown.js'
+import { MermaidFile } from './mermaid.js'
 import type { Entry } from './store.js'
 import { Zoom } from './zoom.js'
 
@@ -42,7 +44,7 @@ function SvgPreview({ text, name }: { text: string; name: string }) {
   return url ? <Zoom src={url} name={name} /> : null
 }
 
-/** The file as it is now: rendered by default for unpinned Markdown/SVG, else source scrolled to the named line. */
+/** The file as it is now: rendered by default for unpinned Markdown/SVG/Mermaid, else source scrolled to the named line. */
 export function CitedFile({ thread, message, n, close }: { thread: string; message: string; n: number; close: () => void }) {
   const hydra = useHydra()
   const [got, setGot] = useState<CitedFileResponse | { refused: string }>()
@@ -56,7 +58,7 @@ export function CitedFile({ thread, message, n, close }: { thread: string; messa
   }, [thread, message, n])
   const file = got && 'text' in got ? got : undefined
   const kind = file ? previewKind(file.name) : undefined
-  const renderable = !!file && ((kind === 'words' && file.text.length <= MAX_WORDS) || kind === 'drawing')
+  const renderable = !!file && ((kind === 'words' && file.text.length <= MAX_WORDS) || (kind === 'diagram' && file.text.length <= MAX_DIAGRAM) || kind === 'drawing')
   const view: 'source' | 'rendered' = !renderable ? 'source' : mode ?? (file?.line !== undefined ? 'source' : 'rendered')
   useLayoutEffect(() => { if (view === 'source') line.current?.scrollIntoView({ block: 'center' }) }, [got, view])
   const lines = useMemo(() => file && view === 'source' ? linesOf(file.text.replace(/\n$/, ''), file.name) : undefined, [file, view])
@@ -78,7 +80,9 @@ export function CitedFile({ thread, message, n, close }: { thread: string; messa
           ? <div class="pvc"><pre>{lines.map((l, i) => <span key={i} ref={i + 1 === got.line ? line : undefined} class={i + 1 === got.line ? 'ln at' : 'ln'}><i aria-hidden="true">{i + 1}</i>{l}{'\n'}</span>)}</pre></div>
           : kind === 'drawing'
             ? <SvgPreview text={got.text} name={got.name} />
-            : <div class="pvw"><Text text={got.text} /></div>}
+            : kind === 'diagram'
+              ? <MermaidFile text={got.text} name={got.name} />
+              : <div class="pvw"><Text text={got.text} diagrams /></div>}
       </>}
   </section>
 }

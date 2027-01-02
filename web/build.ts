@@ -8,7 +8,7 @@ import { PREVIEW_PATH } from '../shared/web-files.js'
 import { deviceKey } from './stored.js'
 
 /** The look in use: a file in style/themes/. */
-const THEME = 'warm'
+export const THEME = 'warm'
 
 const FONTS = [
   ['Figtree', 'figtree'], ['Geist Mono', 'geist-mono'], ['Atkinson Hyperlegible Next', 'atkinson-hyperlegible-next'],
