@@ -26,6 +26,7 @@ import { currentKickoff, getSpecialist, kickoffHash, sessionSpecialist } from '.
 import { PolicyRefusal } from '../shared/launch-policy.js'
 import { contestedReason, heldElsewhere, reviveIdentity, type ReviveIdentity } from './revive-identity.js'
 import { LOCAL_HOST, type HostName } from '../shared/host-protocol.js'
+import type { DeliverFailure } from '../shared/exit-codes.js'
 
 // Recovery executors, swappable in tests (same pattern as reply-guard's deps). `later`: auto-recovery's one retry.
 type RecoveryDeps = { tryResume: typeof tryResume; doSpawnSession: typeof doSpawnSession; tryRespawn: typeof tryRespawn; later: (fn: () => Promise<void>, ms: number) => void }
@@ -132,6 +133,14 @@ export function reviveFailureExit(failure: ReviveFailure): 3 | 5 | 6 {
   if (failure.kind === 'contested' || failure.kind === 'held-elsewhere') return 3
   if (failure.kind === 'busy') return 5
   return 6
+}
+
+/** Maps a `ReviveFailure` to the corresponding `DeliverFailure` arm (`gone` / `deferred` / `failed`). */
+export function deliverFailureForRevive(failure: ReviveFailure, prefix = ''): Extract<DeliverFailure, { kind: 'gone' | 'deferred' | 'failed' }> {
+  const reason = prefix ? `${prefix}${failure.reason}` : failure.reason
+  if (failure.kind === 'contested' || failure.kind === 'held-elsewhere') return { kind: 'gone', reason }
+  if (failure.kind === 'busy') return { kind: 'deferred', reason }
+  return { kind: 'failed', reason }
 }
 
 /** Whether the orphan was torn down before this failure occurred. */

@@ -19,12 +19,12 @@ import { formatAutoRecoverySummary, formatRecoveryGap, leftIdleNote, markListed,
 import { isPlainWorker } from '../shared/policy-record.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 import { nowMs } from '../shared/clock.js'
-import { WITHDRAWN } from '../shared/exit-codes.js'
+import { WITHDRAWN, type DeliverFailure } from '../shared/exit-codes.js'
 import type { HostName } from '../shared/host-protocol.js'
 
 export type { ReviveRequest, ReviveMethod, ReviveFailure, ReviveOutcome } from './revive-thread.js'
-export { _setRecoveryDeps, _resetRecoveryDeps, _activeResumeLocksForTesting, currentRecoveryDeps, reviveThread, reviveFailureMessage, reviveFailureExit, wasTornDown, backoffRefusal } from './revive-thread.js'
-import { backoffRefusal, currentRecoveryDeps, reviveFailureExit, reviveThread, warnUnstoppedPane, type ReviveOutcome } from './revive-thread.js'
+export { _setRecoveryDeps, _resetRecoveryDeps, _activeResumeLocksForTesting, currentRecoveryDeps, reviveThread, reviveFailureMessage, reviveFailureExit, deliverFailureForRevive, wasTornDown, backoffRefusal } from './revive-thread.js'
+import { backoffRefusal, currentRecoveryDeps, deliverFailureForRevive, reviveThread, warnUnstoppedPane, type ReviveOutcome } from './revive-thread.js'
 
 /** Test seam: the platform's answer to "is this thread still there?" (`threadExists` reports gone only on a definitive code). */
 export const reviveDeps = {
@@ -33,7 +33,7 @@ export const reviveDeps = {
 
 export type ThreadReviveResult =
   | { ok: true; revived: boolean }
-  | { ok: false; exit: 3 | 4 | 5 | 6; reason: string }
+  | { ok: false; failure: DeliverFailure }
 
 /**
  * `deliver --thread <id> --revive` for a thread no specialist owns: an unnamed thread heals only when asked. Under
@@ -45,21 +45,21 @@ export function reviveThreadForDelivery(threadId: string, initiator?: string, wa
   return withThreadLock(threadId, async () => {
     const home = registry.get(registry.getByThread(threadId) ?? '')
     const occ = occupancy(home)
-    if (occ === 'orphaned') return { ok: false, exit: 4, reason: `${home!.tmuxName} is running but not connected; resume it in the thread, and kill it only if that fails` }
+    if (occ === 'orphaned') return { ok: false, failure: { kind: 'orphaned', reason: `${home!.tmuxName} is running but not connected; resume it in the thread, and kill it only if that fails` } }
     if (occupied(occ)) return { ok: true, revived: false }
     const refusal = backoffRefusal(threadId)
-    if (refusal) return { ok: false, exit: 6, reason: refusal.reason }
+    if (refusal) return { ok: false, failure: { kind: 'failed', reason: refusal.reason } }
     // An id the platform cannot address is no deleted thread. A record that stored one (a session id where a thread id belongs) is revived into
     // a fresh thread (doSpawnSession rehomes it); an id nobody stored has nothing to revive.
     if (!gateway.isThreadId(threadId)) {
-      if (!home && !threadRegistry.has(threadId)) return { ok: false, exit: 3, reason: `"${threadId}" is not a ${gateway.platform} thread id, and no session sits in it` }
-    } else if (!(await reviveDeps.threadExists(threadId))) return { ok: false, exit: 3, reason: `thread ${threadId} is gone` }
+      if (!home && !threadRegistry.has(threadId)) return { ok: false, failure: { kind: 'gone', reason: `"${threadId}" is not a ${gateway.platform} thread id, and no session sits in it` } }
+    } else if (!(await reviveDeps.threadExists(threadId))) return { ok: false, failure: { kind: 'gone', reason: `thread ${threadId} is gone` } }
     if (wanted && !wanted()) return WITHDRAWN
     const thread = threadRegistry.get(threadId) ?? threadStub(threadId, 'Continue the work in this thread.')
     const outcome = await reviveThread({ thread, backoffKey: threadId, ...(initiator && { initiator }), trigger: 'deliver --revive' })
     if (!outcome.ok) {
       if (outcome.failure.kind === 'unstopped-pane') await warnUnstoppedPane(threadId, outcome.failure)
-      return { ok: false, exit: reviveFailureExit(outcome.failure), reason: outcome.failure.reason }
+      return { ok: false, failure: deliverFailureForRevive(outcome.failure) }
     }
     return { ok: true, revived: true }
   })

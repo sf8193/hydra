@@ -490,7 +490,7 @@ describe('reviveThread split regressions', () => {
       const settle = () => new Promise(r => setTimeout(r, 0))
       const cDel = await reviveThreadForDelivery(spB.threadId, 'test')
       expect(cDel.ok).toBe(false)
-      if (!cDel.ok) expect(cDel.exit).toBe(3)
+      if (!cDel.ok) expect(cDel.failure.kind).toBe('gone')
       await settle()
 
       const baseMsg = (threadId: string, content: string) => ({
@@ -517,7 +517,7 @@ describe('reviveThread split regressions', () => {
       seedSession(spA, { engine: 'claude', tmuxName: 'alpha', policy: { specialist: 'alpha', restricted: false } as any })
       const hDel = await reviveThreadForDelivery(spA.threadId, 'test')
       expect(hDel.ok).toBe(false)
-      if (!hDel.ok) expect(hDel.exit).toBe(3)
+      if (!hDel.ok) expect(hDel.failure.kind).toBe('gone')
       await settle()
 
       sent.length = 0

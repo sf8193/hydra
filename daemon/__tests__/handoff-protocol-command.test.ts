@@ -74,7 +74,7 @@ describe('the handoff command', () => {
   test('a refusal before anything ended says the session was not restarted, without promising a restart', () => withHandoffThread(async t => {
     configure({ handoffProtocol: 'kill_and_respawn' })
     t.info.policy = of('ops'); at(t.info)
-    autoHandoffIO.killAndRespawn = async () => { throw new NotReplaced('already being replaced (or gone)', 5) }
+    autoHandoffIO.killAndRespawn = async () => { throw new NotReplaced({ kind: 'deferred', reason: 'already being replaced (or gone)' }) }
     await t.intercept()
     await waitFor(() => t.sent.length > 0)
     expect(t.sent).toEqual([expect.stringContaining('was not restarted: already being replaced')])

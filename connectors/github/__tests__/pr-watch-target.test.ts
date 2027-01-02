@@ -384,7 +384,7 @@ describe('a kill and a poll in flight', () => {
     const exists = reviveDeps.threadExists
     reviveDeps.threadExists = async () => true
     try {
-      expect(await reviveThreadForDelivery('thread-withdrawn', 'pr-watch', () => false)).toEqual({ ok: false, exit: 3, reason: 'withdrawn by its sender' })
+      expect(await reviveThreadForDelivery('thread-withdrawn', 'pr-watch', () => false)).toEqual({ ok: false, failure: { kind: 'gone', reason: 'withdrawn by its sender' } })
     } finally { reviveDeps.threadExists = exists }
   })
 

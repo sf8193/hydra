@@ -378,7 +378,7 @@ describe('handoff log wiring across requestHandoff, autoHandoff, and manual comm
         id: 'm1', authorId: 'U1', authorUsername: 'op', content: 'handoff', attachments: [],
       } as never)
 
-      autoHandoffIO.killAndRespawn = async () => { throw new NotReplaced('already replacing') }
+      autoHandoffIO.killAndRespawn = async () => { throw new NotReplaced({ kind: 'deferred', reason: 'already replacing' }) }
       const refused = seedWorker('w-kr-refused', 36, { policy: { specialist: 'router', restricted: false, id: 'p1' } })
       autoHandoff(refused, 36, 1_770_000_210_000)
       await Promise.resolve()

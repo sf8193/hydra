@@ -148,7 +148,7 @@ export const liveDeps = {
     if (!await untilKilled(registry.getByThread(thread) ?? '')) return 'the session is still ending; send it again in a moment'
     if (chatState(thread) === 'live' || NO_SESSION_COMMANDS.some(command => command.test(text))) return undefined
     const revived = await reviveThreadForDelivery(thread, user)
-    if (!revived.ok) return revived.reason
+    if (!revived.ok) return revived.failure.reason
     return chatState(thread) === 'live' ? undefined : 'the session came back and ended again at once'
   },
   /** Whether a message from this user would be heard at all: false with no operator, or with `[gateways.web] off`. */

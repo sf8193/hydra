@@ -351,7 +351,7 @@ describe("one specialist's session never answers in another specialist's thread"
     deadIn(W, CHAT_C1, OPEN_CONVERSATIONAL)
     const err = await refusal(ensureSpecialist(CHAT_C1, 'tester', recipe))
     expect(err).toBeInstanceOf(SpecialistError)
-    expect(err.exit).toBe(3)
+    expect(err.failure.kind).toBe('gone')
     expect(err.message).toContain(`${CHAT_C1} acts for specialist ${OPEN_CONVERSATIONAL}, and this thread is now specialist ${RESTRICTED}'s`)
     expect(asked).toHaveLength(0)
   })
@@ -359,7 +359,7 @@ describe("one specialist's session never answers in another specialist's thread"
   test("a delivery to a specialist whose thread a session acting for another holds live is refused, not delivered to it", async () => {
     live('live-chat', CHAT_C1, W, OPEN_CONVERSATIONAL)
     const err = await refusal(ensureSpecialist(RESTRICTED, 'tester'))
-    expect(err.exit).toBe(3)
+    expect(err.failure.kind).toBe('gone')
     expect(err.message).toContain(`${CHAT_C1} acts for specialist ${OPEN_CONVERSATIONAL}, and this thread is now specialist ${RESTRICTED}'s, so nothing was delivered to it for ${RESTRICTED}`)
     // Its own conversation still reaches it.
     expect((await ensureSpecialist(CHAT_C1, 'tester', recipe)).info.sessionId).toBe('live-chat')
