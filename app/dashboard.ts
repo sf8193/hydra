@@ -273,7 +273,7 @@ function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: Read
     kids: kids.map(boardKid),
     known,
     shown,
-    ci: new Map(watches.map(w => [w.prUrl, checkOf(w.prUrl)])),
+    ci: new Map(watches.map(w => [prKey(w.prUrl), checkOf(w.prUrl)])),
   }
 }
 const boardKid = (k: SessionRow): BoardKid => {

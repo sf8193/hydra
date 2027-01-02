@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
 import { discordHomePages, onYouFits as discordFits } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { boardOverview, LONG_IDLE_MS, pinned } from '../../shared/home-board.js'
+import { boardOverview, LONG_IDLE_MS, looseCi, pinned } from '../../shared/home-board.js'
 import { NOW, pmRows, pr, row, thread } from './fixtures/rollup-board.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
@@ -234,7 +234,16 @@ describe('the sessions under an overview-sending one are rolled into its items',
       const rows = edit(edit(pmRows().map(r => ({ ...r, watches: [] })), 'pm', { watches: (knownFirst ? known : blind) as never }), 'owl', { watches: (knownFirst ? blind : known) as never })
       expect(board(rows).sessions.find(s => s.name === 'pm')!.progress!.ci.map(c => [c.number, c.check])).toEqual([[555, 'failure'], [1949, 'success']])
       expect(discord(rows)).toContain(`[PR #1949](<${pr(1949)}>) ✓`)
+      expect(discord(rows).match(/#1949\]/g)).toHaveLength(1)
     }
+  })
+
+  // Guards: a watch on a PR's /files marking no item that links the PR and listing it again, or marking a link to a comment in it.
+  test('a watch on a PR\'s /files marks the item that links the PR, and no comment in it', () => {
+    const rows = (link: string) => edit(pmRows().map(r => ({ ...r, watches: [] })), 'pm', { watches: [{ prUrl: `${pr(1949)}/files`, prNumber: 1949, lastCheckStatus: 'success' }] as never, progress: { ...pmRows()[0]!.progress!, overview: { items: [{ key: 'K', move: 'm', holder: 'me', seen: NOW, links: [link] }] } } as never })
+    const drawn = (link: string) => { const p = board(rows(link)).sessions.find(s => s.name === 'pm')!.progress!; return [p.overview!.groups.flatMap(g => g.items.flatMap(i => i.links?.map(l => !!l.mark) ?? [])), looseCi(p.ci, p.overview!.groups).length] }
+    for (const page of [pr(1949), `${pr(1949)}/files`]) expect(drawn(page)).toEqual([[true], 0])
+    expect(drawn(`${pr(1949)}#issuecomment-1`)).toEqual([[false], 1])
   })
 
   test('a named builder in trouble is a chip that says so', () => {

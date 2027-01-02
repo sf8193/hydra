@@ -3,7 +3,7 @@
  * Extracted from shared/home-board.ts to keep board modules small and cohesive.
  */
 
-import { prKey } from './pr-url.js'
+import { isPrPage, prKey } from './pr-url.js'
 
 /** A URL as one key, so the same page spelled two ways is one link. GitHub reads a PR's owner and repo in any case. */
 export const linkKey = (url: string): string => { try { return new URL(url).href.replace(/^https?:(\/\/github\.com\/[^/]+\/[^/]+\/pull\/)/, (_, pr) => `https:${pr.toLowerCase()}`) } catch { return url } }
@@ -11,6 +11,9 @@ export const linkKey = (url: string): string => { try { return new URL(url).href
 export type CheckStatusType = 'pending' | 'success' | 'failure' | 'unknown'
 /** A watched PR's checks in words. */
 export const CHECK_WORDS: Record<CheckStatusType, string | undefined> = { success: 'checks passed', failure: 'checks failed', pending: 'checks running', unknown: undefined }
+
+/** The prKey of the PR whose page or /files a link opens, which a CI mark is for; a comment or commit in one is a link of its own. */
+export const ciKey = (url: string): string => isPrPage(url) ? prKey(url) : linkKey(url)
 
 /** What the watches of a PR know of its checks, by any spelling of its address: one that only waits for the close never learns them. */
 export const checksOf = (watches: readonly { prUrl: string; lastCheckStatus: CheckStatusType }[]): ((prUrl: string) => CheckStatusType) => {
