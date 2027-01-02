@@ -50,8 +50,9 @@ async function discardMadeThread(thread: { hydraMadeThread: boolean; threadId: s
 function localSpawnError(engine: ReturnType<typeof resolveSpawnTarget>['engine'], opts: SpawnOpts | undefined, requireSpawnCwd: boolean): Error | undefined {
   if (requireSpawnCwd && !process.env.SPAWN_CWD) return new Error('SPAWN_CWD env var is required -- set it to the working directory for spawned sessions')
   if (opts?.cwd && !existsSync(opts.cwd)) return new Error(`working directory ${opts.cwd} does not exist`)
-  const missingProgram = localEngineRefusal(engine, opts?.model)
-  return missingProgram ? new PolicyRefusal(missingProgram) : undefined
+  const preflight = localEngineRefusal(engine, opts?.model)
+  if (!preflight) return undefined
+  return preflight.transient ? new Error(preflight.refusal) : new PolicyRefusal(preflight.refusal)
 }
 
 /** Unified session creation -- spawn, fork, and handoff all flow through here via SpawnOpts. */

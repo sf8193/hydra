@@ -232,7 +232,7 @@ describe('CodexEngineAdapter real paths', () => {
     expect(classifyPersisted({ engine: 'codex', codexThreadId: 'T-1' }, true)).toBe('live')
   })
 
-  test('codexNoDaemonRefusal handles short flags, stderr, prose, TTL caching, and doSpawnSession refuses old binaries', async () => {
+  test('codexNoDaemonRefusal distinguishes deterministic missing-flag vs transient exit errors, handles short flags/stderr/TTL, and doSpawnSession refuses old binaries', async () => {
     const dir = tempDir()
     const bin = join(dir, 'codex-fake')
     const prev = process.env.HYDRA_CODEX_BIN
@@ -243,22 +243,31 @@ describe('CodexEngineAdapter real paths', () => {
       return codexNoDaemonRefusal(p)
     }
     try {
-      const badScript = '#!/bin/sh\necho "note: does not support --no-daemon"\n'
+      // Non-zero exit with stderr error text is transient (not mislabeled as missing --no-daemon).
+      writeFileSync(bin, '#!/bin/sh\necho "error: missing config" >&2\nexit 1\n')
+      chmodSync(bin, 0o755)
+      expect(check()).toEqual({ refusal: expect.stringContaining('exited 1'), transient: true })
+
+      // Prose mention or --no-daemon-foo on exit 0 is a deterministic missing-flag refusal.
+      const badScript = '#!/bin/sh\necho "note: does not support --no-daemon"\necho "  --no-daemon-foo"\n'
       writeFileSync(bin, badScript)
       chmodSync(bin, 0o755)
-      expect(check()).toContain('does not support --no-daemon')
+      const t0 = new Date(Date.now() + 500)
+      utimesSync(bin, t0, t0)
+      expect(check()).toEqual({ refusal: expect.stringContaining('does not support --no-daemon') })
+      expect(check()?.transient).toBeUndefined()
       await expect(doSpawnSession('t', undefined, undefined, { engine: 'codex', host: LOCAL_HOST, cwd: dir })).rejects.toThrow(PolicyRefusal)
 
       // Same inode/size/mtime swapped to passing script proves cached refusal skips re-exec.
       const t1 = new Date(Date.now() + 1_000)
       writeFileSync(bin, badScript)
       utimesSync(bin, t1, t1)
-      expect(check()).toContain('does not support --no-daemon')
+      expect(check()?.refusal).toContain('does not support --no-daemon')
       const passSameSize = '#!/bin/sh\necho "  -n, --no-daemon" >&2\n'.padEnd(badScript.length - 1, ' ') + '\n'
       writeFileSync(bin, passSameSize)
       chmodSync(bin, 0o755)
       utimesSync(bin, t1, t1)
-      expect(check()).toContain('does not support --no-daemon')
+      expect(check()?.refusal).toContain('does not support --no-daemon')
 
       // After TTL expires, even an unchanged shim path re-checks and sees the upgrade (including short flag on stderr).
       setSystemTime(Date.now() + 61_000)

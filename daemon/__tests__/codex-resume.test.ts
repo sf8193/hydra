@@ -54,8 +54,6 @@ describe('CodexEngineAdapter.launch', () => {
       live: 'idle',
     }))
     try {
-      mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
-      writeFileSync(codexStateFile(baseInput.sessionId), JSON.stringify({ threadId: 'T-hook-orig', homeName: 'oldhome', transcriptPath: '/tmp/r.jsonl', live: 'idle' }))
       // Simulate codex writing its first hook event right after start (launch clears any stale file before starting).
       const hookWriter = {
         install: (homeDir: string, sid: string) => {
@@ -95,7 +93,7 @@ describe('CodexEngineAdapter.launch', () => {
     }
   })
 
-  test('resumeSession throws when the pane exits before reporting its first hook event', async () => {
+  test('resumeSession throws when the pane exits before reporting its first hook event or opens a different thread', async () => {
     const fake = withFakeTmux()
     const installer = fakeInstaller()
     const priorSid = 'prior-cx-die'
@@ -106,8 +104,18 @@ describe('CodexEngineAdapter.launch', () => {
       const adapter = new CodexEngineAdapter({ liveness: () => 'dead' } as any, {} as any, { values: () => [].values(), get: () => undefined }, installer, { pollMs: 1 })
       await expect(adapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } }))
         .rejects.toThrow('exited before reporting a session')
+
+      fake.alive(baseInput.tmuxName)
+      const wrongThread = new CodexEngineAdapter({ liveness: () => 'alive' } as any, {} as any, { values: () => [].values(), get: () => undefined }, {
+        install: (_h, sid) => {
+          setTimeout(() => writeFileSync(codexStateFile(sid), JSON.stringify({ threadId: 'T-other', homeName: 'oldhome', transcriptPath: '/tmp/r.jsonl', live: 'idle' })), 5)
+        },
+      }, { pollMs: 1 })
+      await expect(wrongThread.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } }))
+        .rejects.toThrow('opened thread T-other instead of T-dead')
     } finally {
       rmSync(codexStateFile(priorSid), { force: true })
+      rmSync(codexStateFile(baseInput.sessionId), { force: true })
       fake.restore()
     }
   })
@@ -361,8 +369,8 @@ describe('handleResumeIntercept — Codex', () => {
     const origLaunch = engines.codex.launch
     engines.codex.launch = async () => {
       const p = resolveEngineProgram('codex')
-      const why = p && !('refusal' in p) ? codexNoDaemonRefusal(p) : undefined
-      if (why) throw new PolicyRefusal(why)
+      const pre = p && !('refusal' in p) ? codexNoDaemonRefusal(p) : undefined
+      if (pre) throw pre.transient ? new Error(pre.refusal) : new PolicyRefusal(pre.refusal)
       return origLaunch.call(engines.codex, { sessionId: 'x' } as any)
     }
     try {

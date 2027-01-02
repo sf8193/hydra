@@ -62,13 +62,14 @@ export function writeCodexHooks(homeDir: string): void {
 
 const NO_DAEMON_CACHE_TTL_MS = 60_000
 const RESUME_HOOK_TIMEOUT_MS = 15_000
-const noDaemonCache = new Map<string, { versionKey: string; at: number; refusal: string | undefined }>()
+const NO_DAEMON_FLAG_RE = /^\s*(?:-\w,\s*)?--no-daemon(?:\s|,|$)/m
+const noDaemonCache = new Map<string, { versionKey: string; at: number; result: { readonly refusal: string; readonly transient?: true } | undefined }>()
 /**
- * Return a refusal line when the resolved codex binary lacks `--no-daemon`.
- * Caches passes, missing-flag refusals, and transient errors/timeouts for 60s (and by realpath + inode/mtime/size)
+ * Check whether the resolved codex binary supports `--no-daemon`.
+ * Caches passes, deterministic missing-flag refusals, and transient errors/timeouts for 60s (and by realpath + inode/mtime/size + panePath)
  * so hanging binaries never stall every retry and shim-based upgrades/downgrades recover without restart.
  */
-export function codexNoDaemonRefusal(program: ResolvedEngineProgram): string | undefined {
+export function codexNoDaemonRefusal(program: ResolvedEngineProgram): { readonly refusal: string; readonly transient?: true } | undefined {
   let versionKey: string
   let real: string
   try {
@@ -78,7 +79,7 @@ export function codexNoDaemonRefusal(program: ResolvedEngineProgram): string | u
   } catch { return undefined }
   const now = nowMs()
   const cached = noDaemonCache.get(real)
-  if (cached && cached.versionKey === versionKey && now - cached.at < NO_DAEMON_CACHE_TTL_MS) return cached.refusal
+  if (cached && cached.versionKey === versionKey && now - cached.at < NO_DAEMON_CACHE_TTL_MS) return cached.result
   const r = spawnSync(program.resolved, ['--help'], {
     encoding: 'utf8',
     env: program.panePath ? { ...codexSpawnEnv(), PATH: program.panePath } : codexSpawnEnv(),
@@ -86,19 +87,21 @@ export function codexNoDaemonRefusal(program: ResolvedEngineProgram): string | u
     killSignal: 'SIGKILL',
   })
   if ((r.error as { code?: string } | undefined)?.code === 'ENOENT') return undefined
-  let refusal: string | undefined
+  let result: { readonly refusal: string; readonly transient?: true } | undefined
   if (r.error) {
-    refusal = `codex CLI check (${real} --help) failed: ${r.error}`
+    result = { refusal: `codex CLI check (${real} --help) failed: ${r.error}`, transient: true }
   } else {
     const help = `${r.stdout ?? ''}\n${r.stderr ?? ''}`
-    if (r.status !== 0 && !help.trim()) {
-      refusal = `codex CLI check (${real} --help) exited ${r.status}`
-    } else if (!/^\s*(?:-\w,\s*)?--no-daemon\b/m.test(help)) {
-      refusal = `codex binary "${real}" does not support --no-daemon; upgrade codex CLI`
+    if (NO_DAEMON_FLAG_RE.test(help)) {
+      result = undefined
+    } else if (r.status !== 0) {
+      result = { refusal: `codex CLI check (${real} --help) exited ${r.status}`, transient: true }
+    } else {
+      result = { refusal: `codex binary "${real}" does not support --no-daemon; upgrade codex CLI` }
     }
   }
-  noDaemonCache.set(real, { versionKey, at: now, refusal })
-  return refusal
+  noDaemonCache.set(real, { versionKey, at: now, result })
+  return result
 }
 
 function registerCodexConfig(homeDir: string, sessionId: string, tmuxName: string, plan: boolean): void {
@@ -192,7 +195,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     return codexHookState(sessionId)?.threadId
   }
 
-  preflight(program: ResolvedEngineProgram): string | undefined {
+  preflight(program: ResolvedEngineProgram): { readonly refusal: string; readonly transient?: true } | undefined {
     return codexNoDaemonRefusal(program)
   }
 
@@ -224,11 +227,18 @@ export class CodexEngineAdapter implements EngineAdapter {
     }
   }
 
-  /** Wait until a resumed Codex writes its first hook event, or fail if the pane exits or times out before doing so. */
-  private async waitForResumeHook(input: LaunchInput): Promise<void> {
+  /** Wait until a resumed Codex writes its first hook event for `expectedThreadId`, or fail if the pane exits, switches thread, or times out. */
+  private async waitForResumeHook(input: LaunchInput, expectedThreadId: string): Promise<void> {
     const deadline = nowMs() + this.resumeStartMs
     for (;;) {
-      if (codexHookState(input.sessionId) !== null) return
+      const hook = codexHookState(input.sessionId)
+      if (hook) {
+        if (hook.threadId !== expectedThreadId) {
+          await hosts.of(input).stop(input.tmuxName).catch(() => {})
+          throw new Error(`codex resume for ${input.tmuxName} opened thread ${hook.threadId} instead of ${expectedThreadId}`)
+        }
+        return
+      }
       if (this.claude.liveness({ tmuxName: input.tmuxName, host: input.host }) === 'dead') {
         throw new Error(`codex resume for ${input.tmuxName} exited before reporting a session`)
       }
@@ -297,7 +307,7 @@ export class CodexEngineAdapter implements EngineAdapter {
 
     try {
       await hosts.of(input).start({ tmuxName, command: withRaisedFdLimit(inner) })
-      if (continuation) await this.waitForResumeHook(input)
+      if (continuation) await this.waitForResumeHook(input, threadId!)
     } catch (err) {
       removeSpawnPrompt({ tmuxName, sessionId })
       removeTokenFiles({ tmuxName, sessionId })

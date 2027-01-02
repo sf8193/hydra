@@ -437,7 +437,7 @@ async function respawnThread(msg: InboundMessage, topic?: string, templateName?:
     }
     debouncedRefreshListDisplay()
   } else {
-    await reportError(msg.channelId, msg.id, 'respawn', !outcome.ok && outcome.worktree ? outcome.reason : 'failed to spawn session')
+    await reportError(msg.channelId, msg.id, 'respawn', !outcome.ok && (outcome.worktree || outcome.refused) ? outcome.reason : 'failed to spawn session')
   }
 }
 
