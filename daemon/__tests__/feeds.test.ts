@@ -340,17 +340,13 @@ describe('the next session in a thread is compared with the last one', () => {
   })
 
   // Guards: an open item posted as new, or a stale one of its key as removed, because the thread's last session also left items in its `progress`.
-  test('an item open before the successor first speaks of its overview is not new, with its window open already or not', async () => {
-    for (const open of [false, true]) {
-      await end(first)
-      const kid = start()
-      applySessionItems(kid, null, [{ key: 'T-9', on: 'me', text: 'thread item' }, { key: 'B-2', on: 'you', ask: 'do' }]); await posted()
-      if (open) turnOnly(kid)
-      say(kid, 'me', two)
-      expect(await posted()).toEqual([])
-      applySessionItems(kid, null, [{ key: 'T-9', on: 'done' }, { key: 'B-2', on: 'done' }]); await posted()
-      first = kid
-    }
+  test.each([['not open yet', false], ['open already', true]])('an item open before the successor first speaks of its overview is not new, its window %s', async (_name, open) => {
+    await end(first)
+    const kid = start()
+    applySessionItems(kid, null, [{ key: 'T-9', on: 'me', text: 'thread item' }, { key: 'B-2', on: 'you', ask: 'do' }]); await posted()
+    if (open) turnOnly(kid)
+    say(kid, 'me', two)
+    expect(await posted()).toEqual([])
   })
 
   // Guards: an item told as done once told again as removed, from what the thread's last session left.

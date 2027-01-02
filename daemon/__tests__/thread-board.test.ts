@@ -296,7 +296,7 @@ test('Done on the last thing asked closes the turn, whatever an item has ended, 
   const thread = 'web-00000000-0000-4000-8000-000000000091'
   for (const asks of [false, true]) {
     const s = session('a', { threadId: thread, progress: { inFlight: '', next: 'File it', needsYou: [], holder: 'you', at: NOW - 5, overview: { at: NOW - 5, items: [{ key: 'wire', move: 'stale', holder: 'you', seen: 1 }, { key: 'Tax', move: 'file', holder: 'you', seen: 1 }] } } })
-    say(s, null, { key: 'Wire', on: 'done' }, { key: 'wire', on: 'me' }, ...(asks ? [question, { key: 'Q', on: 'you', ask: 'do', text: 'x' }] : [{ key: 'wire', on: 'done' }]))
+    say(s, null, { key: 'wire', on: 'me' }, ...(asks ? [question, { key: 'Q', on: 'you', ask: 'do', text: 'x' }] : [{ key: 'wire', on: 'done' }]))
     await quietRoute(new Request('http://x', { method: 'POST', body: JSON.stringify({ kind: 'clear-item', thread, session: 's-a', key: 'Tax', ask: 'file' }) }), () => {})
     expect([s.progress!.overview!.items[1]!.dismissed, s.lastOperatorMessageAt]).toEqual([NOW, asks ? undefined : NOW])
   }

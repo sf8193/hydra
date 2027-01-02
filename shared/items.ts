@@ -65,7 +65,7 @@ export type DeltaContext = {
 } & Pick<AskMeta, 'contextMsgId' | 'contextMsgUrl'>
 
 /** `ended`: what nothing waits on any more, as it ended: items closed, and asks that another ask or holder took the place of (`withdrawn`). */
-export type AppliedItemDelta = { items: ThreadItem[]; ended: ClosedItem[]; mergeAsksToRefresh: MergeAskRef[]; notes: string[]; changed: boolean; /** Whether any of the list was taken, be it as what is there already: not when each was refused, or ends what is not there. */ accepted: boolean }
+export type AppliedItemDelta = { items: ThreadItem[]; ended: ClosedItem[]; mergeAsksToRefresh: MergeAskRef[]; notes: string[]; changed: boolean; /** Whether at least one entry applied or said again what an item is: false when each was malformed, refused, over the cap or a "done" of an unknown key. */ accepted: boolean }
 
 /** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
 export const readsAsChoice = (text: string): boolean => /\?|\bwhether\b|\bdefault:|\bor\b/i.test(text.replace(/https?:\/\/\S+/gi, ''))
@@ -183,7 +183,7 @@ export function applyItemDelta(existing: readonly ThreadItem[], deltas: readonly
       continue
     }
     const next = nextItem(was, d, byKey.values(), ctx, notes)
-    sent.add(norm)
+    if (next !== 'refused') sent.add(norm)
     if (typeof next === 'string') { accepted ||= next === 'unchanged'; continue }
     const open = openItems([...byKey.values()])
     if (!(was && isOpen(was)) && open.length >= MAX_OPEN_ITEMS) {

@@ -121,7 +121,7 @@ function noteProgress(info: SessionInfo, was: FeedState | undefined, items: Feed
   const w: Window = open.get(info.sessionId) ?? { info, was, timer: setTimeout(() => void post(w), FEED_WINDOW_MS) }
   if (items) {
     const had = w.was?.overview?.items ?? [], keys = new Set(had.map(i => normalizeItemKey(i.key)))
-    const left = withLines({ next: '', overview: items }, [], sessionItemsOf(info).filter(i => !isOpen(i))).overview?.items ?? []   // not what ended since
+    const left = withLines({ next: '', overview: items }, [], sessionItemsOf(info).filter(i => !isOpen(i))).overview?.items ?? []   // not what closed or was dismissed since
     w.was = { next: '', ...w.was, overview: { items: [...had, ...left.filter(i => !keys.has(normalizeItemKey(i.key)))] } }
   }
   open.set(info.sessionId, w)

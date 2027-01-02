@@ -98,6 +98,12 @@ describe('the ask id', () => {
     }
     expect(one({ ...merge, url: 'https://github.com/o/r/pull/43' }, [was]).life.state).toBe('open')
   })
+
+  // Guards: GitHub asked for the head of a PR known to have merged, each time an ask still open for it is sent again.
+  test('an open ask sent again once its PR is known to have merged has no head read', () => {
+    const ask = { key: 'pr', on: 'you', ask: 'merge', url: PR }
+    expect(apply(apply([], [ask]).items, [ask], { isMergedPr: () => true }).mergeAsksToRefresh).toEqual([])
+  })
 })
 
 describe('pushed since', () => {

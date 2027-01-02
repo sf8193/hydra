@@ -96,7 +96,7 @@ type SessionRow = {
   now: number
 }
 
-/** A session's status, given whether something waits on the operator (waitsOnOperator, read with its thread's decision cards). */
+/** A session's status, given whether something waits on the operator (waitsOnOperator: its progress, its items, hydra's call or its thread's decision cards). */
 type Probe = (s: SessionInfo, waitsOnOperator: boolean) => Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }>
 
 function outOfUsage(s: SessionInfo): boolean {
@@ -136,7 +136,7 @@ const askedAbove = (s: SessionInfo, items: ProjectedBoard): { askedAbove?: true 
 /** The status of a connected session whose stuck dialog a probe already confirmed (a login, a limit, a plan, a dialog): the one status hydra holds without reading the screen again. */
 const confirmedStatus = (s: SessionInfo): HomeStatus | undefined => transport.has(s.sessionId) ? confirmedStuckState(s.tmuxName)?.kind : undefined
 
-/** Whether the operator holds this session's turn as far as hydra knows without a probe: what its progress or a decision card in its thread says (`waitsOnOperator`) or the turn the board would read it at (effectiveTurnOf, at the status a confirmed dialog gives). The past-cap read takes exactly these, so the cap never hides a need. */
+/** Whether the operator holds this session's turn as far as hydra knows without a probe: what its progress, its items or a decision card in its thread says (`waitsOnOperator`) or the turn the board would read it at (effectiveTurnOf, at the status a confirmed dialog gives). The past-cap read takes exactly these, so the cap never hides a need. */
 const holdsOperatorTurn = (cards: CardsByThread, s: SessionInfo, items: ProjectedBoard): boolean => cardsAndWaits(cards, s, items).waits || youKeys(saidOf(s, items)?.overview).length > 0 || effectiveTurnOf(s, confirmedStatus(s)).holder === 'you'
 
 /** Trouble hydra holds without a probe of the screen: the session has no bridge (Disconnected), a stuck dialog was already confirmed, or its engine said it is out of usage. */
@@ -144,7 +144,7 @@ const knownTrouble = (s: SessionInfo): boolean => !transport.has(s.sessionId) ||
 
 /**
  * The live sessions `include` keeps, in the order their statuses are read: `first` (when given), then those in trouble that hydra knows of without reading a
- * screen (knownTrouble), then those waiting on the operator (their Progress, hydra's call or a decision card in `cards`,
+ * screen (knownTrouble), then those waiting on the operator (their Progress, their items, hydra's call or a decision card in `cards`,
  * known without a probe), then the most recently active. The cap limits how many rows are read from this order; rowsOf reads every session whose turn is the
  * operator's past it too, so a need is never past the cap. Trouble found only by reading a screen is not known here, so it still ranks by activity.
  */
