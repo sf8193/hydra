@@ -54,7 +54,15 @@ describe('CodexEngineAdapter.launch', () => {
       live: 'idle',
     }))
     try {
-      const adapter = codexAdapter(undefined, installer)
+      // Simulate codex writing its first hook event right after start (launch clears any stale file before starting).
+      const hookWriter = {
+        install: (homeDir: string, sid: string) => {
+          installer.install(homeDir, sid)
+          setTimeout(() => writeFileSync(codexStateFile(sid), JSON.stringify({ threadId: 'T-hook-orig', homeName: 'oldhome', transcriptPath: '/tmp/r.jsonl', live: 'idle' })), 5)
+        },
+      }
+      const adapter = codexAdapter(undefined, hookWriter)
+      fake.alive(baseInput.tmuxName)
       const r = await adapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } })
       const cmd = fake.calls().findLast(c => c.startsWith('new-session'))!
       expect(installer.calls).toEqual([`install ${codexHomeDir('oldhome')} new-sid`])
@@ -80,6 +88,34 @@ describe('CodexEngineAdapter.launch', () => {
         .rejects.toThrow('codex home oldhome is owned by oldhome')
     } finally {
       rmSync(codexStateFile(priorSid), { force: true })
+      rmSync(codexStateFile(baseInput.sessionId), { force: true })
+      fake.restore()
+    }
+  })
+
+  test('resumeSession throws when the pane exits before reporting its first hook event or opens a different thread', async () => {
+    const fake = withFakeTmux()
+    const installer = fakeInstaller()
+    const priorSid = 'prior-cx-die'
+    mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
+    writeFileSync(codexStateFile(priorSid), JSON.stringify({ threadId: 'T-dead', homeName: 'oldhome', transcriptPath: '/tmp/r.jsonl', live: 'idle' }))
+    try {
+      fake.dead(baseInput.tmuxName)
+      const adapter = new CodexEngineAdapter({ liveness: () => 'dead' } as any, {} as any, { values: () => [].values(), get: () => undefined }, installer, { pollMs: 1 })
+      await expect(adapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } }))
+        .rejects.toThrow('exited before reporting a session')
+
+      fake.alive(baseInput.tmuxName)
+      const wrongThread = new CodexEngineAdapter({ liveness: () => 'alive' } as any, {} as any, { values: () => [].values(), get: () => undefined }, {
+        install: (_h, sid) => {
+          setTimeout(() => writeFileSync(codexStateFile(sid), JSON.stringify({ threadId: 'T-other', homeName: 'oldhome', transcriptPath: '/tmp/r.jsonl', live: 'idle' })), 5)
+        },
+      }, { pollMs: 1 })
+      await expect(wrongThread.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } }))
+        .rejects.toThrow('opened thread T-other instead of T-dead')
+    } finally {
+      rmSync(codexStateFile(priorSid), { force: true })
+      rmSync(codexStateFile(baseInput.sessionId), { force: true })
       fake.restore()
     }
   })
@@ -149,6 +185,7 @@ function fakeAdapter(provider: 'claude' | 'codex' | 'omp') {
     surface: () => null,
     recoveryPlan: (s: any, o: any) => orig[provider].recoveryPlan(s, o),
     resumeHome: (r: any) => orig[provider].resumeHome?.(r),
+    preflight: (p: any) => orig[provider].preflight?.(p),
   }
 }
 
@@ -316,6 +353,61 @@ describe('handleResumeIntercept — Codex', () => {
     const next = registry.pickSessionName()
     seedDead('codex', { codexHomeName: next, deadAt: undefined })
     expect(registry.pickSessionName()).not.toBe(next)
+  })
+
+  test('resume shows PolicyRefusal reason when codex lacks --no-daemon instead of generic all recovery methods failed', async () => {
+    const fake = withFakeTmux()
+    const dead = seedDead('codex', { codexHomeName: 'r16cli' })
+    const dir = join(tmpdir(), `codex-old-${++seq}`)
+    mkdirSync(dir, { recursive: true })
+    const bin = join(dir, 'codex')
+    writeFileSync(bin, '#!/bin/sh\necho "usage: codex"\n', { mode: 0o755 })
+    const prevBin = process.env.HYDRA_CODEX_BIN
+    process.env.HYDRA_CODEX_BIN = bin
+    try {
+      const err = await handleResumeIntercept(msg())
+      expect(launches).toHaveLength(0)
+      expect(err).toContain('does not support --no-daemon')
+      expect(sent.join('\n')).toContain('does not support --no-daemon')
+    } finally {
+      if (prevBin === undefined) delete process.env.HYDRA_CODEX_BIN
+      else process.env.HYDRA_CODEX_BIN = prevBin
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(codexStateFile(dead.sessionId), { force: true })
+      fake.restore()
+    }
+  })
+
+  test('a dead-on-resume Codex session falls back to respawn once and never loops claiming full context restored', async () => {
+    const fake = withFakeTmux()
+    const dead = seedDead('codex', { codexHomeName: 'r16loop' })
+    const realAdapter = new CodexEngineAdapter(
+      { liveness: () => 'dead', stop: async () => ({ status: 'stopped' }), peek: async () => '', surface: () => null, sendKeys: async () => ({ queued: false }), interrupt: async () => {} } as any,
+      {} as any,
+      registry,
+      { install: () => {} },
+      { pollMs: 1 },
+    )
+    const savedLaunch = engines.codex.launch
+    const savedPlan = engines.codex.recoveryPlan
+    const attempted: Array<LaunchInput['continuation']> = []
+    engines.codex.recoveryPlan = (src: any) => realAdapter.recoveryPlan(src)
+    engines.codex.launch = async (input: LaunchInput) => {
+      attempted.push(input.continuation)
+      if (input.continuation) return realAdapter.launch(input)
+      return { provider: 'codex', model: 'codex-default', identity: {} }
+    }
+    try {
+      await handleResumeIntercept(msg())
+      expect(attempted).toEqual([{ kind: 'resume-session', fromSessionId: dead.sessionId }, undefined])
+      expect(announced()).toContain('respawned (resume unavailable')
+      expect(announced()).not.toContain('full context restored')
+    } finally {
+      engines.codex.launch = savedLaunch
+      engines.codex.recoveryPlan = savedPlan
+      rmSync(codexStateFile(dead.sessionId), { force: true })
+      fake.restore()
+    }
   })
 
   test('resuming a Codex session whose worktree branch base matches its codexHomeName does not self-deadlock', async () => {

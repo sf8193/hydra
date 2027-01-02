@@ -1,6 +1,7 @@
 import { LOCAL_HOST, type HostName } from '../shared/host-protocol.js'
 import { engineProfile, type EngineName } from '../shared/engines/index.js'
-import { engineProgramRefusal } from '../engines/engine-program.js'
+import { resolveEngineProgram } from '../engines/engine-program.js'
+import { resolveEngine } from '../sessions/engine-instances.js'
 import type { SpawnOpts } from '../sessions/registry.js'
 import { registry } from '../sessions/registry.js'
 import { hosts } from '../infra/host/pool.js'
@@ -84,9 +85,17 @@ export const remoteEngineRefusal = (host: HostName, engine: EngineName | undefin
     ? `${engineProfile(engine).label} runs only on ${LOCAL_HOST}; this session's work is on ${host}`
     : undefined
 
+/** Local engine eligibility for spawn and handoff (installed binary + CLI compatibility); Web Settings uses engineProgramRefusal for subprocess-free presence checks. */
+export const localEngineRefusal = (engine: EngineName | undefined, model?: string): { readonly refusal: string; readonly transient?: true } | undefined => {
+  const program = resolveEngineProgram(engine, model)
+  if (!program) return undefined
+  if ('refusal' in program) return { refusal: program.refusal }
+  return resolveEngine(engine).preflight?.(program)
+}
+
 /** Single owner of handoff successor eligibility across `handoff` command and `handOff()`. */
 export const successorEligibilityRefusal = (host: HostName, engine: EngineName | undefined, model?: string): string | undefined =>
-  remoteEngineRefusal(host, engine) ?? (host === LOCAL_HOST ? engineProgramRefusal(engine, model) : undefined)
+  remoteEngineRefusal(host, engine) ?? (host === LOCAL_HOST ? localEngineRefusal(engine, model)?.refusal : undefined)
 
 /** The machine these options leave no choice about, or undefined when placement picks one. */
 export function pinnedHost(opts: SpawnOpts | undefined): HostName | undefined {

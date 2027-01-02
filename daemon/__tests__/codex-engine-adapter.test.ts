@@ -1,8 +1,11 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { CodexEngineAdapter, writeCodexHooks } from '../../engines/codex-engine-adapter.js'
+import { CodexEngineAdapter, codexNoDaemonRefusal, writeCodexHooks } from '../../engines/codex-engine-adapter.js'
+import { resolveEngineProgram } from '../../engines/engine-program.js'
+import { doSpawnSession } from '../../app/lifecycle/spawn.js'
+import { PolicyRefusal } from '../../shared/launch-policy.js'
 import * as codexRollout from '../../engines/codex-rollout.js'
 import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { readMark } from '../../engines/codex-mark.js'
@@ -23,6 +26,7 @@ function tempDir(): string {
   return d
 }
 afterEach(() => {
+  setSystemTime()
   while (temps.length) rmSync(temps.pop()!, { recursive: true, force: true })
   while (stateIds.length) rmSync(codexStateFile(stateIds.pop()!), { force: true })
 })
@@ -226,5 +230,58 @@ describe('CodexEngineAdapter real paths', () => {
   test('classifyPersisted uses tmux liveness for codex just like every other engine', () => {
     expect(classifyPersisted({ engine: 'codex', codexThreadId: 'T-1' }, false)).toBe('dead')
     expect(classifyPersisted({ engine: 'codex', codexThreadId: 'T-1' }, true)).toBe('live')
+  })
+
+  test('codexNoDaemonRefusal distinguishes deterministic missing-flag vs transient exit errors, handles short flags/stderr/TTL, and doSpawnSession refuses old binaries', async () => {
+    const dir = tempDir()
+    const bin = join(dir, 'codex-fake')
+    const prev = process.env.HYDRA_CODEX_BIN
+    process.env.HYDRA_CODEX_BIN = bin
+    const check = () => {
+      const p = resolveEngineProgram('codex')
+      if (!p || 'refusal' in p) throw new Error(`unexpected resolveEngineProgram: ${JSON.stringify(p)}`)
+      return codexNoDaemonRefusal(p)
+    }
+    try {
+      // Non-zero exit with stderr error text is transient (not mislabeled as missing --no-daemon).
+      writeFileSync(bin, '#!/bin/sh\necho "error: missing config" >&2\nexit 1\n')
+      chmodSync(bin, 0o755)
+      expect(check()).toEqual({ refusal: expect.stringContaining('exited 1'), transient: true })
+
+      // Prose mention or --no-daemon-foo on exit 0 is a deterministic missing-flag refusal.
+      const badScript = '#!/bin/sh\necho "note: does not support --no-daemon"\necho "  --no-daemon-foo"\n'
+      writeFileSync(bin, badScript)
+      chmodSync(bin, 0o755)
+      const t0 = new Date(Date.now() + 500)
+      utimesSync(bin, t0, t0)
+      expect(check()).toEqual({ refusal: expect.stringContaining('does not support --no-daemon') })
+      expect(check()?.transient).toBeUndefined()
+      await expect(doSpawnSession('t', undefined, undefined, { engine: 'codex', host: LOCAL_HOST, cwd: dir })).rejects.toThrow(PolicyRefusal)
+
+      // Same inode/size/mtime swapped to passing script proves cached refusal skips re-exec.
+      const t1 = new Date(Date.now() + 1_000)
+      writeFileSync(bin, badScript)
+      utimesSync(bin, t1, t1)
+      expect(check()?.refusal).toContain('does not support --no-daemon')
+      const passSameSize = '#!/bin/sh\necho "  -n, --no-daemon" >&2\n'.padEnd(badScript.length - 1, ' ') + '\n'
+      writeFileSync(bin, passSameSize)
+      chmodSync(bin, 0o755)
+      utimesSync(bin, t1, t1)
+      expect(check()?.refusal).toContain('does not support --no-daemon')
+
+      // After TTL expires, even an unchanged shim path re-checks and sees the upgrade (including short flag on stderr).
+      setSystemTime(Date.now() + 61_000)
+      expect(check()).toBeUndefined()
+
+      // Same inode/size/mtime swapped to exit 1 proves cached pass skips re-exec.
+      writeFileSync(bin, '#!/bin/sh\nexit 1\n'.padEnd(passSameSize.length - 1, '#') + '\n')
+      chmodSync(bin, 0o755)
+      utimesSync(bin, t1, t1)
+      expect(check()).toBeUndefined()
+    } finally {
+      setSystemTime()
+      if (prev === undefined) delete process.env.HYDRA_CODEX_BIN
+      else process.env.HYDRA_CODEX_BIN = prev
+    }
   })
 })

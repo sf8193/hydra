@@ -107,7 +107,7 @@ export type ReviveOutcome =
    *  `worktree`: refused for its worktree before anything was torn down or started, and `reason` says why, for the operator;
    *  `heldIn`: refused before anything started, because a running session in that thread holds the name this revive claims;
    *  `contested`: refused before anything started, because the session is one specialist's and the thread is now another's; `tornDown`: the orphan was ended before it failed. */
-  | { ok: false; reason: string; lastTmuxName: string; busy?: true; backoff?: Backoff; worktree?: WorktreeRefusal; heldIn?: string; contested?: true; tornDown?: true }
+  | { ok: false; reason: string; lastTmuxName: string; busy?: true; backoff?: Backoff; worktree?: WorktreeRefusal; refused?: true; heldIn?: string; contested?: true; tornDown?: true }
 
 /**
  * Put a session back in a thread whose session is gone: resume its conversation, else fork it, else
@@ -251,7 +251,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // Total failure: `restoreIfNotStarted` put the dead record back (its PR watches deliver to the thread, and stayed).
   // A refusal hydra.toml caused is not a failure to back off from: once the operator fixes the config, the next revive must run.
   const backoff = req.backoffKey && !lastRefused ? recordFailure(req.backoffKey, lastError ?? 'all recovery methods failed') : undefined
-  return { ok: false, lastTmuxName, reason: lastError ? `start failed: ${lastError}` : 'all recovery methods failed', ...(backoff && { backoff }), ...(req.orphan && { tornDown: true as const }) }
+  return { ok: false, lastTmuxName, reason: lastError ? `start failed: ${lastError}` : 'all recovery methods failed', ...(lastRefused ? { refused: true as const } : {}), ...(backoff && { backoff }), ...(req.orphan && { tornDown: true as const }) }
 
   function ok(result: Resumed, method: ReviveMethod): Extract<ReviveOutcome, { ok: true }> {
     return { ok: true, result, method, lastTmuxName }

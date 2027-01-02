@@ -360,7 +360,7 @@ test('only infra/tmux-session.ts creates a tmux session', () => {
 
 // `spawn\w*\(` also matches a declaration whose params mention the 'codex' literal.
 const CALL_OPENER = /\b(?:Bun\.)?(?:execFileSync|execFile|execSync|exec|spawnSync|spawn)\(/g
-const MENTIONS_CODEX = /['"`]codex['"`]|\bcodex (?:mcp|resume|exec)\b/
+const MENTIONS_CODEX = /['"`]codex['"`]|\bcodex (?:mcp|resume|exec)\b|\bcodexSpawnEnv\(/
 
 function codexCalls(src: string): { call: string; opaque: boolean; codex: boolean }[] {
   const calls: { call: string; opaque: boolean; codex: boolean }[] = []
@@ -396,7 +396,7 @@ test('every call that spawns codex builds its env through codexSpawnEnv', () => 
     'cli/init.ts', 'engines/codex-engine-adapter.ts',
   ])
   const codexOnly = matched.flatMap(f => byFile.get(f)!.filter(x => x.codex))
-  expect(codexOnly, 'a mis-parsed paren balance would merge or drop calls').toHaveLength(3)
+  expect(codexOnly, 'a mis-parsed paren balance would merge or drop calls').toHaveLength(4)
   for (const { call } of codexOnly) {
     expect(call).toContain('codexSpawnEnv(')
     expect(call).not.toMatch(/process\.env/)
