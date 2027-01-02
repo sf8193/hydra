@@ -50,7 +50,7 @@ export function boardNow(include: (sessionId: string) => boolean = () => true, l
   const ended = [...threadRegistry.values()].flatMap(({ threadId, sessionHistory }) => sessionHistory.filter(h => !registry.get(h.sessionId))
     .map((h): BoardMember => ({ sessionId: h.sessionId, threadId, name: h.tmuxName, ...(h.parentId && { parentId: h.parentId }), live: false })))
   const carded = new Set(more.decisions?.flatMap(d => d.sessionId ?? []))
-  const said = new Map([...registry.values()].filter(s => include(s.sessionId)).map(s => [s.sessionId, saidAsks(s, carded.has(s.sessionId))]))
+  const said = new Map([...registry.values()].filter(s => s.progress && include(s.sessionId)).map(s => [s.sessionId, saidAsks(s, carded.has(s.sessionId))]))
   const members = [...registry.values()].map((s): BoardMember => ({
     sessionId: s.sessionId, threadId: s.threadId, name: s.tmuxName, parentId: authorityId(s) ?? undefined, live: live(s),
     ...(said.has(s.sessionId) && { saidItems: saidItems(s, said.get(s.sessionId)!) }),

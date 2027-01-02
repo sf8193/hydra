@@ -6,7 +6,7 @@ import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { usesV5ItemsApi } from '../sessions/tool-surface.js'
 import { nowMs } from '../shared/clock.js'
 import { formatOpenEcho, openItems } from '../shared/items.js'
-import { parseToolCall, PROGRESS_IGNORED, progressArgs, saysItems, type ItemsArgs, type ParsedToolCall, type ReplyProgress, type ToolArgsMap } from '../shared/tool-args.js'
+import { parseToolCall, PROGRESS_IGNORED, progressArgs, saysItems, type ItemsArgs, type ParsedToolCall, type ToolArgsMap } from '../shared/tool-args.js'
 import { HOLD_TOOL } from '../shared/holds.js'
 import { WAIT_TOOL } from '../shared/waits.js'
 import { refreshDashboard } from './dashboard.js'
@@ -48,25 +48,28 @@ function sayItems(info: SessionInfo, { now, items, plan }: ItemsArgs, context: {
   return { told, ...(!listed && { refused: 'items ignored: they must be a list of what changed, [] when nothing did' }) }
 }
 
+/** Whether a call is to be read as `now` and `items`: it has them, or its session's tools have no `progress` it could have left out. */
+const isItemsCall = (info: SessionInfo, { progress, ...said }: ToolArgsMap['set_progress']): boolean => progress === undefined && (saysItems(said) || usesV5ItemsApi(info.sessionId))
+
 /** What a posted reply says of its session's work, and what the result tells the session: `lead` before the post's own line, `note` after it. Nothing here fails the reply. */
-export function recordReply(info: SessionInfo, { progress, ...said }: ItemsArgs & { progress?: ReplyProgress | null }, post?: { id: string; url?: string }): { lead: string; note: string } {
-  if (progress !== undefined || !(saysItems(said) || usesV5ItemsApi(info.sessionId))) return recordProgress(info, progress, post ? { askUrl: post.url, askId: post.id } : {})
+export function recordReply(info: SessionInfo, said: ToolArgsMap['set_progress'], post?: { id: string; url?: string }): { lead: string; note: string } {
+  if (!isItemsCall(info, said)) return recordProgress(info, said.progress, post ? { askUrl: post.url, askId: post.id } : {})
   const { told, refused } = sayItems(info, said, post && { contextMsgId: post.id, contextMsgUrl: post.url })
   return { lead: '', note: [refused, told].filter(Boolean).map(l => `\n${l}`).join('') }
 }
 
 /** Progress with nothing posted: no reply bookkeeping (reply marks, the reply guard, lastReplyId) moves, so it answers no one. */
-export function setProgress(callerSessionId: string | undefined, { progress, ...said }: ToolArgsMap['set_progress']): string {
+export function setProgress(callerSessionId: string | undefined, said: ToolArgsMap['set_progress']): string {
   const info = registry.get(callerSessionId ?? '')
   if (!info) throw new Error('set_progress: no session record to keep progress on')
-  if (progress === undefined && (saysItems(said) || usesV5ItemsApi(info.sessionId))) {
+  if (isItemsCall(info, said)) {
     if (!Array.isArray(said.items) || !(said.now === null || typeof said.now === 'string')) throw new Error('nothing was changed: send now (what you are doing, or null when idle) and items (a list of what changed, [] when nothing did)')
     const { told, refused } = sayItems(info, said)
     refreshDashboard()
     if (refused) throw new Error(`${refused}${told && `\n${told}`}`)
     return `set, nothing posted${told && `\n${told}`}`
   }
-  const r = applyProgress(info, progress)
+  const r = applyProgress(info, said.progress)
   if (r.kind === 'invalid') throw new Error(`progress not changed: ${r.why}`)
   if (r.kind === 'keep') throw new Error('progress not changed: null keeps what you last said; send { in_flight, next, needs_you, holder } to change it')
   refreshDashboard()

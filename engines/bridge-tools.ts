@@ -59,8 +59,11 @@ export function computeToolsForSession(type: ToolBase, capabilities: Set<Capabil
     if (extra) for (const t of extra) allowed.add(t)
   }
   const base: SessionTool[] = UNIVERSAL_TOOLS.filter(t => allowed.has(t.name)).map(t => v5 && (t.name === 'reply' || t.name === 'set_progress') ? V5_TOOLS[t.name] : t)
-  const tools = type === 'restricted' ? base.map(t => t.name === 'reply' ? replyWithout(t, ['files']) : t.name === 'send_to_thread' ? restrictedSend(t) : t)
-    : type === 'master_orchestrator' ? base.map(t => t.name === 'reply' ? v5 ? replyWithout(t, ['now', 'items'], V5_TOOLS.main) : replyWithout(t, ['progress'], REPLY_TEXT) : t) : base
+  const tools = base.map(t => {
+    if (type === 'restricted') return t.name === 'reply' ? replyWithout(t, ['files']) : t.name === 'send_to_thread' ? restrictedSend(t) : t
+    if (type !== 'master_orchestrator' || t.name !== 'reply') return t
+    return v5 ? replyWithout(t, ['now', 'items'], V5_TOOLS.main) : replyWithout(t, ['progress'], REPLY_TEXT)
+  })
   if (!overrides?.descriptions && !overrides?.inputSchemas) return tools
   return tools.map(t => {
     const desc = overrides.descriptions?.[t.name]

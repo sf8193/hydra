@@ -48,11 +48,13 @@ function holderOf(info: SessionInfo, { key, holder, builder, notStarted }: SentI
 }
 
 /** The open overview items of a session's `progress`, as items. Its lines and its turn have no key, so they are none: an item that follows the session takes its turn. */
-export const saidItems = (info: SessionInfo, asks: readonly BoardSaid[]): ThreadItem[] =>
-  openItems(info.progress?.overview).filter(i => !replacedBy(sessionItemsOf(info), i)).flatMap(i => {
+export function saidItems(info: SessionInfo, asks: readonly BoardSaid[]): ThreadItem[] {
+  const own = sessionItemsOf(info)
+  return openItems(info.progress?.overview).filter(i => !replacedBy(own, i)).flatMap(i => {
     const on = holderOf(info, i, asks), url = i.moveUrl ?? i.url
     return on ? [{ key: i.key, normKey: normalizeItemKey(i.key), on, text: i.move, ...(i.phase && { phase: i.phase }), ...(url && { url }), rev: 1, createdAt: i.since ?? i.seen, updatedAt: i.seen, life: { state: 'open' as const } }] : []
   })
+}
 
 /** Ends what a session said with `progress`, now that it has said its work with items, and tells it what that asked of the operator: it alone knows what still stands. '' with nothing asked. */
 export function clearSaid(info: SessionInfo): string {
