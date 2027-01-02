@@ -93,8 +93,8 @@ async function onPrObserved({ prUrl: seen, state, sha, title, at }: EventMap['pr
 }
 
 /**
- * Whether the session took the message. `sent` is absent for one typed into its pane
- * or held for its next idle. In the session's own thread, the operator's words answer the questions it had asked when they were sent; what a tap says, and words it only overheard, answer none.
+ * Whether the session took the message. `sent` is absent for one typed into its pane. In the session's own thread,
+ * the operator's words answer the questions it had asked when they were sent; what a tap says, and words it only overheard, answer none.
  */
 export async function answerOnceTaken(sent: Promise<DeliveryResult> | undefined, sessionId: string, msg: InboundMessage): Promise<boolean> {
   if (sent && (await sent).status !== 'accepted') return false

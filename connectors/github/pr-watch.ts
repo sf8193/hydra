@@ -331,13 +331,13 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed'): Pr
     let owed = false
     // Keyed by the thread it lands in: a specialist's watch names the specialist, the ask that closed names the thread.
     await tellPrEndedOnce({ prUrl: entry.prUrl, how: reason, to: watchThreadTarget(entry) }, async () => {
+      if (!hasWatch(entry)) return false   // ended while another was telling
       const { outcome, transient, changed } = await deliverToWatchThread(entry, undefined, note)
       owed = transient || changed
       return outcome.ok
     })
-    if (owed) return
+    if (owed || !hasWatch(entry)) return
   }
-  if (!hasWatch(entry)) return
   endWatch(entry, reason)
   if (reason === 'merged') {
     recordMergedPr({ prUrl: entry.prUrl, ...(entry.title && { title: entry.title }), threadId: entry.to, at: nowMs() })
@@ -455,9 +455,9 @@ async function pollPrGroup(prUrl: string, group: WatchEntry[]): Promise<void> {
     if (reason || sha) emit('pr:observed', { prUrl, state: reason === 'merged' ? 'MERGED' : reason ? 'CLOSED' : 'OPEN', ...(sha && { sha }), ...(prData?.title && { title: prData.title }), at })
     if (reason) {
       // Not waited for: a notice can take minutes, and every other PR is polled after this one.
-      ends = Promise.all([ends, Promise.allSettled(live.map(entry => handlePrEnded(entry, reason).catch(err => {
+      for (const entry of live) if (!ending.has(entry)) ending.set(entry, handlePrEnded(entry, reason).catch(err => {
         process.stderr.write(`daemon: pr-watch: end delivery failed for ${prUrl} → ${spelledBare(entry.to)}: ${err}\n`)
-      })))]).then(() => {})
+      }).finally(() => ending.delete(entry)))
       return
     }
   } catch (err) {
@@ -500,7 +500,7 @@ function groupByPr(entries: Iterable<WatchEntry>): Map<string, WatchEntry[]> {
 // ---------------------------------------------------------------------------
 
 let polling = false
-let ends: Promise<void> = Promise.resolve()   // the end notices under way: only a test waits for them
+const ending = new Map<WatchEntry, Promise<void>>()   // the watches whose end is being told: one telling each, however many polls it takes
 
 // One cycle at a time: a delivery may revive its target, which can outlast the poll interval.
 async function pollAll(): Promise<void> {
@@ -894,7 +894,7 @@ export function stopPrWatcher(): void {
 }
 
 export const _setPortsForTesting = (wired: PrWatchPorts): void => { ports = wired }
-export const _pollForTesting = (entry: WatchEntry): Promise<void> => pollPrGroup(prKey(entry.prUrl), [entry]).then(() => ends)
+export const _pollForTesting = (entry: WatchEntry): Promise<unknown> => pollPrGroup(prKey(entry.prUrl), [entry]).then(() => Promise.all(ending.values()))
 export const _loadForTesting = (): void => loadPersisted()
-export const _pollAllForTesting = (): Promise<void> => pollAll().then(() => ends)
+export const _pollAllForTesting = (): Promise<unknown> => pollAll().then(() => Promise.all(ending.values()))
 export function _setWatchForTesting(entry: WatchEntry): void { watches.set(watchKey(entry.prUrl, entry.to), entry) }

@@ -549,6 +549,29 @@ test('a poll that tells of a PR\'s end does not keep the next PR waiting for it'
   expect([told, listWatches().map(w => w.to)]).toEqual([['t-kid'], ['t-peer']])
 })
 
+// Guards: a notice refused for good sent again by every poll that came while it was under way, or sent to a session that unwatched meanwhile.
+test('however many polls see a PR ended while its watch is being told, it is told by one, and not once unwatched', async () => {
+  const s = session('kid')
+  let refused!: () => void, tries = 0
+  _setPortsForTesting({ onWatchRemoved: () => {}, deliver: async () => { tries++; await new Promise<void>(r => { refused = r }); return { ok: false, failure: { kind: 'gone', reason: 'ended' } } } })
+  await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['close'] })
+  pr = { ...pr, state: 'closed', merged: true }
+  const polls = [_pollAllForTesting()]; await settle(); await settle()
+  polls.push(_pollAllForTesting()); await settle(); await settle()
+  refused(); await settle(); await settle()
+  expect([tries, listWatches()]).toEqual([1, []])
+  await Promise.all(polls)
+  pr = { ...pr, state: 'open', merged: false }
+  await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['close'] })
+  let fail!: () => void
+  const home = tellPrEndedOnce({ prUrl: PR, how: 'merged', to: 't-kid' }, () => new Promise(r => { fail = () => r(false) }))
+  pr = { ...pr, state: 'closed', merged: true }
+  const poll = _pollAllForTesting(); await settle(); await settle()
+  unwatchPr(PR)
+  fail(); await home; await poll
+  expect(tries).toBe(1)
+})
+
 // Guards: a watch on an open PR ended, and its session told, by an answer from before the PR was opened again.
 test('a poll answered late with CLOSED ends no watch of a PR opened since', async () => {
   const s = session('kid'), api = prWatchDeps.api
