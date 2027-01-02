@@ -128,13 +128,6 @@ export function reviveFailureMessage(failure: ReviveFailure, exhaustedFallback: 
   return failure.kind === 'exhausted' ? exhaustedFallback : failure.reason
 }
 
-/** Single owner of the CLI/delivery exit code for a failed revive. */
-export function reviveFailureExit(failure: ReviveFailure): 3 | 5 | 6 {
-  if (failure.kind === 'contested' || failure.kind === 'held-elsewhere') return 3
-  if (failure.kind === 'busy') return 5
-  return 6
-}
-
 /** Maps a `ReviveFailure` to the corresponding `DeliverFailure` arm (`gone` / `deferred` / `failed`). */
 export function deliverFailureForRevive(failure: ReviveFailure, prefix = ''): Extract<DeliverFailure, { kind: 'gone' | 'deferred' | 'failed' }> {
   const reason = prefix ? `${prefix}${failure.reason}` : failure.reason
