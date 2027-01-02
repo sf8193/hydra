@@ -30,7 +30,7 @@ import { formatContextPercent, type EngineAdapter, type ProviderId } from '../..
 import { claudeEngine, resolveEngine } from '../../sessions/engine-instances.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { blocksRecovery } from '../../sessions/occupancy.js'
-import { currentRecoveryDeps, reviveThread, threadStub } from '../recovery.js'
+import { currentRecoveryDeps, reviveFailureMessage, reviveThread, threadStub } from '../recovery.js'
 export { _setRecoveryDeps, _resetRecoveryDeps } from '../recovery.js'
 import { targetKeyForThread, threadLockHeld, withThreadLock } from '../../sessions/specialists.js'
 import { isForMain, mainContext, mainStartedAt, mainSubject, mainTmux } from '../../sessions/main.js'
@@ -351,11 +351,11 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
         ? ['resumed (forked from dead session — transcript preserved)', '⏯️']
         : ['respawned (resume unavailable — reading thread history)', '🔁']
     await announceRecovery(msg, result, thread, method, emoji, outcome.lastTmuxName)
-  } else if (outcome.busy) {
+  } else if (outcome.failure.kind === 'busy') {
     await safeSend(msg.channelId, `⏳ A resume of this session is already in progress.`, { replyTo: msg.id })
     return 'a resume of it is already in progress'
   } else {
-    const why = outcome.worktree || outcome.refused || outcome.stopUncertain || (orphan && !outcome.tornDown) ? outcome.reason : 'all recovery methods failed'
+    const why = reviveFailureMessage(outcome.failure, 'all recovery methods failed')
     await reportError(msg.channelId, msg.id, 'resume', why)
     return why
   }
@@ -437,7 +437,7 @@ async function respawnThread(msg: InboundMessage, topic?: string, templateName?:
     }
     debouncedRefreshListDisplay()
   } else {
-    await reportError(msg.channelId, msg.id, 'respawn', !outcome.ok && (outcome.worktree || outcome.refused || outcome.stopUncertain || (orphan && !outcome.tornDown)) ? outcome.reason : 'failed to spawn session')
+    await reportError(msg.channelId, msg.id, 'respawn', !outcome.ok ? reviveFailureMessage(outcome.failure, 'failed to spawn session') : 'failed to spawn session')
   }
 }
 

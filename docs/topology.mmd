@@ -21,6 +21,7 @@ graph TD
     app_commands_global["global.ts"]
     app_commands_thread["thread.ts"]
     app_recovery["recovery.ts"]
+    app_revive-thread["revive-thread.ts"]
     app_templates["templates.ts"]
     app_auto-handoff["auto-handoff.ts"]
     app_permission["permission.ts"]
@@ -259,6 +260,11 @@ graph TD
   app_lifecycle_channel --> sessions_access
   app_lifecycle_channel --> sessions_bridge-transport
   app_lifecycle_channel --> sessions_tool-surface
+  app_revive-thread --> sessions_registry
+  app_revive-thread --> app_session-lifecycle
+  app_revive-thread --> infra_util
+  app_revive-thread --> sessions_access
+  app_revive-thread --> shared_constants
   app_recovery --> infra_config
   app_recovery --> sessions_registry
   app_recovery --> sessions_anchor-state
@@ -268,6 +274,7 @@ graph TD
   app_recovery --> connectors_github_pr-watch
   app_recovery --> sessions_access
   app_recovery --> shared_constants
+  app_recovery --> app_revive-thread
   sessions_anchor-state --> infra_config
   sessions_anchor-state --> sessions_registry
   sessions_anchor-state --> shared_constants

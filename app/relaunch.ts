@@ -24,7 +24,7 @@ import { holdThread, type HoldOutcome } from '../sessions/relaunch-hold.js'
 import { UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import { nowMs } from '../shared/clock.js'
 import type { LiveState } from '../engines/engine-adapter.js'
-import { reviveThread } from './recovery.js'
+import { reviveThread, warnUnstoppedPane, wasTornDown } from './revive-thread.js'
 import { movePendingReplies, restorePendingReplies, sessionsWithPendingReplies, takePendingReplies } from './reply-guard.js'
 import { killsInProgress } from './lifecycle/kill.js'
 import { deliveryBlocked } from './restricted.js'
@@ -94,10 +94,13 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
       if (!out.ok && killing) return { ok: false, reason: BEING_KILLED }
       if (!out.ok && lastWord) return { ok: false, reason: lastWord, busy: true }
       if (!out.ok) {
-        if (!retired) return { ok: false, reason: out.reason, ...(out.tornDown && { tornDown: true as const }) }
+        const tornDown = wasTornDown(out.failure)
+        const unstoppedPane = out.failure.kind === 'unstopped-pane' ? { unstoppedPane: true as const } : {}
+        if (out.failure.kind === 'unstopped-pane') await warnUnstoppedPane(p.threadId, out.failure)
+        if (!retired) return { ok: false, reason: out.failure.reason, ...(tornDown && { tornDown: true as const }), ...unstoppedPane }
         // Refused before the kill: it runs on, with its queue and what it owed. Torn down and not started: what waited for it goes nowhere.
-        if (!out.tornDown) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId); return { ok: false, reason: out.reason } }
-        return dropAll(out.reason)
+        if (!tornDown) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId); return { ok: false, reason: out.failure.reason, ...unstoppedPane } }
+        return { ...dropAll(out.failure.reason), ...unstoppedPane }
       }
       if (retired) {
         transport.moveQueue(p.sessionId, out.result.sessionId)
@@ -339,7 +342,9 @@ function reportTools(info: SessionInfo, r: Relaunched): void {
     notifyParentOfEnd(info, 'killed by hydra', "relaunched to load hydra's new tools, but its new launch has not connected to hydra")
     return
   }
-  void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was stopped to load hydra's new tools and did not start again: ${r.reason}.${lost} Say \`resume\` here to bring it back.`)
+  if (!r.unstoppedPane) {
+    void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was stopped to load hydra's new tools and did not start again: ${r.reason}.${lost} Say \`resume\` here to bring it back.`)
+  }
   refreshSessionVisual(info.threadId, { state: 'crashed' })
   notifyParentOfEnd(info, 'killed by hydra', `stopped to load hydra's new tools and did not start again: ${r.reason}`)
 }

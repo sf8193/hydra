@@ -51,10 +51,11 @@ const couldNotStop = (pane: Pane, why: string): string => `the session ${pane.tm
  * step. A delivery or a specialist's fill checks its back-off first, so while one holds, its message (the failure it keeps) carries the
  * same step and nothing is stopped; a `resume` by hand skips the back-off and tries the stop at once.
  */
-export async function unstoppedPaneRefusal(thread: ThreadMetadata): Promise<string | undefined> {
-  const pane = thread.unstoppedPane
-  const why = pane && await stopUnstoppedPane(thread)
-  return why ? `${couldNotStop(pane, why)} Nothing new was started beside it. ${killThenResume(pane)}` : undefined
+export async function unstoppedPaneRefusal(thread: ThreadMetadata): Promise<{ pane: Pane; reason: string } | undefined> {
+  const held = threadRegistry.get(thread.threadId) ?? thread
+  const pane = held.unstoppedPane
+  const why = pane && await stopUnstoppedPane(held)
+  return why ? { pane, reason: `${couldNotStop(pane, why)} Nothing new was started beside it. ${killThenResume(pane)}` } : undefined
 }
 
 /** Asked by a kill of `info`, which goes through either way (`stopped`: its own pane's stop, reused when the pane has its name and host): undefined when no such pane runs now, else the warning for its thread. */

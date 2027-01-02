@@ -13,6 +13,7 @@ import type { Specialist } from '../../sessions/specialists.js'
 import { doSpawnSession } from '../../app/session-lifecycle.js'
 import { bornPolicy, resolvePolicy } from '../../app/restricted.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
+import { activeBackoff } from '../../infra/recovery-backoff.js'
 import type { SessionInfo, ThreadSessionEntry } from '../../sessions/registry.js'
 import { setSpecialistThread } from '../../sessions/specialists.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
@@ -231,13 +232,17 @@ describe('a revived specialist keeps its name (#1052)', () => {
           }
           if (tier === 'fork') resumeOk = false
           const out = await reviveThread({ thread: threadRegistry.get(threadId)!, backoffKey: threadSpecialist, ...(tier === 'respawn' && { respawnOnly: true }) })
-          expect(out).toMatchObject({ ok: false, contested: true })
-          expect((out as any).backoff).toBeUndefined()
+          expect(out).toMatchObject({ ok: false, failure: { kind: 'contested' } })
+          expect(activeBackoff(threadSpecialist)).toBeUndefined()
+          expect(out.ok).toBe(false)
+          if (!out.ok) {
+            expect(out.failure.kind).toBe('contested')
+            const reason = out.failure.reason
+            expect(reason).toContain(`${tmux} acts for specialist ${own}, and this thread is now specialist ${threadSpecialist}'s`)
+            expect(reason).toContain(`hydra spawn --specialist ${threadSpecialist}`)
+            expect(reason).toContain(`hydra specialist set ${threadSpecialist} --thread <thread>`)
+          }
           expect(asked).toHaveLength(0)
-          const reason = (out as any).reason as string
-          expect(reason).toContain(`${tmux} acts for specialist ${own}, and this thread is now specialist ${threadSpecialist}'s`)
-          expect(reason).toContain(`hydra spawn --specialist ${threadSpecialist}`)
-          expect(reason).toContain(`hydra specialist set ${threadSpecialist} --thread <thread>`)
         })
       }
     }
@@ -307,9 +312,12 @@ describe('a revived specialist keeps its name (#1052)', () => {
       adapter: fakeAdapter({ liveness: () => 'alive' }) } as unknown as SessionInfo)
     seeded.push('holder')
     const out = await reviveThread({ thread: threadRegistry.get(T)!, backoffKey: SHARED })
-    expect(out).toMatchObject({ ok: false, heldIn: OLD })
-    expect((out as any).reason).toContain(`hydra specialist set ${SHARED} --thread ${OLD}`)
-    expect((out as any).backoff).toBeUndefined()
+    expect(out).toMatchObject({ ok: false, failure: { kind: 'held-elsewhere', heldIn: OLD } })
+    expect(activeBackoff(SHARED)).toBeUndefined()
+    expect(out.ok).toBe(false)
+    if (!out.ok) {
+      expect(out.failure.reason).toContain(`hydra specialist set ${SHARED} --thread ${OLD}`)
+    }
     expect(asked).toHaveLength(0)
   })
 

@@ -115,6 +115,7 @@ async function destroyIn(threadId: string, by: string, info: SessionInfo | undef
   }
   const droppedHolds = thread?.holds?.length ? [...thread.holds] : undefined
   const lastSession = info?.tmuxName ?? thread?.sessionHistory.at(-1)?.tmuxName
+  if (thread?.unstoppedPane) process.stderr.write(`daemon: destroy: thread ${threadId} still had unstoppedPane ${thread.unstoppedPane.tmuxName} on ${thread.unstoppedPane.host ?? 'local'}\n`)
   threadRegistry.delete(threadId)
   // What hangs on the thread goes with it, whether or not a session was in it: its PR watches and its bound conversations.
   unwatchThread(threadId)
@@ -271,7 +272,10 @@ export function onThreadDeleted(threadId: string): void {
   const lastSession = info?.tmuxName ?? thread?.sessionHistory.at(-1)?.tmuxName
   // The parent channel is told what was withdrawn: the thread's own record of it, else its session's anchor channel.
   const parentChannelId = thread?.parentChannelId ?? info?.anchorChannelId
-  const finish = () => { threadRegistry.delete(threadId); unwatchThread(threadId); cleaningUp.delete(threadId) }
+  const finish = () => {
+    if (thread?.unstoppedPane) process.stderr.write(`daemon: destroy: thread ${threadId} still had unstoppedPane ${thread.unstoppedPane.tmuxName} on ${thread.unstoppedPane.host ?? 'local'}\n`)
+    threadRegistry.delete(threadId); unwatchThread(threadId); cleaningUp.delete(threadId)
+  }
   cleaningUp.add(threadId)
   emit('thread:destroyed', { threadId, ...(parentChannelId && { parentChannelId }), ...(droppedHolds ? { droppedHolds } : {}), ...(lastSession ? { lastSession } : {}) })
   if (!info) return finish()

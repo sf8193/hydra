@@ -120,7 +120,13 @@
       "id": "app_recovery",
       "label": "app/recovery.ts",
       "tier": 4,
-      "desc": "Post-reboot/crash recovery: recoverOne cascade, work-key dedup, autoRecoverAfterBoot"
+      "desc": "Post-reboot/crash recovery: recoverOne, work-key dedup, autoRecoverAfterBoot, deliver/specialist wrappers"
+    },
+    {
+      "id": "app_revive-thread",
+      "label": "app/revive-thread.ts",
+      "tier": 4,
+      "desc": "reviveThread cascade: decide → tear down → run, tagged ReviveFailure, unstoppedPane guard"
     },
     {
       "id": "app_templates",
@@ -1105,6 +1111,26 @@
       "sessions_tool-surface"
     ],
     [
+      "app_revive-thread",
+      "sessions_registry"
+    ],
+    [
+      "app_revive-thread",
+      "app_session-lifecycle"
+    ],
+    [
+      "app_revive-thread",
+      "infra_util"
+    ],
+    [
+      "app_revive-thread",
+      "sessions_access"
+    ],
+    [
+      "app_revive-thread",
+      "shared_constants"
+    ],
+    [
       "app_recovery",
       "infra_config"
     ],
@@ -1139,6 +1165,10 @@
     [
       "app_recovery",
       "shared_constants"
+    ],
+    [
+      "app_recovery",
+      "app_revive-thread"
     ],
     [
       "sessions_anchor-state",
