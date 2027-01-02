@@ -4,6 +4,7 @@ import { cmpTs, dayBefore, openedByBind, shortOf, skewedTs } from './entries.js'
 import { type CatchUpConversations } from './watch.js'
 import { routedChannels, hearsDms, addressOf, AS_OPERATOR, NOT_A_MEMBER, OPERATOR_TOKEN_REFUSED, tagRe } from './places.js'
 import { TOP_LEVEL } from '../../shared/slack-conversation.js'
+import { postedByApp, type SlackAuthorship } from '../../shared/slack-author.js'
 import { platformTranscriptText } from '../../infra/transcription.js'
 import { type SlackFile, type SlackMessageEvent, type ConversationConfig, type ConversationEntry } from './conversation-types.js'
 
@@ -31,12 +32,10 @@ import { type SlackFile, type SlackMessageEvent, type ConversationConfig, type C
 
 export type RawEdited = { user?: string; ts?: string }
 
-export type RawMessage = {
+export type RawMessage = SlackAuthorship & {
   ts?: string
   thread_ts?: string
   user?: string
-  bot_id?: string
-  subtype?: string
   text?: string
   reply_count?: number
   edited?: RawEdited
@@ -95,6 +94,7 @@ export function toEvent(channel: string, m: RawMessage): SlackMessageEvent | nul
       ...(inner.thread_ts && { threadTs: inner.thread_ts }),
       ...(inner.user && { user: inner.user }),
       ...(inner.bot_id && { botId: inner.bot_id }),
+      ...(postedByApp(inner) && { byApp: true as const }),
       subtype: 'message_changed',
       ...(inner.subtype && { innerSubtype: inner.subtype }),
       ...(inner.text !== undefined && { text: inner.text }),
@@ -108,6 +108,7 @@ export function toEvent(channel: string, m: RawMessage): SlackMessageEvent | nul
     ...(m.thread_ts && { threadTs: m.thread_ts }),
     ...(m.user && { user: m.user }),
     ...(m.bot_id && { botId: m.bot_id }),
+    ...(postedByApp(m) && { byApp: true as const }),
     ...(m.subtype && { subtype: m.subtype }),
     ...(m.text !== undefined && { text: m.text }),
     ...(files(m).length && { files: files(m) }),
