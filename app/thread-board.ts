@@ -29,11 +29,9 @@ function saidAsks(info: SessionInfo): BoardSaid[] {
   const own = sessionItemsOf(info), sent = { ...p, askUrls: undefined, ...(p.overview && { overview: { ...p.overview, items: p.overview.items.filter(i => !replacedBy(own, i)) } }) }
   const needs = needsOf({ sessionId: info.sessionId, name: info.tmuxName, url: '', openLines: openLines(info), progress: sent })
   const turn = p.holder === 'you' && p.next && linesAreNeeds(p) ? { text: p.next, askId: saidAskId(info.sessionId, p.next), act: p.act, moveUrl: p.nextUrl, since: turnSeenOf(p) } : undefined
-  // A turn stands behind its one line, which a parent that follows it does not show: both are asks, and a merge is the turn's.
-  const lines = needs.filter(n => !n.key), standIn = turn && mergePrUrl(turn) && lines.length === 1 ? lines[0] : undefined
   return [...new Map([...needs, ...(turn ? [turn] : [])].map((n): [string, BoardSaid] => {
     const prUrl = mergePrUrl(n), contextMsgId = p.askIds?.['key' in n && n.key ? itemAskKey(n.key, n.text) : lineAskKey(n.text)]
-    return [n.askId!, { threadId: info.threadId, sessionId: info.sessionId, askId: n.askId!, rev: Bun.hash.crc32(n.text), text: n.text, askedAt: n.since, canDone: !prUrl && n !== standIn, ...('key' in n && n.key && { key: n.key }), ...(prUrl && { prUrl }), ...(contextMsgId && { contextMsgId }) }]
+    return [n.askId!, { threadId: info.threadId, sessionId: info.sessionId, askId: n.askId!, rev: Bun.hash.crc32(n.text), text: n.text, askedAt: n.since, canDone: !prUrl, ...('key' in n && n.key && { key: n.key }), ...(prUrl && { prUrl }), ...(contextMsgId && { contextMsgId }) }]
   })).values()]
 }
 
@@ -43,7 +41,12 @@ function troubleOf(s: SessionInfo): BoardMember['trouble'] {
   return stuck ? { kind: stuck.kind, text: homeTroubleLabel(stuck.kind), since: s.lastActive } : called > answeredAt(s) ? { kind: 'attention', text: 'Needs you', since: called } : undefined
 }
 
-const choiceOf = (a: Asked): NonNullable<BoardSnapshot['decisions']>[number] => ({ id: a.id, threadId: a.thread, sessionId: [...registry.values()].find(s => s.threadId === a.thread && s.tmuxName === a.session)?.sessionId, question: a.question, askedAt: Date.parse(a.at), ...(a.case && { case: a.case }) })
+function choiceOf(a: Asked): NonNullable<BoardSnapshot['decisions']>[number] {
+  const asker = [...registry.values()].find(s => s.threadId === a.thread && s.tmuxName === a.session)
+  // An ended guest is in no thread's history, and its items went with it: its card is about none of its host's.
+  const itsOwn = asker || threadRegistry.get(a.thread)?.sessionHistory.some(h => h.tmuxName === a.session)
+  return { id: a.id, threadId: a.thread, sessionId: asker?.sessionId, question: a.question, askedAt: Date.parse(a.at), ...(a.case && itsOwn && { case: a.case }) }
+}
 
 /** Every ask of the operator: items, decision cards, what sessions say with `progress` alone, and trouble. What Done, Later, alerts and the merge card go by. */
 export const asksNow = (): ProjectedAsk[] => boardNow(undefined, undefined, {

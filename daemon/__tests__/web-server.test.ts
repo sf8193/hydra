@@ -896,10 +896,10 @@ test('Done on the lines or the last item leaves a merge and a turn of its own', 
   const merge = { holder: 'you' as const, next: 'Merge it', nextUrl: 'https://github.com/o/r/pull/9', act: { verb: 'merge' as const, via: 'pr' as const } }, overview = () => ({ at: 5, items: [{ key: 'K', move: 'fix', holder: 'you' as const, seen: 1 }] })
   const left = (sid: string) => asksNow().filter(a => a.sessionId === sid).map(a => a.text)
   try {
-    for (const [turn, over] of [[merge, {}], [{ holder: 'you' as const, next: 'Go' }, {}], [merge, { overview: overview(), at: 9 }]] as const) {
+    for (const oneByOne of [false, true]) for (const [turn, over] of [[merge, {}], [{ holder: 'you' as const, next: 'Go' }, {}], [merge, { overview: overview(), at: 9 }]] as const) {
       const info = asker(9, { progress: { inFlight: '', needsYou: ['One', 'Two'], at: 5, ...turn, ...over } })
       const targets = targetsOf('done-9').filter(t => t.askId !== saidAskId('done-9', turn.next))
-      expect((await post('/api/quiet', { kind: 'done', targets })).status).toBe(200)
+      for (const some of oneByOne ? targets.map(t => [t]) : [targets]) expect((await post('/api/quiet', { kind: 'done', targets: some })).status).toBe(200)
       expect([info.progress.holder, left('done-9')]).toEqual(['you', [turn.next]])
     }
     // Said with its overview, the turn is the overview's to ask: no ask of its own, and a merge still is not closed.
@@ -941,7 +941,7 @@ test('Done on the last item closes the call beside it, and leaves a turn said si
   } finally { registry.delete('done-7') }
 })
 
-// Guards: Done dismissing an item while the card that asks it is still open.
+// Guards: Done dismissing an item while the card that asks it is still open, or closing hydra's call while one is; or an ended guest's card holding its host's item.
 test('an item whose decision card is open is refused Done', async () => {
   const info = asker(8, { progress: { inFlight: '', needsYou: [], holder: 'me', next: '', at: 5, overview: { at: 5, items: [{ key: 'K', move: 'pick', holder: 'you', seen: 1 }] } } })
   threadRegistry.threads.set(info.threadId, { threadId: info.threadId, sessionHistory: [] } as never)
@@ -954,6 +954,13 @@ test('an item whose decision card is open is refused Done', async () => {
     expect(asks).toHaveLength(2)
     for (const { askId, rev } of asks) expect((await serve().post('/api/quiet', { kind: 'done', targets: [{ askId, rev }] })).status).toBe(409)
     expect(asksNow().filter(a => a.kind !== 'choice')).toHaveLength(2)
+    appendLog(STATE_DIR, { event: 'asked', kind: 'ask', id: 'card-z', session: 'gone-guest', thread: info.threadId, messageId: 'z', question: 'Which?', options: ['x', 'y'], pick: 'a', case: 'Z', at: new Date().toISOString() } as never)
+    threadRegistry.threads.get(info.threadId)!.items = []
+    Object.assign(info, { attentionAt: 5 })
+    info.progress.overview!.items = [{ key: 'Z', move: 'sign', holder: 'you', seen: 1 }]
+    const targets = targetsOf('done-8').filter(t => t.askId === saidItemId('done-8', 'Z'))
+    expect((await serve().post('/api/quiet', { kind: 'done', targets })).status).toBe(200)
+    expect([targetsOf('done-8').map(t => t.askId), (info as { lastOperatorMessageAt?: number }).lastOperatorMessageAt]).toEqual([[troubleAskId('done-8', 'attention')], undefined])
   } finally { persistThreads.mockRestore(); _setHydraConfigForTesting(undefined); rmSync(join(STATE_DIR, DECISIONS_LOG)); registry.delete('done-8'); threadRegistry.threads.delete(info.threadId) }
 })
 

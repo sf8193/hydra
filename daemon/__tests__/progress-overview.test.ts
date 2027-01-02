@@ -67,9 +67,9 @@ const asked = (progress: SessionProgress) => {
 }
 
 // Guards: a merge asked by the turn behind a `needs_you` line having no card, or one offered for another act, a link that is no PR or someone else's turn.
-test('a turn that merges is one merge card, and neither it nor the line said in its place has a Done', () => {
+test('a turn that merges is one merge card with no Done, and the line beside it has one', () => {
   const url = 'https://github.com/o/r/pull/7', turn = { ...prog({ at: 5, items: [] }), overview: undefined, at: 5, next: 'PR 7', needsYou: ['Merge #7?'], holder: 'you' as const, act: { verb: 'merge', via: 'pr' } as const, nextUrl: url }
-  expect(asked(turn)).toEqual({ merges: [url], done: [false, false] })
+  expect(asked(turn)).toEqual({ merges: [url], done: [true, false] })
   for (const other of [{ act: { verb: 'review', via: 'pr' } as const }, { nextUrl: 'https://evil.test/o/r/pull/7' }, { act: undefined }, { holder: 'me' as const }]) expect(asked({ ...turn, ...other }).merges).toEqual([])
 })
 

@@ -1,15 +1,16 @@
 // POST /api/quiet: Later, Mute and Done. Later and Done name an ask by its id, so its session may reword it meanwhile.
 
-import { answeredAt, dismissSaid, markOperatorDismissed } from '../infra/home-status.js'
+import { answeredAt, cardsOf, dismissSaid, markOperatorDismissed } from '../infra/home-status.js'
 import { on } from '../infra/event-bus.js'
 import { changeQuiet, unsnooze } from '../infra/web-quiet.js'
 import { nowMs } from '../shared/clock.js'
-import { isSaidAsk, isTroubleAsk, saidAskId, troubleAskId } from '../shared/home-board.js'
+import { isSaidAsk, isTroubleAsk, saidAskId, saidLinesOf, troubleAskId } from '../shared/home-board.js'
 import { isQuietTime, LATER_MAX_MS } from '../shared/quiet.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { dismissItems, isItemAsk } from '../sessions/items.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { DoneTarget, QuietRequest } from '../shared/web-api.js'
+import { readCards } from './open-cards.js'
 import { asksNow, firstAsk, progressAsks } from './thread-board.js'
 
 const isId = (v: unknown): v is string => typeof v === 'string' && v !== ''
@@ -48,8 +49,8 @@ export function dismissAsks(targets: readonly DoneTarget[], now = nowMs()): stri
     const ask = asks.get(askId)
     if (!ask && isSaidAsk(askId)) {
       // A line is named by its words: gone while its session asks others, it may be one of them, reworded. Else it is done already.
-      const ofSession = askId.slice(0, askId.indexOf('\n') + 1)
-      if (ofSession.startsWith('said:') && [...asks.keys()].some(id => id.startsWith(ofSession))) return CHANGED
+      const lines = saidLinesOf(askId)
+      if (lines && [...asks.keys()].some(id => id.startsWith(lines))) return CHANGED
       continue
     }
     if (!ask?.canDone) return NOT_DONE
@@ -60,7 +61,8 @@ export function dismissAsks(targets: readonly DoneTarget[], now = nowMs()): stri
   // Last of the checks and first of the changes: it clears all of its own or none.
   const done = dismissItems(items.map(t => ({ askId: t.askId, expectedRev: t.rev })), now)
   if (done !== 'ok') return done.failed.some(f => f.why === 'not_dismissible') ? NOT_DONE : CHANGED
-  for (const [info, ids] of said) dismissSaid(info, ids, s => progressAsks(s) || !!firstAsk(s), now)
+  const cards = readCards(now)
+  for (const [info, ids] of said) dismissSaid(info, ids, s => progressAsks(s) || !!firstAsk(s) || cardsOf(cards, s).length > 0, now)
   const cleared = new Set([...said.values()].flatMap(ids => [...ids]))
   if (cleared.size) unsnooze(id => cleared.has(id))
   for (const info of called) markOperatorDismissed(info, now)

@@ -144,8 +144,8 @@ export function markOperatorDismissed(info: OperatorMarkTarget, now = nowMs()): 
 export function dismissSaid(info: SessionInfo, ids: ReadonlySet<string>, stillAsks: (info: SessionInfo) => boolean, now = nowMs()): void {
   const p = info.progress, cleared = (line: string): boolean => ids.has(saidAskId(info.sessionId, line))
   if (!p) return
-  // Its turn is what was cleared, or stood behind the one line that was (saidAsks) and must not come up as a new ask.
-  const ended = cleared(p.next) || (p.needsYou.length === 1 && cleared(p.needsYou[0]!))
+  // By its own words alone: a turn that stood behind cleared lines was not shown, so it comes up now.
+  const ended = cleared(p.next)
   for (const i of p.overview?.items ?? []) if (i.holder === 'you' && ids.has(saidItemId(info.sessionId, i.key))) i.dismissed = now
   p.needsYou = p.needsYou.filter(line => !cleared(line))
   const toMerge = !ended && standingProgress(info)?.holder === 'you' && mergePrUrl({ act: p.act, moveUrl: p.nextUrl })
