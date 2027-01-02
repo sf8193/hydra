@@ -81,6 +81,8 @@ export type FetchedMessage = {
   authorId: string
   /** Whether the author wrote it by hand: false for an app's post, one made under a person's account too, and for the platform's own notices. */
   byHand: boolean
+  /** An app posted it, under a person's account too. Set where an app can post as a person (Slack); absent elsewhere. */
+  byApp?: true
   authorUsername: string
   content: string
   attachmentCount: number

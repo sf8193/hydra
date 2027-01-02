@@ -1703,16 +1703,21 @@ describe('reading a conversation through the connection (fetch_messages)', () =>
       { ts: '2001.000001', user: BOT, text: 'answer' },
       { ts: '2002.000001', bot_id: 'BOTHER', text: 'other bot' },
       { ts: '2003.000001', user: 'UX', text: 'line\ntwo', files: [{ id: 'F1' }] },
+      { ts: '2004.000001', user: 'UB', app_id: 'A9', text: 'merge it' },
+      { ts: '2005.000001', user: BOT, app_id: 'A1', text: 'done' },
     ] } })
     await expect(t.listener.read(CH, '2000.000001', 10, false)).rejects.toThrow('Slack is not connected')
     await t.listener.start()
     expect(await t.listener.read(CH, '2000.000001', 10, false)).toEqual([
       { ts: '2000.000001', author: 'Bea B', mine: false, text: 'first', files: 0 },
       { ts: '2001.000001', author: 'me', mine: true, text: 'answer', files: 0 },
-      { ts: '2002.000001', author: 'BOTHER', mine: false, text: 'other bot', files: 0 },
+      { ts: '2002.000001', author: 'BOTHER', mine: false, byApp: true, text: 'other bot', files: 0 },
       { ts: '2003.000001', author: 'UX', mine: false, text: 'line\ntwo', files: 1 },
+      // An app's post with a person's token: the person's name, and the mark. The bot's own needs none.
+      { ts: '2004.000001', author: 'Bea B', mine: false, byApp: true, text: 'merge it', files: 0 },
+      { ts: '2005.000001', author: 'me', mine: true, text: 'done', files: 0 },
     ])
-    expect((await t.listener.read(CH, '2000.000001', 2, false)).map(m => m.ts)).toEqual(['2002.000001', '2003.000001'])
+    expect((await t.listener.read(CH, '2000.000001', 2, false)).map(m => m.ts)).toEqual(['2004.000001', '2005.000001'])
   })
 
   test('a thread is read with the bot’s token alone unless the caller says the operator’s may read it', async () => {

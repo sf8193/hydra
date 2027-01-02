@@ -176,10 +176,10 @@ export function ownPlaceRefusal(callerSessionId: string, name: string, args: Rec
   return why && `${refusal} (${why})`
 }
 
-/** `fetch_messages`' answer: one line per message, oldest first; each line break one ⏎, so a blank line (a paragraph to keep) reads `⏎  ⏎`. */
-function fetchedText(msgs: { at: Date; who: string; text: string; id: string; files: number }[]): string {
+/** `fetch_messages`' answer: one line per message, oldest first; each line break one ⏎, so a blank line (a paragraph to keep) reads `⏎  ⏎`. A message an app posted says so after the name, which may be a person's. */
+function fetchedText(msgs: { at: Date; who: string; byApp?: boolean; text: string; id: string; files: number }[]): string {
   if (msgs.length === 0) return '(no messages)'
-  return msgs.map(m => `[${m.at.toISOString()}] ${m.who}: ${m.text.replace(/\r?\n|\r/g, ' ⏎ ')}  (id: ${m.id}${m.files > 0 ? ` +${m.files}att` : ''})`).join('\n')
+  return msgs.map(m => `[${m.at.toISOString()}] ${m.who}${m.byApp ? ' (posted by an app)' : ''}: ${m.text.replace(/\r?\n|\r/g, ' ⏎ ')}  (id: ${m.id}${m.files > 0 ? ` +${m.files}att` : ''})`).join('\n')
 }
 
 export async function executeTool(name: string, args: Record<string, unknown>, callerSessionId?: string): Promise<ToolResult> {
@@ -336,11 +336,11 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             if (why) throw new Error(`fetch_messages: ${why}`)
           }
           const read = await fetchInConversation(channelId, limit)
-          return { content: [{ type: 'text', text: fetchedText(read.map(m => ({ at: new Date(parseFloat(m.ts) * 1000), who: m.author, text: m.text, id: m.ts, files: m.files }))) }] }
+          return { content: [{ type: 'text', text: fetchedText(read.map(m => ({ at: new Date(parseFloat(m.ts) * 1000), who: m.author, byApp: m.byApp, text: m.text, id: m.ts, files: m.files }))) }] }
         }
         const msgs = await gateway.fetchMessages(channelId, limit)
         const botId = gateway.botId
-        return { content: [{ type: 'text', text: fetchedText(msgs.map(m => ({ at: m.createdAt, who: m.authorId === botId ? 'me' : m.authorUsername, text: m.content, id: m.id, files: m.attachmentCount }))) }] }
+        return { content: [{ type: 'text', text: fetchedText(msgs.map(m => ({ at: m.createdAt, ...(m.authorId === botId ? { who: 'me' } : { who: m.authorUsername, byApp: m.byApp }), text: m.content, id: m.id, files: m.attachmentCount }))) }] }
       }
 
       case 'react':
