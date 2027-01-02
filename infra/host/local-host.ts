@@ -519,7 +519,8 @@ async function perform(exactPane: string, action: Exclude<LocalInteractAction, {
       const dir = await mkdtemp(join(tmpdir(), 'hydra-paste-'))
       try {
         const file = join(dir, 'text')
-        await writeFile(file, action.text, { mode: 0o600 })
+        // Strip ESC so pasted text containing `\x1b[201~` cannot break out of tmux bracketed paste into raw TUI input.
+        await writeFile(file, action.text.replaceAll('\x1b', ''), { mode: 0o600 })
         await run(['load-buffer', '-b', buffer, file])
       } finally { await rm(dir, { recursive: true, force: true }) }
       // -d deletes the buffer only after a successful paste, so a failed paste removes it here.

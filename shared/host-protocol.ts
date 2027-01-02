@@ -68,7 +68,8 @@ export type ScreenOpts = { lines?: number; ansi?: boolean; joinWrapped?: boolean
 /**
  * A write into a pane. `keys`: arguments to `send-keys`: key names, or `-l -- <text>`. `literal`: typed text, then `trailingKey` (default Enter) in the same
  * serialized action. `paste`: bracketed paste of `text` (any length) through a
- * tmux buffer the host names uniquely per call; the caller sends its own Enter. `interrupt`: Escape, not queued behind other actions on the pane, but it waits for an unpinned `literal` already typing so it never lands between the text and its key.
+ * tmux buffer the host names uniquely per call; the host strips `\x1b` so text
+ * cannot break out of bracketed paste, and the caller sends its own Enter. `interrupt`: Escape, not queued behind other actions on the pane, but it waits for an unpinned `literal` already typing so it never lands between the text and its key.
  */
 export type InteractAction =
   | { kind: 'keys'; keys: string[] }

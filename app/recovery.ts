@@ -225,7 +225,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // token pickSessionName derives and createWorktree's stale cleanup targets; after an earlier recovery it is not
   // the tmuxName. A name this revive claims (a specialist's id or a conversation's) needs no reservation and must not get one, or the claim
   // would refuse it: only the specialist claims it, under its own lock, and the catalog never hands it out.
-  const reserve = (n: string): boolean => n !== identity.name && (registry.reservedNames.add(n), true)
+  const reserve = (n: string): boolean => n !== identity.name && !registry.reservedNames.has(n) && (registry.reservedNames.add(n), true)
   const reservedName = worktree ? (worktree.branch.startsWith('wt/') ? baseNameFromBranch(worktree.branch) : dead!.tmuxName) : undefined
   const reservedBranch = reservedName !== undefined && reserve(reservedName)
   let busy = false
@@ -289,8 +289,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         const locks = [...new Set([cont.kind === 'resume-session' ? cont.fromSessionId : undefined, homeKey ? `${engine}:${homeKey}` : undefined].filter((k): k is string => !!k))]
         if (locks.some(k => activeResumeLocks.has(k))) { busy = true; return undefined }
         for (const k of locks) activeResumeLocks.add(k)
-        const reservedHome = !!homeKey && !registry.reservedNames.has(homeKey)
-        if (reservedHome) registry.reservedNames.add(homeKey!)
+        const reservedHome = homeKey !== undefined && reserve(homeKey)
         const what = 'resumeCodex' in r ? `codex resume of ${r.resumeCodex.threadId} in home ${r.resumeCodex.homeName}` : `${engine} resume of session ${r.resumeSession.fromSessionId}`
         try {
           result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {

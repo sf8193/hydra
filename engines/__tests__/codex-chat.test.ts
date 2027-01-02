@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { codexChatFrom } from '../codex-chat.js'
-import { escape, markForCodex, readMark } from '../codex-mark.js'
+import { escape, markForCodex, readMark, unwrapBareMark } from '../codex-mark.js'
 import { discord } from '../../shared/gateways/discord.js'
 
 discord.drawsChats = true   // as web's entry: what only a page reads is kept
@@ -59,5 +59,23 @@ describe('a Codex rollout as a chat', () => {
     expect(chat.messages.map(m => [m.id, m.text, m.unsent])).toEqual([['web-a', 'Run it', undefined], ['web-9', 'Red.', undefined], ['web-b', 'And now?', undefined], ['z', 'Green.', true]])
     expect(chat.activity![0]!.did).toEqual(['TOKEN=… make test, failed'])
     expect(chat.said!.map(s => s.doing)).toEqual(['fixing'])
+  })
+
+  test('recognises a wait wake-up inside the bare <hydra-message> paste wrapper and never spans across two blocks', () => {
+    const chat = codexChatFrom(turn(
+      sent('w', '<hydra-message>\n[hydra] A wait of this thread is due:\ncheck CI\n</hydra-message>'),
+      item('AgentMessage', 'z', { content: [{ text: 'Checked.' }] }),
+    ), 'web-1')
+    expect(chat.closing?.timer).toBe(true)
+
+    const mixed = codexChatFrom(turn(
+      sent('m', '<hydra-message>\n[hydra] A wait of this thread is due:\ncheck CI\n</hydra-message>\n\n---\n\n<hydra-message operator="true" chat_id="web-1">\nreal\n</hydra-message>'),
+      item('AgentMessage', 'z2', { content: [{ text: 'Done.' }] }),
+    ), 'web-1')
+    expect(mixed.closing?.timer).toBeUndefined()
+
+    expect(unwrapBareMark('<hydra-message>\n[hydra] A wait of this thread is due:\ncheck\n\n[reply note]\n</hydra-message>')).toBe('[hydra] A wait of this thread is due:\ncheck\n\n[reply note]')
+    expect(unwrapBareMark('<hydra-message>\n[PR Watch] green\n\n---\n\n[hydra] A wait of this thread is due:\ncheck\n</hydra-message>')).toBe('[PR Watch] green\n\n---\n\n[hydra] A wait of this thread is due:\ncheck')
+    expect(unwrapBareMark('<hydra-message>\n\n</hydra-message>')).toBe('')
   })
 })

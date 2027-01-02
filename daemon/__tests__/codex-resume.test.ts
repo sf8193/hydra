@@ -16,6 +16,7 @@ import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { withFakeTmux } from './fake-tmux.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { handleResumeIntercept } from '../../app/commands/thread.js'
+import { reviveThread } from '../../app/recovery.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { gateway } from '../../infra/config.js'
@@ -324,6 +325,32 @@ describe('handleResumeIntercept — Codex', () => {
     expect(launches).toHaveLength(1)
     expect(announced()).toContain('resumed — full context restored')
     expect(registry.reservedNames.has(home)).toBe(false)
+  })
+
+  test('resuming a Codex specialist whose name equals its codexHomeName and worktree branch base does not reject itself via reservedNames', async () => {
+    const home = 'r16spec'
+    const dead = seedDead('codex', { tmuxName: home, codexHomeName: home, worktree: { repo: tmpdir(), path: tmpdir(), branch: `wt/${home}` } })
+    await reviveThread({
+      thread: threadRegistry.get(THREAD)!,
+      dead,
+      name: home,
+    })
+    expect(launches).toHaveLength(1)
+    expect(launches[0].input.continuation).toEqual({ kind: 'resume-session', fromSessionId: dead.sessionId })
+    expect(registry.reservedNames.has(home)).toBe(false)
+  })
+
+  test('revive does not release a pre-existing external reservation matching the worktree base and codexHomeName', async () => {
+    const home = 'r16ext'
+    seedDead('codex', { tmuxName: home, codexHomeName: home, worktree: { repo: tmpdir(), path: tmpdir(), branch: `wt/${home}` } })
+    registry.reservedNames.add(home)
+    try {
+      await handleResumeIntercept(msg())
+      expect(launches).toHaveLength(1)
+      expect(registry.reservedNames.has(home)).toBe(true)
+    } finally {
+      registry.reservedNames.delete(home)
+    }
   })
 })
 

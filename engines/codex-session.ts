@@ -70,9 +70,12 @@ export function codexTurn(sessionId: string, sinceMs: number): { state: CodexSta
   if (state.live !== 'idle' || last?.boundary !== 'closed' || last.at == null || last.at < sinceMs) {
     return { state, complete: false, text: null }
   }
-  const turnBeganAt = Math.max(last.startedAt ?? -Infinity, last.userAt ?? -Infinity)
-  if (sinceMs > 0 && turnBeganAt < sinceMs) {
-    return { state, complete: false, text: null }
+  if (sinceMs > 0) {
+    const full = codexLastTurnAtPath(state.transcriptPath, { includeStart: true }) ?? last
+    const turnBeganAt = Math.max(full.startedAt ?? -Infinity, full.userAt ?? -Infinity)
+    if (turnBeganAt < sinceMs) {
+      return { state, complete: false, text: null }
+    }
   }
   return { state, complete: true, text: last.answer }
 }

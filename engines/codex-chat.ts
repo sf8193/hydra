@@ -7,7 +7,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import { closingAfter, type ClosingTurn } from '../shared/closing-turn.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
 import { closed, hydraCall, isWake, messageOf, POSTS, textOf, wholeLines, type ToolInput } from './claude-chat.js'
-import { readMark } from './codex-mark.js'
+import { readMark, unwrapBareMark } from './codex-mark.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 import { cachedLogRead } from './log-cache.js'
 
@@ -86,7 +86,7 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
     work.line(at)
     if (item.type === 'UserMessage') {
       const text = textOf(item.content)
-      wake = (wake ?? true) && isWake(text)
+      wake = (wake ?? true) && isWake(unwrapBareMark(text))
       // A kickoff with a task in it was asked by someone: an answer that was never sent is shown, in the chat the kickoff names.
       if (text.startsWith(KICKOFF)) { unanswered = text.includes('<request>') && text.includes(`chat_id="${chat}"`); woken = true; continue }
       // Bare text is hydra's own, or older than the mark: whose words it is can't be told, but it woke the session.
