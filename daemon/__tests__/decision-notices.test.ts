@@ -54,7 +54,7 @@ test('an expiry in a thread with no session is held, and the session that next r
 test('a held notice that still cannot be delivered stays held', async () => {
   const dir = tmp()
   await tellThread('t-none', 'first', dir)
-  const spy = spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: false, exit: 5, reason: 'stuck' }) as any)
+  const spy = spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: false, failure: { kind: 'deferred', reason: 'stuck' } }))
   await deliverHeld('t-none', dir)
   spy.mockRestore()
   expect(heldTexts(dir)).toEqual({ 't-none': ['first'] })
@@ -136,7 +136,7 @@ test('a send that is stuck holds the notice, and a later sweep delivers it, once
   const dir = tmp()
   const told: string[] = []
   let stuck = true
-  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => stuck ? ({ ok: false, exit: 5, reason: 'stuck: permission dialog' }) as any : (told.push(text), { ok: true } as any))
+  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => stuck ? ({ ok: false, failure: { kind: 'deferred', reason: 'stuck: permission dialog' } }) : (told.push(text), { ok: true } as any))
   try {
     const first = await tellThread('t-live', 'chose (b)', dir)
     expect(first).toEqual({ ok: false, held: true, reason: 'stuck: permission dialog' })
@@ -245,7 +245,7 @@ test('two deliveries at once send each held notice once', async () => {
   const dir = tmp()
   const told: string[] = []
   let stuck = true
-  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => stuck ? ({ ok: false, exit: 5, reason: 'stuck' }) as any : (await new Promise(r => setTimeout(r, 5)), told.push(text), { ok: true } as any))
+  const spy = spyOn(targets, 'toThread').mockImplementation(async (_t: string, text: string) => stuck ? ({ ok: false, failure: { kind: 'deferred', reason: 'stuck' } }) : (await new Promise(r => setTimeout(r, 5)), told.push(text), { ok: true } as any))
   try {
     await tellThread('t-live', 'n1', dir)
     await tellThread('t-live', 'n2', dir)

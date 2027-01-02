@@ -66,11 +66,11 @@ async function attempt(stateDir: string, thread: string, n: Notice): Promise<Tol
   try { if (!(read(stateDir)[thread] ?? []).some(h => h.id === n.id)) return { ok: true } } catch (e) { return { ok: false, held: true, reason: `the held notices could not be read (${(e as Error).message})` } }
   sending.add(n.id)
   try {
-    const r = await send(thread, n.text).catch((e): DeliverOutcome => ({ ok: false, exit: 5, reason: (e as Error).message }))
+    const r = await send(thread, n.text).catch((e): DeliverOutcome => ({ ok: false, failure: { kind: 'deferred', reason: (e as Error).message } }))
     if (r.ok) {
       try { release(stateDir, thread, [n.id]) } catch (e) { process.stderr.write(`daemon: decision notice ${n.id} for ${thread} was delivered but could not be released: ${(e as Error).message}\n`) }
     }
-    return r.ok ? { ok: true } : { ok: false, held: true, reason: r.reason }
+    return r.ok ? { ok: true } : { ok: false, held: true, reason: r.failure.reason }
   } finally { sending.delete(n.id) }
 }
 

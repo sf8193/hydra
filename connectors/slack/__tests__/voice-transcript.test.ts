@@ -59,7 +59,7 @@ async function run(message: RawMessage, config = cfg(), { placeFile, guard, logs
   const w = new ConversationTable({
     now: () => 1e12, file: join(dir, 'w.json'), filesDir: join(dir, 'files'), log: l => logs?.push(l), config: () => config, alert: () => {}, ...(placeFile && { placeFile }),
     ...(guard && { guard: async (_g, input) => guard(input) }),
-    deliver: async ({ to }, msg) => { targets?.push(to); const r: DeliverOutcome = Buffer.byteLength(msg) > DELIVER_MAX_MESSAGE_BYTES ? { ok: false, exit: 3, reason: 'message too large', permanent: true } : outcome ? outcome(to) : LANDED; if (r.ok) sent.push(msg); return r },
+    deliver: async ({ to }, msg) => { targets?.push(to); const r: DeliverOutcome = Buffer.byteLength(msg) > DELIVER_MAX_MESSAGE_BYTES ? { ok: false, failure: { kind: 'permanent', reason: 'message too large' } } : outcome ? outcome(to) : LANDED; if (r.ok) sent.push(msg); return r },
   })
   const a: SlackActions = {
     download: async (_u, dest) => { mkdirSync(dirname(dest), { recursive: true }); writeFileSync(dest, 'audio-bytes', { mode: 0o600 }) },

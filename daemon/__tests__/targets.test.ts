@@ -103,7 +103,7 @@ describe('parseTarget', () => {
 
 describe('deliverToTarget: `to` resolves main, then a specialist, then a thread id, else exit 8', () => {
   test('I: a name that is none of them is exit 8, never a specialist made from a typo', async () => {
-    expect(await deliverToTarget({ to: 'bookkeper' }, 'm', opts)).toEqual({ ok: false, exit: 8, reason: 'no such specialist: bookkeper' })
+    expect(await deliverToTarget({ to: 'bookkeper' }, 'm', opts)).toEqual({ ok: false, failure: { kind: 'no-specialist', reason: 'no such specialist: bookkeper' } })
     expect(getSpecialist('bookkeper')).toBeUndefined()
     expect(spawns).toHaveLength(0)
   })
@@ -134,7 +134,7 @@ describe('deliverToTarget: `to` resolves main, then a specialist, then a thread 
   })
 
   test('main is reached by its bridge and is never revived', async () => {
-    expect(await deliverToTarget({ to: 'main', revive: true }, 'm', opts)).toMatchObject({ ok: false, exit: 4 })
+    expect(await deliverToTarget({ to: 'main', revive: true }, 'm', opts)).toMatchObject({ ok: false, failure: { kind: 'orphaned' } })
     expect(spawns).toHaveLength(0)
   })
 })
@@ -147,7 +147,7 @@ describe('a Slack gateway thread id (`<channel>:<ts>`) is a thread, as a Discord
     const live = occupy(slackId)
     expect(await deliverToTarget({ to: slackId }, 'm', opts)).toMatchObject({ ok: true, sessionId: live.sessionId, revived: false })
     expect(await deliverToTarget({ to: `thread:${slackId}` }, 'm', opts)).toMatchObject({ ok: true, sessionId: live.sessionId })
-    expect(await deliverToTarget({ to: `specialist:${slackId}` }, 'm', opts)).toMatchObject({ ok: false, exit: 8 })
+    expect(await deliverToTarget({ to: `specialist:${slackId}` }, 'm', opts)).toMatchObject({ ok: false, failure: { kind: 'malformed' } })
   })
 
   test('a PR watch\'s target for a session in that thread delivers (the watch is not dropped as "not a kind of target")', async () => {
@@ -165,9 +165,9 @@ describe('the landing', () => {
     let written = 0
     transport.bridges.set(live.sessionId, { sessionId: live.sessionId, socket: { destroyed: false, write: () => { written++; return true } } } as any)
     paneProbe.stuckState = (name: string) => name === live.tmuxName ? { kind: 'unknown_dialog' } as any : null
-    expect(await deliverToTarget({ to: 'tg-stuck' }, 'm', opts)).toEqual({ ok: false, exit: 8, reason: 'no such specialist: tg-stuck' }) // not all digits
+    expect(await deliverToTarget({ to: 'tg-stuck' }, 'm', opts)).toEqual({ ok: false, failure: { kind: 'no-specialist', reason: 'no such specialist: tg-stuck' } }) // not all digits
     const name = specialist('tg-stuck')
-    expect(await deliverToTarget({ to: name }, 'm', { ...opts, idempotencyKey: `tg-k-${++n}` })).toEqual({ ok: false, exit: 5, reason: `stuck: unknown_dialog — ${live.tmuxName} is waiting on a dialog: answer it in its pane or as its thread says; do not kill it`, cause: 'it is waiting on a dialog' })
+    expect(await deliverToTarget({ to: name }, 'm', { ...opts, idempotencyKey: `tg-k-${++n}` })).toEqual({ ok: false, failure: { kind: 'deferred', reason: `stuck: unknown_dialog — ${live.tmuxName} is waiting on a dialog: answer it in its pane or as its thread says; do not kill it`, cause: 'it is waiting on a dialog' } })
     expect(written).toBe(0)
     paneProbe.stuckState = () => null
     expect(await deliverToTarget({ to: name }, 'm', opts)).toMatchObject({ ok: true, status: 'delivered' })
@@ -178,20 +178,20 @@ describe('the landing', () => {
     const held = occupy('tg-held', { connected: false })   // ten minutes old: past the grace window
     paneProbe.stuckState = (n: string) => n === held.tmuxName ? { kind: 'unknown_dialog' } as any : null
     const r = await deliverToTarget({ to: name }, 'm', { ...opts, queue: true })
-    expect(r).toMatchObject({ ok: false, exit: 5 })
-    expect((r as any).reason).toStartWith('stuck: unknown_dialog — ')
-    expect((r as any).reason).toContain('do not kill it')
+    expect(r).toMatchObject({ ok: false, failure: { kind: 'deferred' } })
+    expect((r as any).failure.reason).toStartWith('stuck: unknown_dialog — ')
+    expect((r as any).failure.reason).toContain('do not kill it')
     expect(transport.messageQueues.get(held.sessionId) ?? []).toHaveLength(0)
     expect(spawns).toEqual([])
     // Its screen clear and still no bridge: orphaned, as before.
     paneProbe.stuckState = () => null
-    expect(await deliverToTarget({ to: name }, 'm', opts)).toMatchObject({ ok: false, exit: 4 })
+    expect(await deliverToTarget({ to: name }, 'm', opts)).toMatchObject({ ok: false, failure: { kind: 'orphaned' } })
   })
 
   test('a message too large is refused permanently (exit 3), never retried', async () => {
     const name = specialist('tg-big')
     occupy('tg-big')
-    expect(await deliverToTarget({ to: name }, 'x'.repeat(200_000), opts)).toMatchObject({ ok: false, exit: 3, permanent: true })
+    expect(await deliverToTarget({ to: name }, 'x'.repeat(200_000), opts)).toMatchObject({ ok: false, failure: { kind: 'permanent' } })
   })
 
   test('an idempotency key that already landed answers ok and duplicate, without a second delivery', async () => {
@@ -212,7 +212,7 @@ describe('the landing', () => {
     _setRecoveryDeps({ tryResume: async () => null, tryRespawn: async () => { await gate; return null as any } })
     registry.deleteThread('tg-flight') // vacant: the first send waits in the refill
     const first = deliverToTarget({ to: name }, 'm', { ...opts, idempotencyKey: key })  // reserves the key before its first await
-    expect(await deliverToTarget({ to: name }, 'm', { ...opts, idempotencyKey: key })).toMatchObject({ ok: false, exit: 7 })
+    expect(await deliverToTarget({ to: name }, 'm', { ...opts, idempotencyKey: key })).toMatchObject({ ok: false, failure: { kind: 'in-flight' } })
     release()
     await first
   })
@@ -244,7 +244,7 @@ describe('recipes', () => {
     expect(b).toMatchObject({ ok: true, revived: false, sessionId: (a as any).sessionId })
     expect(spawns).toHaveLength(1)
     expect(getSpecialist(name)).toBeUndefined()
-    expect(await deliverToTarget({ perConversation: 'nobody', conversation: key }, 'x', opts)).toMatchObject({ ok: false, exit: 8 })
+    expect(await deliverToTarget({ perConversation: 'nobody', conversation: key }, 'x', opts)).toMatchObject({ ok: false, failure: { kind: 'no-specialist' } })
 
     // Killed (its record gone): the next message revives it in the same Slack-thread's session thread, not a new one.
     const threadId = (a as any).threadId
@@ -288,7 +288,7 @@ describe('max: counted under one lock per specialist, from the sessions running 
     occupy('t-mx-2', { tmuxName: 'mx_c1-2-000001' })
     occupy('t-other', { tmuxName: 'other_c1-9-000001' }) // another specialist's: not counted
     expect(await deliverToTarget({ perConversation: 'mx', conversation: 'slack:C1:3.000001' }, 'x', opts))
-      .toMatchObject({ ok: false, exit: 5, wait: true, reason: expect.stringContaining('mx already runs 2 conversation sessions (max_sessions 2); slack:C1:3.000001 waits for one to end, and none ends on its own: give the specialist an idle') })
+      .toMatchObject({ ok: false, failure: { kind: 'wait', reason: expect.stringContaining('mx already runs 2 conversation sessions (max_sessions 2); slack:C1:3.000001 waits for one to end, and none ends on its own: give the specialist an idle') } })
     expect(await deliverToTarget({ perConversation: 'mx', conversation: 'slack:C1:1.000001' }, 'x', opts)).toMatchObject({ ok: true, sessionName: 'mx_c1-1-000001' })
     expect(spawns).toHaveLength(0)
   })
@@ -302,11 +302,11 @@ describe('max: counted under one lock per specialist, from the sessions running 
     // At max: exit 5, deferred, and `wait`, in both.
     expect(await cli({ to: 'specialist:mx', conversation: 'slack:C1:3.000001', message: 'x', initiator: 't' }))
       .toMatchObject({ ok: false, exitCode: 5, result: 'deferred', data: { wait: true }, error: expect.stringContaining('waits for one to end') })
-    expect(await slack('mx', 'slack:C1:3.000001')).toMatchObject({ ok: false, exit: 5, wait: true, reason: expect.stringContaining('waits for one to end') })
+    expect(await slack('mx', 'slack:C1:3.000001')).toMatchObject({ ok: false, failure: { kind: 'wait', reason: expect.stringContaining('waits for one to end') } })
     // A target hydra cannot read: exit 8, failed, and `malformed`, in both.
     expect(await cli({ to: 'session:x', message: 'x', initiator: 't' })).toMatchObject({ ok: false, exitCode: 8, result: 'failed', data: { malformed: true } })
     expect(await cli({ specialist: 'a:b', message: 'x', initiator: 't' })).toMatchObject({ ok: false, exitCode: 8, result: 'failed', data: { malformed: true } })   // targets.ts's own
-    expect(await slack('D0BE3RB4Y00:x')).toMatchObject({ ok: false, exit: 8, malformed: true })
+    expect(await slack('D0BE3RB4Y00:x')).toMatchObject({ ok: false, failure: { kind: 'malformed' } })
     // A plain refusal carries no flags.
     expect(await cli({ to: 'specialist:ghost', message: 'x', initiator: 't' })).not.toHaveProperty('data')
     expect(spawns).toHaveLength(0)
@@ -324,7 +324,7 @@ describe('max: counted under one lock per specialist, from the sessions running 
     occupy('t-old-1', { tmuxName: 'old-mx_c1-1-000001' })
     occupy('t-old-2', { tmuxName: 'old-mx_c1-2-000001' })
     expect(await deliverToTarget({ perConversation: 'mx', conversation: 'slack:C1:1.000001' }, 'x', opts)).toMatchObject({ ok: true, sessionName: 'old-mx_c1-1-000001' })
-    expect(await deliverToTarget({ perConversation: 'mx', conversation: 'slack:C1:3.000001' }, 'x', opts)).toMatchObject({ ok: false, wait: true })
+    expect(await deliverToTarget({ perConversation: 'mx', conversation: 'slack:C1:3.000001' }, 'x', opts)).toMatchObject({ ok: false, failure: { kind: 'wait' } })
   })
 
   test('a slow cold start holds up no one: the lock covers only the decision, and the start counts against max while it runs', async () => {
@@ -339,7 +339,7 @@ describe('max: counted under one lock per specialist, from the sessions running 
     // a conversation whose session runs goes straight through
     expect(await deliverToTarget({ perConversation: 'mx', conversation: 'slack:C1:1.000001' }, 'y', opts)).toMatchObject({ ok: true, sessionName: 'mx_c1-1-000001' })
     // a third, cold, is told no at once: the hanging start holds the second place
-    expect(await deliverToTarget({ perConversation: 'mx', conversation: 'slack:C1:3.000001' }, 'z', opts)).toMatchObject({ ok: false, wait: true })
+    expect(await deliverToTarget({ perConversation: 'mx', conversation: 'slack:C1:3.000001' }, 'z', opts)).toMatchObject({ ok: false, failure: { kind: 'wait' } })
     release()
     expect(await cold).toMatchObject({ ok: true, sessionName: 'mx_c1-2-000001' })
   })
@@ -382,7 +382,7 @@ describe('a conversation\'s session shares its thread\'s lock and back-off once 
     for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r))  // turns of the loop, not wall time: held, it cannot settle
     expect(settled).toBe(false)
     release(); await held
-    expect(await refill).toMatchObject({ ok: false, exit: 6 })
+    expect(await refill).toMatchObject({ ok: false, failure: { kind: 'failed' } })
     expect(getBackoff(threadId)).toBeDefined()
     expect(getBackoff(conversationSessionName('lk', key))).toBeUndefined()
   })
@@ -621,14 +621,17 @@ describe('a target says its kind: main, specialist:<name>, thread:<id>', () => {
 
   test('a value that does not fit its kind is exit 8 and says what is wrong', async () => {
     const name = specialist('tg-bad')
-    const bad = async (to: string) => (await deliverToTarget({ to }, 'm', opts)) as { ok: false; exit: number; reason: string }
-    expect(await bad('specialist:main')).toMatchObject({ exit: 8, reason: expect.stringContaining('main is the operator\'s own session; write "main"') })
-    expect(await bad('specialist:123')).toMatchObject({ exit: 8, reason: expect.stringContaining('write "thread:123" for the thread') })
-    expect(await bad('thread:abc')).toMatchObject({ exit: 8, reason: expect.stringContaining('a thread id is digits (Discord)') })
-    expect(await bad('thread:')).toMatchObject({ exit: 8, reason: expect.stringContaining('a thread id is digits (Discord)') })
-    expect(await bad('session:x')).toMatchObject({ exit: 8, reason: expect.stringContaining('a target is main, specialist:<name> or thread:<id>') })
-    expect(await bad('specialist:ghost')).toEqual({ ok: false, exit: 8, reason: 'no such specialist: ghost' })
-    expect(await bad(`thread:${name}`)).toMatchObject({ exit: 8 })
+    const bad = async (to: string) => {
+      const r = await deliverToTarget({ to }, 'm', opts)
+      return r.ok ? r : r.failure
+    }
+    expect(await bad('specialist:main')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('main is the operator\'s own session; write "main"') })
+    expect(await bad('specialist:123')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('write "thread:123" for the thread') })
+    expect(await bad('thread:abc')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('a thread id is digits (Discord)') })
+    expect(await bad('thread:')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('a thread id is digits (Discord)') })
+    expect(await bad('session:x')).toMatchObject({ kind: 'malformed', reason: expect.stringContaining('a target is main, specialist:<name> or thread:<id>') })
+    expect(await bad('specialist:ghost')).toEqual({ kind: 'no-specialist', reason: 'no such specialist: ghost' })
+    expect(await bad(`thread:${name}`)).toMatchObject({ kind: 'malformed' })
     expect(spawns).toHaveLength(0)
   })
 
@@ -640,7 +643,7 @@ describe('a target says its kind: main, specialist:<name>, thread:<id>', () => {
   })
 
   test('exit 8 says whether the target could be read: only an unreadable one is malformed', async () => {
-    expect(await deliverToTarget({ to: 'D0BE3RB4Y00:x' }, 'm', opts)).toMatchObject({ ok: false, exit: 8, malformed: true })
-    expect(await deliverToTarget({ to: 'specialist:ghost' }, 'm', opts)).toEqual({ ok: false, exit: 8, reason: 'no such specialist: ghost' })
+    expect(await deliverToTarget({ to: 'D0BE3RB4Y00:x' }, 'm', opts)).toMatchObject({ ok: false, failure: { kind: 'malformed' } })
+    expect(await deliverToTarget({ to: 'specialist:ghost' }, 'm', opts)).toEqual({ ok: false, failure: { kind: 'no-specialist', reason: 'no such specialist: ghost' } })
   })
 })

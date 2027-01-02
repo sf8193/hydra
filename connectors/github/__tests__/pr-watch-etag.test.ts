@@ -216,7 +216,7 @@ describe('comment cursors', () => {
     seed({ reviewCommentsSince: '2026-11-08T05:00:00Z', issueCommentsSince: '2026-11-08T06:00:00Z' })
     reviewComments = [comment(12, '2026-11-08T07:00:00Z')]
     issueComments = [comment(21, '2026-11-08T07:30:00Z')]
-    answer = { ok: false, exit: 6, reason: 'backing off' }
+    answer = { ok: false, failure: { kind: 'failed', reason: 'backing off' } }
     await _pollForTesting(entry())
     expect(entry().reviewCommentsSince).toBe('2026-11-08T05:00:00Z')
     expect(entry().issueCommentsSince).toBe('2026-11-08T06:00:00Z')

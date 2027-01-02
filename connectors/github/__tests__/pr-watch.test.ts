@@ -471,8 +471,8 @@ describe('wake_on "green": wakes the watching session via the merged/closed deli
 
   test('transient delivery failure (exits 4-7) retries next poll with the same key; dead session (exit 3) does not loop', async () => {
     const e = mkEntry()
-    for (const exit of [4, 5, 6, 7] as const) {
-      answer = { ok: false, exit, reason: 'busy' }
+    for (const kind of ['orphaned', 'deferred', 'failed', 'in-flight'] as const) {
+      answer = { ok: false, failure: { kind, reason: 'busy' } }
       await applyCheckResult(e, ok('abc1234'))
       expect(e.greenWokenSha).toBeUndefined()
     }
@@ -483,7 +483,7 @@ describe('wake_on "green": wakes the watching session via the merged/closed deli
 
     // Permanent exit 3 (dead/ended session) records the SHA so polls don't hammer a dead thread.
     const dead = mkEntry()
-    answer = { ok: false, exit: 3, reason: 'session not running' }
+    answer = { ok: false, failure: { kind: 'gone', reason: 'session not running' } }
     await applyCheckResult(dead, ok('def5678'))
     expect(dead.greenWokenSha).toBe('def5678')
     await applyCheckResult(dead, ok('def5678'))

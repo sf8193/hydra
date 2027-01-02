@@ -32,7 +32,7 @@ import { gateway, STATE_DIR } from '../infra/config.js'
 import { markOperatorWrote } from '../infra/home-status.js'
 import { fromOperator } from '../sessions/access.js'
 import { ensureSpecialist, SpecialistError } from './specialist-deliver.js'
-import { ensureConversation } from './targets.js'
+import { deliverFailureExit, ensureConversation } from './targets.js'
 import { threadConversation, conversationInThread, lastOwnSession, type NotInThread } from './revive-identity.js'
 import { specialistForThread } from '../sessions/specialists.js'
 import { atomicWriteFileSync, safeSend } from '../infra/util.js'
@@ -61,7 +61,7 @@ export const specialistThreadDeps = {
   ensure: async (name: string, initiator: string, conversationId?: string): Promise<SessionInfo> => {
     if (conversationId === undefined) return (await ensureSpecialist(name, initiator)).info
     const r = await ensureConversation(name, conversationId, initiator)
-    if ('ok' in r) throw new SpecialistError(r.reason, r.exit)
+    if ('ok' in r) throw new SpecialistError(r.failure.reason, deliverFailureExit(r.failure))
     return r.info
   },
   now: () => nowMs(),

@@ -48,7 +48,7 @@ export const sendDeps = {
     const { info } = await ensureSpecialist(target, `sends_to:${from}`)
     // chat_id: the receiver's own thread, which is what its tools hold a call to when it answers.
     const r = await deliverToSession(info, envelope, { initiator: `sends_to:${from}`, ...(sender && { sender }), queue: true, source: 'sends_to', meta: { chat_id: info.threadId, specialist: target } })
-    if (!r.ok) throw new Error(r.reason)
+    if (!r.ok) throw new Error(r.failure.reason)
     return { threadId: info.threadId }
   },
   /** What the receiving specialist's thread shows of the send: the same note send_to_thread posts there. */

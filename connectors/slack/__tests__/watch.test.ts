@@ -990,7 +990,7 @@ describe('delivery', () => {
   })
 
   test('a permanent refusal drops the message instead of retrying forever', async () => {
-    const { w, logs } = setup({}, () => ({ ok: false, exit: 3, reason: 'message too large', permanent: true }))
+    const { w, logs } = setup({}, () => ({ ok: false, failure: { kind: 'permanent', reason: 'message too large' } }))
     w.handle(ev({ ts: '1000.000001', text: mention }))
     await w.flush()
     expect(w.get(CH, '1000.000001')!.owed).toBeUndefined()
@@ -1319,7 +1319,7 @@ roles = ["guest"]
 
 describe('no silent drops', () => {
   test('a message too large to deliver is logged and alerted', async () => {
-    const { w, alerts } = setup({}, () => ({ ok: false, exit: 3, reason: 'message too large', permanent: true }))
+    const { w, alerts } = setup({}, () => ({ ok: false, failure: { kind: 'permanent', reason: 'message too large' } }))
     w.handle(ev({ ts: '1000.000001', text: mention }))
     await w.flush()
     expect(alerts).toHaveLength(1)
@@ -1651,7 +1651,7 @@ target = "specialist:assistant"
 
   test('a conversation waiting for a session (its specialist at max) stays owed past a day, alerted once, until its turn', async () => {
     let wait = true
-    const s = setup({ toml: TWO() }, to => wait ? { ok: false, exit: 5, reason: `${to} already runs 2 conversation sessions (max 2)`, wait: true } : LANDED)
+    const s = setup({ toml: TWO() }, to => wait ? { ok: false, failure: { kind: 'wait', reason: `${to} already runs 2 conversation sessions (max 2)` } } : LANDED)
     s.w.handle(ev({ ts: '1000.000001', text: mention })) // 1970: far older than a day
     s.w.handle(ev({ ts: '1001.000001', threadTs: '1000.000001', text: 'more' }))
     await s.w.flush()
@@ -1671,7 +1671,7 @@ target = "specialist:assistant"
   })
 
   test('a wait has an end: past three days the messages are dropped, alerted, and the queue moves on', async () => {
-    const s = setup({ toml: TWO() }, to => ({ ok: false, exit: 5, reason: `${to} at max`, wait: true }))
+    const s = setup({ toml: TWO() }, to => ({ ok: false, failure: { kind: 'wait', reason: `${to} at max` } }))
     const T = `${Math.floor(s.now() / 1000)}.000001`
     s.w.handle(ev({ ts: T, text: mention }))
     await s.w.flush()
@@ -1686,7 +1686,7 @@ target = "specialist:assistant"
   })
 
   test('a binding hydra.toml has no session record for (exit 8) keeps the message owed and alerts once', async () => {
-    const s = setup({}, to => ({ ok: false, exit: 8, reason: `no such specialist: ${to}` }))
+    const s = setup({}, to => ({ ok: false, failure: { kind: 'no-specialist', reason: `no such specialist: ${to}` } }))
     s.w.handle(ev({ ts: '1.000001', text: mention }))
     await s.w.flush()
     s.w.handle(ev({ ts: '1.000001', text: mention }))
@@ -1699,7 +1699,7 @@ target = "specialist:assistant"
   })
 
   test('a binding hydra cannot read (exit 8, malformed) is not called a missing specialist', async () => {
-    const s = setup({}, () => ({ ok: false, exit: 8, reason: 'not a kind of target', malformed: true }))
+    const s = setup({}, () => ({ ok: false, failure: { kind: 'malformed', reason: 'not a kind of target' } }))
     s.w.handle(ev({ ts: '1.000001', text: mention }))
     await s.w.flush()
     expect(s.alerts).toHaveLength(1)
@@ -1937,7 +1937,7 @@ roles = ["finance"]
   })
 
   test('a redirect to a declared specialist with no session record (exit 8) goes to the binding instead, alerted once', async () => {
-    const s = setup({ toml: GUARDED() }, to => to === 'billing' ? { ok: false, exit: 8, reason: 'no such specialist: billing' } : LANDED, undefined, async () => ({ verdict: 'deliver', target: 'billing' }))
+    const s = setup({ toml: GUARDED() }, to => to === 'billing' ? { ok: false, failure: { kind: 'no-specialist', reason: 'no such specialist: billing' } } : LANDED, undefined, async () => ({ verdict: 'deliver', target: 'billing' }))
     s.w.handle(ev({ ts: '1.000001', text: mention }))
     await s.w.flush()
     expect(s.sent.map(x => x.specialist)).toEqual(['billing', 'ops'])
@@ -2552,7 +2552,7 @@ describe('what hydra health says about owed messages and deliveries (#669)', () 
   })
 
   test('the cause is the one that holds: waiting for a place, the guard saying deferred, an undeclared specialist, an app not connected', async () => {
-    const wait = setup({}, to => ({ ok: false, exit: 5, reason: `${to} at max`, wait: true }))
+    const wait = setup({}, to => ({ ok: false, failure: { kind: 'wait', reason: `${to} at max` } }))
     wait.w.handle(ev({ ts: tsAgo(wait, 30), text: mention }))
     await wait.w.flush()
     expect(wait.w.lateOwed(20 * MIN)[0].cause).toContain('max_sessions')

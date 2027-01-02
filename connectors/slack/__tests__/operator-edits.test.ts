@@ -25,7 +25,7 @@ const REPLY = '3100.000001'
 const SESSION = '1552619225032425525'
 const PEOPLE = '[people.alice]\naddresses = ["slack:UALICE"]\nroles = ["staff"]\n'
 const NOW = 200_000 * 1000
-const WAIT = { ok: false, exit: 5, wait: true, reason: 'max_sessions' } as unknown as DeliverOutcome
+const WAIT: DeliverOutcome = { ok: false, failure: { kind: 'wait', reason: 'max_sessions' } }
 
 const dirs: string[] = []
 afterEach(() => { _resetCatchUpLogs(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })

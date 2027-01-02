@@ -127,8 +127,8 @@ test('a message to a local session whose tmux does not answer keeps the old word
   hosts.local.view = () => ({ liveness: () => 'unreachable' })
   try {
     const res = await deliverToSession(info, 'hi', {})
-    expect(res).toEqual({ ok: false, exit: 5, reason: expect.stringContaining('hp-n-tmux is unreachable (its host cannot be reached)') })
-    expect((res as { reason: string }).reason).not.toContain('waits for')
+    expect(res).toEqual({ ok: false, failure: { kind: 'deferred', reason: expect.stringContaining('hp-n-tmux is unreachable (its host cannot be reached)') } })
+    expect(!res.ok && res.failure.reason).not.toContain('waits for')
   } finally { hosts.local.view = view; registry.delete(info.sessionId) }
 })
 
@@ -136,7 +136,7 @@ test('a message to a session whose host is not answering is refused naming the h
   const info = { sessionId: 'hp-m', tmuxName: 'hp-m-tmux', threadId: 'hp-m-th', topic: '', engine: 'claude', adapter: engines.claude, sessionType: 'thread_owner', createdAt: Date.now(), lastActive: Date.now(), listening: false, host: MINI } as unknown as SessionInfo
   registry.set(info.sessionId, info)
   try {
-    expect(await deliverToSession(info, 'hi', {})).toEqual({ ok: false, exit: 5, reason: expect.stringContaining('session hp-m-tmux waits for mini2') })
+    expect(await deliverToSession(info, 'hi', {})).toEqual({ ok: false, failure: { kind: 'deferred', reason: expect.stringContaining('session hp-m-tmux waits for mini2') } })
   } finally { registry.delete(info.sessionId) }
 })
 

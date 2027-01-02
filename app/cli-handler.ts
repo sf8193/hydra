@@ -36,7 +36,7 @@ import { CLAUDE_CONFIG, gateway } from '../infra/config.js'
 import { routeFor } from '../routing/route-request.js'
 import { disown, type Disowner } from './disown.js'
 import { handleImport, handleWaitsPause } from './import-session.js'
-import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
+import { deliverFailureExit, deliverFailureFlags, deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
 import { readTarget, spelled } from '../shared/target-kind.js'
 import { deliverWord, EX_TEMPFAIL } from '../shared/exit-codes.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
@@ -518,10 +518,9 @@ async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse
     else if (thread) r = await deliverVia(() => toThread(thread, message, opts, false), message, opts)
     else return respond(req, false, `session "${session}" not found`)
   }
-  // A refusal's flags reach the caller as they are: `permanent` (drop it, never retry), `wait` (its turn comes), `malformed`.
+  // A refusal's flags reach the caller as they are: `permanent` (drop it, never retry), `wait` (its turn comes), `malformed`, `uncertain`.
   if (!r.ok) {
-    const { ok: _ok, exit, reason, cause: _cause, ...flags } = r
-    return respond(req, false, reason, Object.keys(flags).length ? flags : undefined, exit)
+    return respond(req, false, r.failure.reason, deliverFailureFlags(r.failure), deliverFailureExit(r.failure))
   }
   return respond(req, true, {
     status: r.status, proof: r.proof, sessionId: r.sessionId, sessionName: r.sessionName, threadId: r.threadId,

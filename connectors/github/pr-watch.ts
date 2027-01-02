@@ -6,6 +6,7 @@ import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { atomicWriteFileSync, formatDuration, safeSend } from '../../infra/util.js'
 import { getSpecialist, specialistForThread } from '../../sessions/specialists.js'
 import type { DeliverOpts, DeliverOutcome } from '../../app/targets.js'
+import { deliverFailureExit } from '../../shared/exit-codes.js'
 import { timed } from '../../shared/loop-watch.js'
 import { ghApiFetch, ghLogin, loadGhToken, type PrRef } from './gh-api.js'
 import { carryOwnPosts, forgetOwnPosts, ownPostsOn, recordOwnPost, type PostReport } from './own-posts.js'
@@ -304,7 +305,8 @@ async function deliverToWatchThread(entry: WatchEntry, eventKey: string, note: s
     initiator: 'pr-watch', source: 'pr-watch', idempotencyKey: `prwatch:${entry.prUrl}:${eventKey}:${to}`, queue: true,
   })
   // Exits 4-7 are transient (orphaned/booting/busy/backing off/in flight): retry next poll under the same key.
-  const transient = !outcome.ok && outcome.exit >= 4 && outcome.exit <= 7
+  const exit = outcome.ok ? undefined : deliverFailureExit(outcome.failure)
+  const transient = exit !== undefined && exit >= 4 && exit <= 7
   const changed = (wasTracked && !hasWatch(entry)) || entry.to !== toBefore
   return { outcome, transient, changed }
 }
@@ -437,17 +439,18 @@ async function deliverPollToWatch(entry: WatchEntry, shared: SharedPrFetch, poll
   })
   if (!stillFeedback()) return
   if (!r.ok) {
-    if (r.exit === 8 && !r.malformed) {
-      process.stderr.write(`daemon: pr-watch: ${entry.prUrl} → ${spelledBare(toBefore)}: ${r.reason} — unwatching\n`)
+    const f = r.failure
+    if (f.kind === 'no-specialist') {
+      process.stderr.write(`daemon: pr-watch: ${entry.prUrl} → ${spelledBare(toBefore)}: ${f.reason} — unwatching\n`)
       dropWatch(entry)
-      void safeSend(entry.threadId, `⚠️ Stopped watching [#${entry.prNumber}](${entry.prUrl}): ${r.reason}`, { unfurl: false })
+      void safeSend(entry.threadId, `⚠️ Stopped watching [#${entry.prNumber}](${entry.prUrl}): ${f.reason}`, { unfurl: false })
       return
     }
-    if (r.malformed && !toldUnreadable.has(entry)) {
+    if (f.kind === 'malformed' && !toldUnreadable.has(entry)) {
       toldUnreadable.add(entry)
-      void safeSend(entry.threadId, `⚠️ Can't deliver updates for [#${entry.prNumber}](${entry.prUrl}): ${r.reason}. Still watching; they stay owed until hydra can read the target.`, { unfurl: false })
+      void safeSend(entry.threadId, `⚠️ Can't deliver updates for [#${entry.prNumber}](${entry.prUrl}): ${f.reason}. Still watching; they stay owed until hydra can read the target.`, { unfurl: false })
     }
-    process.stderr.write(`daemon: pr-watch: ${entry.prUrl} → ${spelledTo(toBefore)} not delivered (exit ${r.exit}: ${r.reason}) — owed, retried next poll\n`)
+    process.stderr.write(`daemon: pr-watch: ${entry.prUrl} → ${spelledTo(toBefore)} not delivered (exit ${deliverFailureExit(f)}: ${f.reason}) — owed, retried next poll\n`)
     return
   }
   Object.assign(entry, next)

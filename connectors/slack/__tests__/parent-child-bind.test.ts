@@ -565,7 +565,7 @@ describe('PR 2: a session above another can release or move its Slack thread', (
         wokeApps.push([])
         for (const e of w.list()) for (const t of e.owed ?? []) w.handle({ channel: 'C9', ts: t, threadTs: TS, user: 'UOWNER', text: 'hi' } as any)
       }
-      result = { ok: false, exit: 3, reason: 'gone' }
+      result = { ok: false, failure: { kind: 'gone', reason: 'gone' } }
       shut()
       w.handle({ channel: 'C9', ts: M1, threadTs: TS, user: 'UOWNER', text: 'hi' } as any)
       const f2 = w.flush(); await tick()
@@ -737,7 +737,7 @@ describe('PR 2: a session above another can release or move its Slack thread', (
         const fr1 = w.flush(); await tick()
         if (op === 'move' || op === 'failmove') await bindConversation(registry.get('parent'), CONV, { why: 'move reaction' })
         if (op === 'release') await unbindConversation(registry.get('parent'), CONV)
-        if (op === 'failmove') result = { ok: false, exit: 3, reason: 'gone' }
+        if (op === 'failmove') result = { ok: false, failure: { kind: 'gone', reason: 'gone' } }
         await release(); await Promise.all([fr0, fr1]); await w.flush()
         result = OK
         if (op === 'none') expect(got).toEqual([UNRELATED_THREAD, CHILD_A_THREAD])
@@ -772,7 +772,7 @@ describe('PR 2: a session above another can release or move its Slack thread', (
         deliverToTarget: async (t: any, m: string) => {
           if (m.startsWith('[system]')) return OK
           got.push(t.to)
-          if (t.to === FOOD) return { ok: false, exit: 8, reason: 'no session record' } as any
+          if (t.to === FOOD) return { ok: false, failure: { kind: 'no-specialist', reason: 'no session record' } }
           return OK
         },
         conversationSessionRunning: () => false,
@@ -829,7 +829,7 @@ describe('PR 2: a session above another can release or move its Slack thread', (
   test('round 3 #1: failed in-progress send after unbind records unbound drop and alerts for self-unbind (session & specialist), CLI unbind, parent release, and unbind on kill', async () => {
     const tick = (ms = 15) => new Promise(r => setTimeout(r, ms))
     const OK: any = { ok: true, status: 'delivered', sessionId: 'x', sessionName: 'x', threadId: 'x', revived: false }
-    const FAIL: any = { ok: false, exit: 3, reason: 'gone' }
+    const FAIL = { ok: false as const, failure: { kind: 'gone' as const, reason: 'gone' } }
     let gate: Promise<void> | undefined
     let open!: () => void
     let nextResult: any = OK

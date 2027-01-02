@@ -25,7 +25,8 @@ import { untilKilled } from './session-lifecycle.js'
 import { aboutToRevive, currentRecoveryDeps, reviveThreadForDelivery } from './recovery.js'
 import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
-import { WITHDRAWN } from '../shared/exit-codes.js'
+import { WITHDRAWN, deliverFailureExit, deliverFailureFlags, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure, type DeliverFailureFlags } from '../shared/exit-codes.js'
+export { deliverFailureExit, deliverFailureFlags, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure, type DeliverFailureFlags }
 import { markOperatorWrote } from '../infra/home-status.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { sessionNameForms } from '../shared/session-name.js'
@@ -42,20 +43,14 @@ export type Target =
   | { perConversation: string; conversation: string; wantedName?: string }
 /**
  * A delivery's result at the target level, one shape from here to every reader: the Slack connector and the PR watch read
- * it unchanged, and `hydra deliver` sends it as its reply's `exitCode` and `error`, with a refusal's flags in `data` as they
- * are. The engine level below it is `DeliveryResult` (engine-adapter.ts): what one engine did with one notification, which
- * `outcomeOf` reads into this.
+ * it unchanged, and `hydra deliver` sends `deliverFailureExit(r.failure)`, `r.failure.reason` and `deliverFailureFlags(r.failure)`
+ * as its reply's `exitCode`, `error` and `data`. The engine level below it is `DeliveryResult` (engine-adapter.ts): what one
+ * engine did with one notification, which `outcomeOf` reads into this.
  */
 export type DeliverOutcome =
   /** `duplicate`: this idempotency key already landed; a sender counts it as sent (the CLI's exit 2). */
   | { ok: true; sessionName: string; threadId: string; revived: boolean; sessionId: string; status: 'delivered' | 'queued'; proof?: string; duplicate?: true; specialist?: string }
-  /** 3 gone/refused, 4 orphaned, 5 booting or busy (deferred), or stuck on a dialog (failed), 6 backing off or failed, 7 a delivery with this key
-   *  is still in flight, 8 no such specialist, or a target hydra cannot read (`malformed`). `permanent`: this message can never be delivered (too large); drop it,
-   *  alert, never retry. */
-  /** `wait`: places are short for a per-conversation specialist (it runs `max_sessions` sessions, or the free ones go to older
-   *  waiters); this conversation waits its turn (exit 5). `uncertain`: it may have landed all the same, so a sender that must not deliver twice stops here.
-   *  `cause`: why, in the engine's or the gate's own words, for a person; `reason` adds what a sender should do. */
-  | { ok: false; exit: 3 | 4 | 5 | 6 | 7 | 8; reason: string; permanent?: true; wait?: true; malformed?: true; uncertain?: true; cause?: string }
+  | { ok: false; failure: DeliverFailure }
 
 /** `lowPriority`: an engine where every delivery is a priced turn (Codex) may hold it for the next turn. `wanted`: a sender
  *  that can withdraw (a PR watch ended by a kill, a wait cancelled), asked under the thread's lock just before a revive or a specialist's
@@ -112,16 +107,16 @@ export function parseTarget(raw: unknown, where: string): Target {
  */
 export function outcomeOf(result: DeliveryResult, queued: boolean):
   | { ok: true; status: 'delivered' | 'queued'; proof: 'socket_write' | 'persisted' | 'adapter' }
-  | { ok: false; exit: 3 | 5 | 6; reason: string; cause?: string; uncertain?: true } {
+  | { ok: false; failure: Extract<DeliverFailure, { kind: 'gone' | 'deferred' | 'failed' }> } {
   const via = result.status === 'accepted' ? result.via : undefined
-  // A rejection the engine says may clear is exit 5, `deferred` ("busy, try again later"); one that cannot is exit 3.
+  // A rejection the engine says may clear is `deferred` (exit 5, "busy, try again later"); one that cannot is `gone` (exit 3).
   if (result.status === 'rejected') return result.retryable
-    ? { ok: false, exit: 5, reason: `delivery rejected: ${result.reason} — transient, retry`, cause: result.reason }
-    : { ok: false, exit: 3, reason: `delivery rejected: ${result.reason}`, cause: result.reason, ...(result.mayHaveLanded && { uncertain: true as const }) }
-  if (result.status === 'unknown') return { ok: false, exit: 6, reason: `delivery outcome unknown: ${result.reason} — transient, retry`, cause: result.reason, uncertain: true }
-  if (via === 'requeued' && !queued) return { ok: false, exit: 6, reason: 'bridge write failed (socket destroyed) — transient, retry' }
+    ? { ok: false, failure: { kind: 'deferred', reason: `delivery rejected: ${result.reason} — transient, retry`, cause: result.reason } }
+    : { ok: false, failure: { kind: 'gone', reason: `delivery rejected: ${result.reason}`, cause: result.reason, ...(result.mayHaveLanded && { uncertain: true as const }) } }
+  if (result.status === 'unknown') return { ok: false, failure: { kind: 'failed', reason: `delivery outcome unknown: ${result.reason} — transient, retry`, cause: result.reason, uncertain: true } }
+  if (via === 'requeued' && !queued) return { ok: false, failure: { kind: 'failed', reason: 'bridge write failed (socket destroyed) — transient, retry' } }
   if (via === 'requeued') return { ok: true, status: 'queued', proof: 'persisted' }
-  if (via === 'queued' && !queued) return { ok: false, exit: 6, reason: 'bridge unexpectedly absent after reachability check' }
+  if (via === 'queued' && !queued) return { ok: false, failure: { kind: 'failed', reason: 'bridge unexpectedly absent after reachability check' } }
   if (via === 'queued') return { ok: true, status: 'queued', proof: 'persisted' }
   if (via === 'bridge-socket') return { ok: true, status: 'delivered', proof: 'socket_write' }
   return { ok: true, status: 'delivered', proof: 'adapter' }
@@ -138,16 +133,19 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
 > {
   const occ = occupancy(info)
   const refused = senderRefusal(info, occ)
-  if (refused) return { ok: false, ...refused }
+  if (refused) {
+    if (refused.exit === 5) return { ok: false, failure: { kind: 'deferred', reason: refused.reason, ...(refused.cause && { cause: refused.cause }) } }
+    return { ok: false, failure: { kind: refused.exit === 4 ? 'orphaned' : 'gone', reason: refused.reason } }
+  }
   // Like a booting one, an unreachable session (its host cannot answer) takes a `queue` send: its bridge flushes the queue on connect.
   const mayWait = opts.queue && !opts.whenConnected
   if (occ === 'unreachable' && !mayWait) {
     const host = hosts.nameOf(info)
-    return { ok: false, exit: 5, reason: host === hosts.localName
+    return { ok: false, failure: { kind: 'deferred', reason: host === hosts.localName
       ? `${info.tmuxName} is unreachable (its host cannot be reached): retry later; do not kill or revive it`
-      : `session ${info.tmuxName} waits for ${host}: that host is not answering, so nothing is known of the session; retry later; do not kill or revive it` }
+      : `session ${info.tmuxName} waits for ${host}: that host is not answering, so nothing is known of the session; retry later; do not kill or revive it` } }
   }
-  if ((occ === 'starting' && !mayWait) || (opts.whenConnected && transport.isSettling(info.sessionId))) return { ok: false, exit: 5, reason: `${info.tmuxName} is still booting — retry in ~${Math.max(1, Math.ceil((ORPHAN_GRACE_MS - bridgeWaitMs(info.createdAt)) / 1000))}s` }
+  if ((occ === 'starting' && !mayWait) || (opts.whenConnected && transport.isSettling(info.sessionId))) return { ok: false, failure: { kind: 'deferred', reason: `${info.tmuxName} is still booting — retry in ~${Math.max(1, Math.ceil((ORPHAN_GRACE_MS - bridgeWaitMs(info.createdAt)) / 1000))}s` } }
 
   const notification = {
     type: 'notification' as const, content: text,
@@ -167,7 +165,7 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
   const outcome = outcomeOf(result, !!opts.queue)
   if (!outcome.ok) return outcome
   // Queued behind a session that died after it was chosen: nobody will drain that queue.
-  if (outcome.status === 'queued' && occupancy(info) === 'dead') return { ok: false, exit: 6, reason: `${info.tmuxName} died during delivery` }
+  if (outcome.status === 'queued' && occupancy(info) === 'dead') return { ok: false, failure: { kind: 'failed', reason: `${info.tmuxName} died during delivery` } }
   noteHeard(info.threadId)   // in use: boot recovery measures idle from this
   return { ok: true, status: outcome.status, proof: outcome.proof }
 }
@@ -183,13 +181,13 @@ export function deliverToTarget(t: Target, text: string, opts: DeliverOpts): Pro
  */
 export async function deliverVia(land: () => Promise<DeliverOutcome>, text: string, opts: DeliverOpts): Promise<DeliverOutcome> {
   const bytes = Buffer.byteLength(text)
-  if (bytes > DELIVER_MAX_MESSAGE_BYTES) return { ok: false, exit: 3, reason: `message too large (${bytes} bytes, max ${DELIVER_MAX_MESSAGE_BYTES})`, permanent: true }
+  if (bytes > DELIVER_MAX_MESSAGE_BYTES) return { ok: false, failure: { kind: 'permanent', reason: `message too large (${bytes} bytes, max ${DELIVER_MAX_MESSAGE_BYTES})` } }
 
   const key = opts.idempotencyKey
   const ttl = opts.idempotencyTtlMs ?? DELIVER_IDEMPOTENCY_TTL_MS
   if (key) {
     const check = checkIdempotency(key)
-    if (check.blocked && check.entry.status === 'pending') return { ok: false, exit: 7, reason: `delivery with key "${key}" still in flight — retry shortly` }
+    if (check.blocked && check.entry.status === 'pending') return { ok: false, failure: { kind: 'in-flight', reason: `delivery with key "${key}" still in flight — retry shortly` } }
     if (check.blocked) {
       const s = registry.get(check.entry.sessionId)
       return { ok: true, duplicate: true, status: 'delivered', revived: false, sessionId: check.entry.sessionId, sessionName: s?.tmuxName ?? check.entry.sessionId, threadId: s?.threadId ?? '' }
@@ -199,7 +197,7 @@ export async function deliverVia(land: () => Promise<DeliverOutcome>, text: stri
     registerIdempotency(key, '', Math.max(ttl, DELIVER_IDEMPOTENCY_TTL_MS), 'pending')
   }
   const r = await land().catch((err): DeliverOutcome => ({
-    ok: false, exit: err instanceof SpecialistError && isExit(err.exit) ? err.exit : 6, reason: err instanceof Error ? err.message : String(err),
+    ok: false, failure: failureForExit(err instanceof SpecialistError && isExit(err.exit) ? err.exit : 6, err instanceof Error ? err.message : String(err)),
   }))
   if (key) {
     if (r.ok) registerIdempotency(key, r.sessionId, ttl, 'completed')
@@ -209,6 +207,16 @@ export async function deliverVia(land: () => Promise<DeliverOutcome>, text: stri
 }
 
 const isExit = (n: unknown): n is 3 | 4 | 5 | 6 | 8 => n === 3 || n === 4 || n === 5 || n === 6 || n === 8
+
+function failureForExit(exit: 3 | 4 | 5 | 6 | 8, reason: string): DeliverFailure {
+  switch (exit) {
+    case 3: return { kind: 'gone', reason }
+    case 4: return { kind: 'orphaned', reason }
+    case 5: return { kind: 'deferred', reason }
+    case 6: return { kind: 'failed', reason }
+    case 8: return { kind: 'no-specialist', reason }
+  }
+}
 
 async function route(t: Target, text: string, opts: DeliverOpts): Promise<DeliverOutcome> {
   if ('spawn' in t) {
@@ -221,7 +229,7 @@ async function route(t: Target, text: string, opts: DeliverOpts): Promise<Delive
   switch (to.kind) {
     case 'main': return toMain(text, opts)
     case 'specialist': return toSpecialist(to.name, text, opts)
-    case 'unknown': return { ok: false, exit: 8, reason: to.reason, ...(to.malformed && { malformed: true }) }
+    case 'unknown': return { ok: false, failure: { kind: to.malformed ? 'malformed' : 'no-specialist', reason: to.reason } }
     case 'thread': return toThread(to.threadId, text, opts, !!t.revive)
   }
 }
@@ -236,11 +244,11 @@ export async function toThread(threadId: string, text: string, opts: DeliverOpts
   let revived = false
   if (revive) {
     const r = await reviveThreadForDelivery(threadId, opts.initiator, opts.wanted)
-    if (!r.ok) return r
+    if (!r.ok) return { ok: false, failure: failureForExit(r.exit, r.reason) }
     revived = r.revived
   }
   const info = occupantOf(threadId)
-  if (!info) return { ok: false, exit: 3, reason: threadRegistry.get(threadId) ? `thread ${threadId}'s session is gone — deliver --revive to restart it` : `thread ${threadId} not found` }
+  if (!info) return { ok: false, failure: { kind: 'gone', reason: threadRegistry.get(threadId) ? `thread ${threadId}'s session is gone — deliver --revive to restart it` : `thread ${threadId} not found` } }
   return land(info, text, { ...opts, queue: opts.queue || revive }, revived)
 }
 
@@ -252,7 +260,7 @@ export async function toSession(info: SessionInfo, text: string, opts: DeliverOp
 /** A thread held for a relaunch (sessions/relaunch-hold.ts) has no session for a while: wait for it to settle; a refusal says why. */
 async function relaunchSettled(threadId: string): Promise<Extract<DeliverOutcome, { ok: false }> | undefined> {
   const refused = await heldFor({ threadId })
-  return refused ? { ok: false, exit: 6, reason: refused } : undefined
+  return refused ? { ok: false, failure: { kind: 'failed', reason: refused } } : undefined
 }
 
 async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived: boolean, specialist?: string): Promise<DeliverOutcome> {
@@ -262,7 +270,7 @@ async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived:
     if (refused) return refused
     info = occupantOf(info.threadId) ?? info
   }
-  if (opts.wanted && !opts.wanted()) return WITHDRAWN
+  if (opts.wanted && !opts.wanted()) return { ok: false, failure: { kind: 'gone', reason: WITHDRAWN.reason } }
   const r = await deliverToSession(info, text, { ...opts, ...(specialist && { meta: { specialist } }) })
   if (!r.ok) return r
   if (opts.fromOperator) { markOperatorWrote(info); registry.debouncedPersist() }
@@ -273,7 +281,7 @@ async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived:
  *  Its queue is in memory and does not survive a daemon restart. */
 function toMain(text: string, opts: DeliverOpts): DeliverOutcome {
   const connected = transport.has('main')
-  if (!connected && !opts.queue) return { ok: false, exit: 4, reason: 'main not connected — use --queue to queue for later' }
+  if (!connected && !opts.queue) return { ok: false, failure: { kind: 'orphaned', reason: 'main not connected — use --queue to queue for later' } }
   transport.sendOrQueue('main', { type: 'notification', content: text, meta: { source: opts.source ?? 'cli-deliver', ...(opts.initiator && { initiator: opts.initiator }) } })
   return { ok: true, status: connected ? 'delivered' : 'queued', sessionId: 'main', sessionName: 'main', threadId: '', revived: false }
 }
@@ -354,14 +362,14 @@ async function toConversation(to: string, conversation: string, text: string, op
  */
 export async function ensureConversation(to: string, conversation: string, initiator: string, wantedName?: string): Promise<{ info: SessionInfo; spawned: boolean; name: string } | Extract<DeliverOutcome, { ok: false }>> {
   const recipe = await conversationRecipe(to)
-  if (!recipe) return { ok: false, exit: 8, reason: `no such specialist: ${to}` }
+  if (!recipe) return { ok: false, failure: { kind: 'no-specialist', reason: `no such specialist: ${to}` } }
   const s = currentHydraConfig().specialists[to]
   // Running already: straight to that very session (a name lookup could find a dead predecessor's record first). One being killed
   // (a kill_and_respawn mid-swap) still reads as running, and a message written to it now is lost with it: wait for its end, as
   // ensureSpecialist does, then look again (the fresh session, or none yet: the start below waits on the swap's thread lock).
   let live = liveOwnSession(to, conversation)
   if (live) {
-    if (!await untilKilled(live.sessionId)) return { ok: false, exit: 5, reason: `${live.tmuxName} is still ending` }
+    if (!await untilKilled(live.sessionId)) return { ok: false, failure: { kind: 'deferred', reason: `${live.tmuxName} is still ending` } }
     live = liveOwnSession(to, conversation)
   }
   if (live) return { info: live, spawned: false, name: live.tmuxName }
@@ -373,7 +381,7 @@ export async function ensureConversation(to: string, conversation: string, initi
     if (s) {
       const n = placesTaken(to, name)
       if (n >= s.maxSessions) {
-        return { ok: false, exit: 5, wait: true, reason: `${to} already runs ${n} conversation session${n === 1 ? '' : 's'} (max_sessions ${s.maxSessions}); ${conversation} waits for one to end${s.idleMs ? '' : ', and none ends on its own: give the specialist an idle'}` }
+        return { ok: false, failure: { kind: 'wait', reason: `${to} already runs ${n} conversation session${n === 1 ? '' : 's'} (max_sessions ${s.maxSessions}); ${conversation} waits for one to end${s.idleMs ? '' : ', and none ends on its own: give the specialist an idle'}` } }
       }
     }
     reserve(to, name, 1)
