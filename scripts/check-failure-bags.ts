@@ -102,6 +102,9 @@ function expandType(
     }
     return { arms, overflow: false }
   }
+  if (ts.isTypeOperatorNode(cur) && cur.operator === ts.SyntaxKind.ReadonlyKeyword) {
+    return expandType(cur.type, byName, visiting, consumedLiterals, recordConsumed)
+  }
   if (ts.isArrayTypeNode(cur)) {
     return expandType(cur.elementType, byName, visiting, consumedLiterals, recordConsumed)
   }
@@ -131,7 +134,7 @@ function analyzeArm(arm: Arm): { isOkFalse: boolean; optFields: string[]; optBoo
       if (!ts.isPropertySignature(m) || !m.name) continue
       const name = propName(m.name)
       if (!name) continue
-      if (name === 'ok' && m.type) {
+      if (name === 'ok' && !m.questionToken && m.type) {
         const t = unwrapParens(m.type)
         if (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.FalseKeyword) isOkFalse = true
       }
@@ -147,6 +150,32 @@ function analyzeArm(arm: Arm): { isOkFalse: boolean; optFields: string[]; optBoo
   }
 }
 
+/** True when a type node (or a same-file alias/interface it references) contains a required `ok: false` property. */
+function mentionsOkFalse(
+  node: ts.TypeNode | ts.InterfaceDeclaration,
+  byName: ReadonlyMap<string, TypeDef>,
+  visited: Set<string>,
+): boolean {
+  let found = false
+  const visit = (n: ts.Node) => {
+    if (found) return
+    if (ts.isPropertySignature(n) && n.name && !n.questionToken && propName(n.name) === 'ok' && n.type) {
+      const t = unwrapParens(n.type)
+      if (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.FalseKeyword) { found = true; return }
+    }
+    if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName)) {
+      const def = byName.get(n.typeName.text)
+      if (def && !visited.has(def.name)) {
+        visited.add(def.name)
+        if (mentionsOkFalse(def.node, byName, visited)) { found = true; return }
+      }
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(node)
+  return found
+}
+
 export type FailureBagHit = {
   path: string
   line: number
@@ -154,16 +183,19 @@ export type FailureBagHit = {
   optBools: string[]
 }
 
+export type OverflowHit = { path: string; line: number }
+
 const hitKey = (h: Pick<FailureBagHit, 'path' | 'optFields' | 'optBools'>): string =>
   `${h.path}: [${[...h.optFields].sort().join(', ')}] bool:[${[...h.optBools].sort().join(', ')}]`
 
-/** Find every failure arm (`{ ok: false }`, intersected/wrapped types, or `*Failure` types/interfaces) exceeding caps. */
-export function findFailureBags(
+/** Find failure-bag hits and failure-related intersection overflows separately so overflows cannot be allowlisted as fake fields. */
+export function scanFailureBags(
   files: Array<{ path: string; text: string }>,
   maxOptionalFields = MAX_OPTIONAL_FIELDS,
   maxOptionalBools = MAX_OPTIONAL_BOOLS,
-): FailureBagHit[] {
+): { hits: FailureBagHit[]; overflows: OverflowHit[] } {
   const hits: FailureBagHit[] = []
+  const overflows: OverflowHit[] = []
   for (const { path, text } of files) {
     if (skip(path)) continue
     const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
@@ -188,10 +220,17 @@ export function findFailureBags(
       hits.push({ path, line, optFields, optBools })
     }
 
-    const expandOrThrow = (line: number, node: ts.TypeNode, visiting: Set<string>): Arm[] => {
+    const expandTopLevel = (
+      line: number,
+      node: ts.TypeNode,
+      visiting: Set<string>,
+      isFailureName: boolean,
+    ): Arm[] => {
       const res = expandType(node, byName, visiting, consumedLiterals, true)
       if (res.overflow) {
-        hits.push({ path, line, optFields: ['<intersection-overflow>'], optBools: [] })
+        if (isFailureName || mentionsOkFalse(node, byName, new Set(visiting))) {
+          overflows.push({ path, line })
+        }
         return []
       }
       return res.arms
@@ -201,32 +240,48 @@ export function findFailureBags(
       const isFailureName = /Failure$/.test(def.name)
       const arms = ts.isInterfaceDeclaration(def.node)
         ? [[def.node.members]]
-        : expandOrThrow(def.line, def.node, new Set([def.name]))
+        : expandTopLevel(def.line, def.node, new Set([def.name]), isFailureName)
       for (const arm of arms) checkArm(def.line, arm, isFailureName)
     }
 
     // Also inspect `{ ok: false }` nodes outside top-level type aliases (e.g. inline return types, nested properties).
+    // Climb through parens, intersections, and unions that participate in an enclosing intersection so distributed arms expand once.
     const seenInline = new Set<ts.Node>()
+    const enclosingTypeRoot = (start: ts.TypeNode): ts.TypeNode => {
+      let cur = start
+      while (cur.parent && ts.isTypeNode(cur.parent)) {
+        const p = cur.parent
+        if (ts.isParenthesizedTypeNode(p) || ts.isIntersectionTypeNode(p) || ts.isUnionTypeNode(p)) {
+          cur = p
+          continue
+        }
+        break
+      }
+      return cur
+    }
     const walk = (node: ts.Node) => {
       if (ts.isTypeLiteralNode(node) && !consumedLiterals.has(node)) {
-        let root: ts.TypeNode = node
-        while (
-          root.parent && ts.isTypeNode(root.parent)
-          && (ts.isParenthesizedTypeNode(root.parent) || ts.isIntersectionTypeNode(root.parent))
-        ) root = root.parent
+        const root = enclosingTypeRoot(node)
         if (!seenInline.has(root)) {
           seenInline.add(root)
-          const line = lineOf(root.getStart(sf))
-          const res = expandType(root, byName, new Set(), consumedLiterals, false)
-          if (res.overflow) hits.push({ path, line, optFields: ['<intersection-overflow>'], optBools: [] })
-          else for (const arm of res.arms) checkArm(line, arm, false)
+          const arms = expandTopLevel(lineOf(root.getStart(sf)), root, new Set(), false)
+          for (const arm of arms) checkArm(lineOf(root.getStart(sf)), arm, false)
         }
       }
       ts.forEachChild(node, walk)
     }
     ts.forEachChild(sf, walk)
   }
-  return hits
+  return { hits, overflows }
+}
+
+/** Find every failure arm (`{ ok: false }`, intersected/wrapped types, or `*Failure` types/interfaces) exceeding caps. */
+export function findFailureBags(
+  files: Array<{ path: string; text: string }>,
+  maxOptionalFields = MAX_OPTIONAL_FIELDS,
+  maxOptionalBools = MAX_OPTIONAL_BOOLS,
+): FailureBagHit[] {
+  return scanFailureBags(files, maxOptionalFields, maxOptionalBools).hits
 }
 
 export function violations(
@@ -235,11 +290,14 @@ export function violations(
   maxOptionalFields = MAX_OPTIONAL_FIELDS,
   maxOptionalBools = MAX_OPTIONAL_BOOLS,
 ): string[] {
-  const hits = findFailureBags(files, maxOptionalFields, maxOptionalBools)
+  const { hits, overflows } = scanFailureBags(files, maxOptionalFields, maxOptionalBools)
   const remaining = new Map<string, number>()
   for (const key of allowed) remaining.set(key, (remaining.get(key) ?? 0) + 1)
 
   const out: string[] = []
+  for (const o of overflows) {
+    out.push(`${o.path}:${o.line}: failure type intersection expands past ${MAX_PRODUCT_ARMS} arms — simplify or split into explicit tagged \`kind\` arms`)
+  }
   for (const h of hits) {
     const key = hitKey(h)
     const n = remaining.get(key) ?? 0

@@ -69,6 +69,7 @@ describe('scripts/check-failure-bags.ts', () => {
         'export type DistFailure = { reason: string; a?: true } & ({ kind: "x"; b?: true } | { kind: "y"; c?: string })',
         'export type Wrapped = Readonly<{ ok: false; a?: true; b?: true }>',
         'export type ArrWrapped = { ok: false; a?: true; b?: true }[]',
+        'export type ReadonlyArrFailure = readonly { a?: true; b?: true }[]',
         'export type WrappedFailure = Promise<{ kind: "bad"; a?: true; b?: true }>',
       ].join('\n'),
     }]
@@ -82,17 +83,24 @@ describe('scripts/check-failure-bags.ts', () => {
       { path: 'app/composed.ts', line: 8, optFields: ['a', 'b'], optBools: ['a', 'b'] },
       { path: 'app/composed.ts', line: 9, optFields: ['a', 'b'], optBools: ['a', 'b'] },
       { path: 'app/composed.ts', line: 10, optFields: ['a', 'b'], optBools: ['a', 'b'] },
+      { path: 'app/composed.ts', line: 11, optFields: ['a', 'b'], optBools: ['a', 'b'] },
     ])
   })
 
-  // Guards: inline intersections, nested `{ ok: false }` inside outer aliases, and lexer edge cases (`x! / 2`, `yield /re/`).
-  test('catches inline intersections, nested failure bags, and ignores regexes/division/comments', () => {
+  // Guards: inline distributed unions inside intersections, nested `{ ok: false }`, optional `ok?: false`, overflow separation, and lexer edge cases.
+  test('catches inline intersections/distributed unions, nested failure bags, and ignores non-failure overflows/regexes', () => {
     const files = [{
       path: 'app/inline.ts',
       text: [
         'const q = (1 as number)! / 2',
         'export async function run(): Promise<{ ok: false; a?: true } & { b?: true }> { throw new Error("x") }',
+        'type Extra = { b?: true }',
+        'export function dist(): ({ ok: true } | { ok: false; a?: true }) & Extra { throw new Error("x") }',
+        'export function distOnce(): ({ ok: true } | { ok: false; a?: true; b?: true }) & { c?: string } { throw new Error("x") }',
         'export type Outer = { ok: true; inner: { ok: false; a?: string; b?: string; c?: string } }',
+        'export type OptionalOk = { ok?: false; a?: true; b?: true }',
+        'type U = { a: 1 } | { a: 2 } | { a: 3 } | { a: 4 }',
+        'export type NonFailureBig = U & U & U & ({ x: 1 } | { x: 2 })',
         'function* g() { const re = yield /foo { ok: false; a?: true; b?: true }/; return re }',
         'export type Clean = { ok: false; reason: string; fn?: Map<string, () => boolean>; meta?: { a?: true; b?: true; c?: true } }',
         'export type OkWithOpts = { ok: true; a?: string; b?: string; c?: string }',
@@ -102,7 +110,22 @@ describe('scripts/check-failure-bags.ts', () => {
     }]
     expect(findFailureBags(files)).toEqual([
       { path: 'app/inline.ts', line: 2, optFields: ['a', 'b'], optBools: ['a', 'b'] },
-      { path: 'app/inline.ts', line: 3, optFields: ['a', 'b', 'c'], optBools: [] },
+      { path: 'app/inline.ts', line: 4, optFields: ['a', 'b'], optBools: ['a', 'b'] },
+      { path: 'app/inline.ts', line: 5, optFields: ['a', 'b', 'c'], optBools: ['a', 'b'] },
+      { path: 'app/inline.ts', line: 6, optFields: ['a', 'b', 'c'], optBools: [] },
+    ])
+    expect(violations(files)).toHaveLength(4)
+
+    const overflowFail = [{
+      path: 'app/overflow.ts',
+      text: [
+        'type U = { a: 1 } | { a: 2 } | { a: 3 } | { a: 4 }',
+        'export type BigFailure = U & U & U & ({ x: 1 } | { x: 2 })',
+      ].join('\n'),
+    }]
+    expect(violations(overflowFail, ['app/overflow.ts: [<intersection-overflow>] bool:[]'])).toEqual([
+      'app/overflow.ts:2: failure type intersection expands past 64 arms — simplify or split into explicit tagged `kind` arms',
+      'app/overflow.ts: [<intersection-overflow>] bool:[]: 1 ALLOWED entry no longer matches — delete from ALLOWED in scripts/check-failure-bags.ts',
     ])
   })
 
