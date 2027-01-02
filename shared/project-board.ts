@@ -106,9 +106,10 @@ function rollup(entries: readonly Entry[], sessions: readonly BoardMember[]) {
   return { sameAs, topOf }
 }
 
-/** One PR is asked to be merged once: the ask an item above says as its own (`saidAbove`, ask ids), else one under an item above, else the oldest. */
-function oncePerPr(asks: readonly ProjectedAsk[], saidAbove: ReadonlySet<string>): ProjectedAsk[] {
+/** One PR is asked to be merged once: as a running session's `progress` asks it, whose row draws that whatever else does, else the ask an item above says as its own (`saidAbove`, ask ids), else one under an item above, else the oldest. */
+function oncePerPr(asks: readonly ProjectedAsk[], saidAbove: ReadonlySet<string>, runs: (sessionId: string | undefined) => boolean): ProjectedAsk[] {
   const first = new Map<string, ProjectedAsk>(), rank = (a: ProjectedAsk): number => saidAbove.has(a.askId) ? 2 : a.under ? 1 : 0
+  for (const a of asks) if (a.kind === 'said' && a.prUrl && runs(a.sessionId)) first.set(a.prUrl, a)
   for (const a of [...asks].sort((a, b) => rank(b) - rank(a))) if (a.kind === 'item' && a.ask === 'merge' && !first.has(a.prUrl)) first.set(a.prUrl, a)
   return asks.filter(a => a.kind !== 'item' || a.ask !== 'merge' || first.get(a.prUrl) === a)
 }
@@ -148,7 +149,7 @@ export function projectBoard({ threads, sessions, said = [], decisions = [], sno
       return { kind: 'choice', askId: d.id, rev: 1, text: d.question, askedAt: d.askedAt, ...placed(d.threadId, d.sessionId, about), ...(d.case && { key: d.case, normKey }), ...(d.url && { url: d.url }), canDone: false, canSnooze: true }
     }),
     ...sessions.flatMap(({ sessionId, threadId, trouble: t }): ProjectedAsk[] => t ? [{ kind: 'trouble', troubleKind: t.kind, askId: troubleAskId(sessionId, t.kind), rev: t.since, text: t.text, askedAt: t.since, ...placed(threadId, sessionId), canDone: t.kind === 'attention', canSnooze: false }] : []),
-  ].sort((a, b) => a.askedAt - b.askedAt || a.askId.localeCompare(b.askId)), saidAbove)
+  ].sort((a, b) => a.askedAt - b.askedAt || a.askId.localeCompare(b.askId)), saidAbove, id => running.some(s => s.sessionId === id))
 
   const asked = new Set(allAsks.map(a => a.askId)), childOf = new Map([...sameAs].map(([child, parent]) => [parent, child]))
   const groups: Pick<ProjectedBoard, 'onYou' | 'onMe' | 'onOthers' | 'notStarted'> = { onYou: [], onMe: [], onOthers: [], notStarted: [] }

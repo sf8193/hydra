@@ -34,8 +34,7 @@ function followersFor(builder: { sessionId: string; name: string }): FollowedRef
 }
 
 function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: FeedState['overview'], wasAnswered?: true, heldSince?: number): void {
-  // With no `progress` left, its items speak for it.
-  const now: FeedState = standingProgress(info) ?? sentBy(undefined, info.threadId, sessionItemsOf(info)) ?? { next: '' }
+  const now: FeedState = standingProgress(info) ?? { next: '' }   // none: its items took the place of it, and are logged as they change
   // When the operator already answered the previous "you" turn, its holder ended on that answered line: drop it here so
   // the next update compares against the answered state rather than repeating `{ from: "you" }` or hiding a fresh `"you"` turn.
   const priorTurn = wasAnswered && was ? (({ holder: _h, ...rest }) => rest)(was) : was

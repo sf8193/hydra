@@ -43,7 +43,7 @@ function holderOf(info: SessionInfo, { key, holder, builder, notStarted }: SentI
   }
   if (holder !== 'you') return { kind: 'me' }
   const ask = asks.find(a => a.key === key)
-  return ask && { kind: 'operator', ask: 'do', askId: ask.askId, askedAt: ask.askedAt, ...(ask.contextMsgId && { contextMsgId: ask.contextMsgId }) }
+  return ask && { kind: 'operator', ...(ask.prUrl ? { ask: 'merge', prUrl: ask.prUrl, askedSha: null } : { ask: 'do' }), askId: ask.askId, askedAt: ask.askedAt, ...(ask.contextMsgId && { contextMsgId: ask.contextMsgId }) }
 }
 
 /** The open overview items of a session's `progress`, as items. Its lines and its turn have no key, so they are none: an item that follows the session takes its turn. */
@@ -57,7 +57,9 @@ export const saidItems = (info: SessionInfo, asks: readonly BoardSaid[]): Thread
 export function clearSaid(info: SessionInfo): string {
   if (!info.progress) return ''
   const asks = saidAsks(info).map(a => `"${a.key ? `${a.key}: ` : ''}${a.text}"`)
-  const was = standingProgress(info)
+  // What an item has the key of goes on in that item.
+  const { overview, ...said } = standingProgress(info)!, own = sessionItemsOf(info)
+  const was = { ...said, ...(overview && { overview: { ...overview, items: overview.items.filter(i => !replacedBy(own, i)) } }) }
   delete info.progress
   registry.debouncedPersist()
   emit('session:progress-set', { info, was })
