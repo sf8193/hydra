@@ -184,7 +184,7 @@ function Composer({ reader, thread, name, names, box, attached, onSend }: {
   </>
 }
 
-export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, name, names, thread, chat, outbox, failed, reload, loadEarlier, loadingEarlier, question, send, retry, dismiss }: {
+export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, name, names, thread, chat, outbox, failed, reload, loadEarlier, loadingEarlier, question, onScrollUp, send, retry, dismiss }: {
   /** What the page shows is current: hydra is reached, and the board has been read since it was. */
   live: boolean
   /** Ends what the session is doing, while it is doing something. */
@@ -201,6 +201,8 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
   loadEarlier: (beforePrepend: () => void) => void; loadingEarlier: boolean
   /** What the session needs of the operator, over the box. */
   question: ComponentChildren
+  /** The reader went up the chat by AT_END_PX. An earlier draw's may be called. */
+  onScrollUp: () => void
   send: (text: string, files?: Outgoing['files']) => void; retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
   const entries = chat?.entries ?? []
@@ -245,6 +247,8 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
   const size = useRef('')
   /** Where the log was scrolled to as last seen. */
   const top = useRef(0)
+  /** The lowest the reader has been since the log last changed size or they were last told to have gone up. */
+  const peak = useRef(0)
   const sizeOf = (el: HTMLElement) => `${el.clientWidth} ${el.clientHeight} ${el.scrollHeight}`
   /** `behind`: something came while the reader was up the chat. `away`: the reader is up it at all. */
   const [behind, setBehind] = useState(false)
@@ -260,12 +264,17 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
     setAway(false)
     log.current!.scrollTop = log.current!.scrollHeight
     size.current = sizeOf(log.current!)
-    top.current = log.current!.scrollTop
+    top.current = peak.current = log.current!.scrollTop
   }
   /** Whether the reader is at the end, as the log stands. */
   const here = (el: HTMLElement) => {
-    size.current = sizeOf(el)
+    // iOS stretches past either end: coming back from there is no scroll.
+    const at = Math.max(0, Math.min(el.scrollTop, el.scrollHeight - el.clientHeight)), now = sizeOf(el), resized = now !== size.current
+    const up = !resized && peak.current - at >= AT_END_PX
+    if (up || resized || at > peak.current) peak.current = at
+    size.current = now
     top.current = el.scrollTop
+    if (up) onScrollUp()
     mark(el, el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX)
     setAway(!atEnd.current)
     if (atEnd.current) setBehind(false)

@@ -61,14 +61,14 @@ export function useDecks() {
 const Arrow = ({ label, d, go }: { label: string; d: string; go: () => void }) =>
   <button aria-label={label} onClick={go}><svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d={d} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
 
-/** The card on screen: which it is and the way to the others, at the end of the line that `children` starts, then its question and context. */
-export function Asked({ deck, children }: { deck: Deck; children?: ComponentChildren }) {
+/** The card on screen: which it is and the way to the others, on the line that `children` starts and `end` closes, then its question and context. */
+export function Asked({ deck, children, end }: { deck: Deck; children?: ComponentChildren; end?: ComponentChildren }) {
   return <>
     <div class="asked">{children}{deck.open.length > 1 && <div class="cardnav" role="group" aria-label="Decisions">
       <Arrow label="Previous decision" d="M11 3.5L5.5 9l5.5 5.5" go={() => deck.step(-1)} />
       <span aria-live="polite">{deck.at + 1} of {deck.open.length}</span>
       <Arrow label="Next decision" d="M7 3.5L12.5 9 7 14.5" go={() => deck.step(1)} />
-    </div>}</div>
+    </div>}{end}</div>
     {/* Said when it changes: the count alone does not say what is asked now. */}
     <h2 ref={deck.heading} tabIndex={-1} aria-live="polite">{deck.card.question}</h2>
     {deck.card.context && <p class="context sm mute">{deck.card.context}</p>}

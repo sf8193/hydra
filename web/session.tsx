@@ -21,6 +21,7 @@ import type { useOutbox } from './outbox.js'
 import { Panel, type View } from './panel.js'
 import { Preview, usePreview } from './preview.js'
 import { Question, Reminder } from './question.js'
+import { picking } from './quiet.js'
 import type { Outgoing } from './store.js'
 import { deviceKey, useStored } from './stored.js'
 import { OpenPreview } from './to-preview.js'
@@ -170,6 +171,16 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
   // The framed card is for something to press: a choice, a merge, a restart.
   const merging = !!board?.mergesIn(thread)
   const onlyReminders = asks.length > 0 && !deck && !merging && !stuck
+  const framed = !!deck || merging || (stuck && asks.length > 0)
+  /** The chat whose framed card is one line. Never worked out from the scroll, which minimizing itself moves. */
+  const [minIn, setMinIn] = useState<string>()
+  const min = minIn === thread, setMin = (on: boolean) => setMinIn(on ? thread : undefined)
+  /** What is seen whole before it can be one line: the card on screen, each card and merge not put off, each thing stuck. */
+  const whole = [...(deck ? [`on ${deck.card.id}`] : []), ...(deck?.open ?? []).filter(c => !board?.cardOff(thread, c.id)).map(c => c.id),
+    ...(board?.mergesDue(thread) ?? []), ...needs.filter(w => w.mark === 'stuck').map(w => w.id)]
+  const seen = useRef(whole)
+  // Only what was added opens it: one that goes leaves it as the reader had it. With no card there is none to keep down.
+  useLayoutEffect(() => { if (!framed || whole.some(w => !seen.current.includes(w))) setMin(false); seen.current = whole })
   /** Every session's name and the address of its chat, for the names a message puts in code. */
   const chats = new Map(board?.every.flatMap(r => { const to = board.threadOf(r.s.sessionId); return to ? [[r.s.name, hydra.hash(chatScreen(to))]] : [] }))
   const cols = useRef<HTMLDivElement>(null)
@@ -196,10 +207,11 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
     <div ref={cols} class={sizes.width ? 'cols sized' : 'cols'} style={{ '--_work': `${sizes.width}px` }}>
       <ChatView key={thread} reader={reader} refs={chatRefs(row?.s, chats)} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)} loadEarlier={beforePrepend => live.loadEarlier(thread, beforePrepend)} loadingEarlier={live.loadingEarlier.has(thread)}
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} reread={() => live.reread(thread)} />}
+        onScrollUp={() => { if (!picking(cols.current!)) setMin(true) }}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
           {onlyReminders ? <Reminder key={asks.join('\n')} later={later} items={items.map(({ w, ask, text, line }) => ({ text, line, put: laterOf(ask, text), off: !!board?.putOff(thread, ask), done: done(w, ask, line) }))} />
-            : (asks.length > 0 || deck || merging) && <Question key={deck ? 'deck' : asks.join('\n')} deck={deck} asks={asks} call={call} stuck={stuck} later={later} fix={fix}>{cards}</Question>}
+            : framed && <Question deck={deck} asks={asks} call={call} stuck={stuck} later={later} fix={fix} min={min} setMin={setMin}>{cards}</Question>}
         </>}
         send={(text, files) => send(text, { ...under, asks: under?.asks ?? (needs.some(w => w.asks.length) ? needs.flatMap(w => w.answers) : undefined), files })} retry={outbox.retry} dismiss={outbox.dismiss} />
       {beside && !panel.covers && <Divider width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={panel.close} />}

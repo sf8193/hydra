@@ -122,6 +122,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | [Voice dictation](#voice-dictation) (`[voice]` in `hydra.toml`) | you want a mic button in the web app to dictate into any draft box | type or use your keyboard's dictation |
 | [Checklist](docs/web.md#checklist) ("3 of 6" on a web chat and on Home) | you want to see how much of a session's work is left; nothing to set up | read its replies |
 | [Preview](docs/web.md#preview) (beside a web chat) | you want to see the page, plan, drawing or code a session made | download the file from the chat |
+| [Minimize a question](docs/web.md#minimize-a-question) (Hide, or scroll up a web chat) | a question over the message box covers what you want to read first | answer it, or put it off with Later |
 | [Groups](docs/web.md#groups) (`[groups.<id>]`, the web app's session list and Home) | you want the sessions in sections by project, fewer to look through | one flat list, starred sessions on top |
 | [Web app settings](#web-app-settings) (the gear under the sessions) | you want to rename the web app, pick its icon or give it your own, add a computer, send a test alert, change the default model or restart without a terminal | edit `hydra.toml` and `.env` |
 | [Linux watchdog](#linux-startup) (automatic with user systemd) | you want Hydra to recover after a crash | start it with `hydra up <platform>` |
