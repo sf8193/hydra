@@ -2,20 +2,28 @@
 // or any session above it by authority, including on ended child threads), and reading ended-thread holds for the board.
 
 import { randomBytes } from 'crypto'
-import { canCrossThread, isAboveThread } from '../sessions/lineage.js'
+import { emit } from '../infra/event-bus.js'
+import { isAboveThread } from '../sessions/lineage.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../sessions/registry.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
+import { nowMs } from '../shared/clock.js'
 import {
   formatActiveHoldsList,
   holdIdentityKey,
+  holdsText,
   MAX_HOLDS_PER_THREAD,
   parseAddHolds,
   parseLiftHolds,
+  readHoldCall,
+  dontKey,
+  type AddHoldInput,
   type BoardHold,
   type Hold,
   type HoldEvent,
+  type HOLD_TOOL,
 } from '../shared/holds.js'
+import type { ToolArgsMap } from '../shared/tool-args.js'
 import type { HomeScope } from './home-scope.js'
 
 export { isAboveThread }
@@ -30,12 +38,73 @@ function nextHoldId(existing: readonly Hold[]): string {
   }
 }
 
-function findHoldAcrossThreads(holdId: string): { thread: ThreadMetadata; index: number } | undefined {
+type HoldHit = { thread: ThreadMetadata; index: number }
+
+/** The hold `id` if `info` may lift it: on its own thread, or on one it is above. One it may not lift reads the same as one that does not exist. */
+function findLiftable(info: SessionInfo, ownThread: ThreadMetadata, id: string): HoldHit | undefined {
+  const indexIn = (thread: ThreadMetadata) => thread.holds?.findIndex(h => h.id === id) ?? -1
+  const own = indexIn(ownThread)
+  if (own >= 0) return { thread: ownThread, index: own }
   for (const thread of threadRegistry.values()) {
-    const index = thread.holds?.findIndex(h => h.id === holdId) ?? -1
-    if (index >= 0) return { thread, index }
+    const index = indexIn(thread)
+    if (index >= 0) return isAboveThread(info, thread.threadId) ? { thread, index } : undefined
   }
   return undefined
+}
+
+const unknownHold = (id: string, held: readonly Hold[] = []): string =>
+  `unknown or inaccessible hold id ${id}${held.length ? ` — active on this thread: ${formatActiveHoldsList(held)}` : ' — no active holds on this thread'}`
+
+/** Takes a hold off its thread; the caller persists and emits. */
+function removeHold(info: SessionInfo, { thread, index }: HoldHit, reason: string): HoldEvent {
+  const [{ id, dont, until, by, key }] = thread.holds!.splice(index, 1) as [Hold]
+  if (thread.holds!.length === 0) delete thread.holds
+  const cross = thread.threadId !== info.threadId
+  const ofSession = cross ? (registry.get(registry.getByThread(thread.threadId) ?? '')?.tmuxName ?? thread.sessionHistory.at(-1)?.tmuxName) : undefined
+  return {
+    action: 'lift', id, dont, until, by, ...(key ? { key } : {}), reason,
+    ...(cross ? { ...(ofSession ? { of_session: ofSession } : {}), of_thread: thread.threadId } : {}),
+  }
+}
+
+/** Adds a hold to `list` under a fresh id; the caller persists and emits. */
+function addHold(info: SessionInfo, list: Hold[], { dont, until, by, key }: AddHoldInput, at: number): HoldEvent {
+  const said = { id: nextHoldId(list), dont, until, by, ...(key ? { key } : {}) }
+  list.push({ ...said, setAt: at, setBy: info.tmuxName })
+  return { action: 'set', ...said }
+}
+
+/** The tool: set a hold, lift one, or list them, for the caller's own thread (a lift also reaches the threads below it). */
+export function holdTool(callerSessionId: string | undefined, args: ToolArgsMap[typeof HOLD_TOOL]): string {
+  const info = registry.get(callerSessionId ?? '')
+  const ownThread = info && threadRegistry.get(info.threadId)
+  if (!info || !ownThread) throw new Error('nothing was changed: this session has no thread record to keep holds on')
+  const call = readHoldCall(args)
+  if ('refused' in call) throw new Error(`nothing was changed: ${call.refused}`)
+  const held = ownThread.holds ?? []
+  if (call.kind === 'list') return holdsText(held)
+  const at = nowMs()
+  const changed = (event: HoldEvent) => {
+    threadRegistry.persist()
+    emit('session:holds-changed', { info, events: [event], at })
+  }
+  if (call.kind === 'lift') {
+    const hit = findLiftable(info, ownThread, call.id)
+    if (!hit) throw new Error(`nothing was changed: ${unknownHold(call.id, held)}`)
+    const event = removeHold(info, hit, call.reason)
+    changed(event)
+    return `Hold ${event.id} lifted.${event.of_thread ? ` It was on ${event.of_session ?? event.of_thread}'s thread.` : ''}`
+  }
+  const same = held.find(h => holdIdentityKey(h) === holdIdentityKey(call) && h.until === call.until && sameBy(h.by, call.by))
+  if (same) return `Hold ${same.id} already active.`
+  if (held.length >= MAX_HOLDS_PER_THREAD) throw new Error(`nothing was changed: this thread has ${held.length} active holds (max ${MAX_HOLDS_PER_THREAD}); lift one first — active: ${formatActiveHoldsList(held)}`)
+  // A hold is never replaced by a new one with the same words: both stand, and the caller is told.
+  const siblings = held.filter(h => dontKey(h.dont) === dontKey(call.dont))
+  const list = [...held]
+  const event = addHold(info, list, call, at)
+  ownThread.holds = list
+  changed(event)
+  return `Hold ${event.id} set.${siblings.length ? ` Nothing was replaced: the same "dont" is also held by ${siblings.map(h => h.id).join(', ')}, still active. Lift what this one replaces.\n${holdsText(siblings)}` : ''}`
 }
 
 export type HoldMutationResult = {
@@ -75,28 +144,15 @@ export function applyHoldMutations(
   const refusals: string[] = []
 
   // Validate both lift_holds and add_holds completely before mutating either so a bad batch never leaves half-applied holds.
-  const crossAllowed = canCrossThread(info)
-  const findHold = (id: string) => {
-    const ownIdx = ownThread.holds?.findIndex(h => h.id === id) ?? -1
-    if (ownIdx >= 0) return { thread: ownThread, index: ownIdx }
-    return crossAllowed ? findHoldAcrossThreads(id) : undefined
-  }
-
   let validatedLifts: { id: string; reason: string }[] | undefined
   if (hasLift) {
     const parsed = parseLiftHolds(rawLift)
     if ('why' in parsed) {
       refusals.push(`holds were NOT lifted: ${parsed.why}`)
     } else {
-      const inaccessible = parsed.lifts.find(l => {
-        const hit = findHold(l.id)
-        return !hit || (hit.thread.threadId !== info.threadId && !isAboveThread(info, hit.thread.threadId))
-      })
+      const inaccessible = parsed.lifts.find(l => !findLiftable(info, ownThread, l.id))
       if (inaccessible) {
-        const active = ownThread.holds?.length
-          ? ` — active on this thread: ${formatActiveHoldsList(ownThread.holds)}`
-          : ' — no active holds on this thread'
-        refusals.push(`holds were NOT lifted: unknown or inaccessible hold id ${inaccessible.id}${active}`)
+        refusals.push(`holds were NOT lifted: ${unknownHold(inaccessible.id, ownThread.holds)}`)
       } else {
         const seen = new Set<string>()
         validatedLifts = parsed.lifts.filter(l => !seen.has(l.id) && (seen.add(l.id), true))
@@ -138,27 +194,14 @@ export function applyHoldMutations(
   let dirty = false
   if (validatedLifts) {
     for (const lift of validatedLifts) {
-      const hit = findHold(lift.id)
+      const hit = findLiftable(info, ownThread, lift.id)
       if (!hit) {
         notes.push(`hold ${lift.id} not found (already lifted or unknown)`)
         continue
       }
-      const [removed] = hit.thread.holds!.splice(hit.index, 1)
-      if (hit.thread.holds!.length === 0) delete hit.thread.holds
+      events.push(removeHold(info, hit, lift.reason))
       dirty = true
-      const cross = hit.thread.threadId !== info.threadId
-      const ofSession = cross ? (registry.get(registry.getByThread(hit.thread.threadId) ?? '')?.tmuxName ?? hit.thread.sessionHistory.at(-1)?.tmuxName) : undefined
-      events.push({
-        action: 'lift',
-        id: removed!.id,
-        dont: removed!.dont,
-        until: removed!.until,
-        by: removed!.by,
-        ...(removed!.key ? { key: removed!.key } : {}),
-        reason: lift.reason,
-        ...(cross ? { ...(ofSession ? { of_session: ofSession } : {}), of_thread: hit.thread.threadId } : {}),
-      })
-      notes.push(`hold ${removed!.id} lifted`)
+      notes.push(`hold ${lift.id} lifted`)
     }
   }
 
@@ -180,12 +223,10 @@ export function applyHoldMutations(
         events.push({ action: 'set', id: existing.id, dont: existing.dont, until: existing.until, by: existing.by, ...(existing.key ? { key: existing.key } : {}) })
         notes.push(`hold ${existing.id} updated`)
       } else {
-        const id = nextHoldId(list)
-        const hold: Hold = { id, dont: a.dont, until: a.until, by: a.by, ...(a.key ? { key: a.key } : {}), setAt: at, setBy: info.tmuxName }
-        list.push(hold)
+        const event = addHold(info, list, a, at)
         dirty = true
-        events.push({ action: 'set', id, dont: hold.dont, until: hold.until, by: hold.by, ...(hold.key ? { key: hold.key } : {}) })
-        notes.push(`hold ${id} set`)
+        events.push(event)
+        notes.push(`hold ${event.id} set`)
       }
     }
     if (list.length) ownThread.holds = list
