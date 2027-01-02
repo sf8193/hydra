@@ -6,8 +6,8 @@
 // Hooks (codex-hook.ts) record session state; the rollout JSONL owns turn completion, answers, and token counts.
 
 import { execFileSync } from 'child_process'
-import { engineCommand } from './engine-program.js'
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { engineCommand, paneEnv } from './engine-program.js'
+import { mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { codexSpawnEnv } from '../shared/spawn-env.js'
 import type { SessionInfo, SessionRegistry } from '../sessions/registry.js'
@@ -59,31 +59,59 @@ export function writeCodexHooks(homeDir: string): void {
   renameSync(tmp, path)
 }
 
-const noDaemonOk = new Set<string>()
-/** Verify the codex binary accepts `--no-daemon` before launching (caches successes only so upgrades recover without restart). */
-export function assertCodexNoDaemon(codex: string): void {
-  if (noDaemonOk.has(codex)) return
+const noDaemonOk = new Map<string, string>()
+/**
+ * Return a refusal line when the codex binary resolves locally and lacks `--no-daemon`.
+ * Called from Stage 0 spawn preflight and handoff eligibility (never `GET /api/settings`).
+ * Caches by realpath + inode/mtime/size so upgrades, downgrades, and symlink swaps re-check automatically.
+ */
+export function codexNoDaemonRefusal(): string | undefined {
+  const command = engineCommand('codex')
+  if (!command) return undefined
+  let resolved = Bun.which(command, { PATH: process.env.PATH ?? '' })
+  let panePath: string | undefined
+  if (!resolved) {
+    const pane = paneEnv.path()
+    if (pane) {
+      resolved = Bun.which(command, { PATH: pane })
+      if (resolved) panePath = pane
+    }
+  }
+  if (!resolved) return undefined
+  let versionKey: string
+  let real: string
+  try {
+    real = realpathSync(resolved)
+    const s = statSync(real)
+    versionKey = `${s.ino}:${s.mtimeMs}:${s.size}`
+  } catch { return undefined }
+  if (noDaemonOk.get(real) === versionKey) return undefined
   let help: string
   try {
-    help = execFileSync(codex, ['--help'], { encoding: 'utf8', env: codexSpawnEnv(), timeout: 5_000, killSignal: 'SIGKILL' })
+    help = execFileSync(engineCommand('codex')!, ['--help'], {
+      encoding: 'utf8',
+      env: panePath ? { ...codexSpawnEnv(), PATH: panePath } : codexSpawnEnv(),
+      timeout: 5_000,
+      killSignal: 'SIGKILL',
+    })
   } catch (err) {
-    throw new Error(`codex CLI check (${codex} --help) failed: ${err}`)
+    if ((err as { code?: string }).code === 'ENOENT') return undefined
+    return `codex CLI check (${real} --help) failed: ${err}`
   }
-  if (!/(^|\s)--no-daemon(\s|$)/.test(help)) {
-    throw new Error(`codex binary "${codex}" does not support --no-daemon; upgrade codex CLI`)
+  if (!/^\s+--no-daemon\b/m.test(help)) {
+    return `codex binary "${real}" does not support --no-daemon; upgrade codex CLI`
   }
-  noDaemonOk.add(codex)
+  noDaemonOk.set(real, versionKey)
+  return undefined
 }
 
 function registerCodexConfig(homeDir: string, sessionId: string, tmuxName: string, plan: boolean): void {
   if (process.env.NODE_ENV === 'test') throw new Error('refusing to run a real `codex mcp add` under bun test — give the adapter a fake config registrar')
-  const codex = engineCommand('codex')!
-  assertCodexNoDaemon(codex)
   try {
     execFileSync('bash', ['-c', [
       `mkdir -p ${shq(homeDir)}`,
       `ln -sf ${shq(join(codexRoot(), 'auth.json'))} ${shq(homeDir)}/auth.json`,
-      `{ CODEX_HOME=${shq(homeDir)} ${shq(codex)} mcp remove hydra 2>/dev/null; CODEX_HOME=${shq(homeDir)} ${shq(codex)} mcp add hydra --env DAEMON_SOCK=${shq(SOCK_PATH)} --env HYDRA_SESSION_ID=${shq(sessionId)}${decisionsEnabled() ? ' --env HYDRA_DECISIONS=1' : ''}${plan ? ' --env HYDRA_PLAN=1' : ''} -- bun ${shq(CODEX_MCP_SERVER)}; }`,
+      `{ CODEX_HOME=${shq(homeDir)} ${shq(engineCommand('codex')!)} mcp remove hydra 2>/dev/null; CODEX_HOME=${shq(homeDir)} ${shq(engineCommand('codex')!)} mcp add hydra --env DAEMON_SOCK=${shq(SOCK_PATH)} --env HYDRA_SESSION_ID=${shq(sessionId)}${decisionsEnabled() ? ' --env HYDRA_DECISIONS=1' : ''}${plan ? ' --env HYDRA_PLAN=1' : ''} -- bun ${shq(CODEX_MCP_SERVER)}; }`,
     ].join(' && ')], { stdio: 'pipe', env: codexSpawnEnv(), timeout: 15_000, killSignal: 'SIGKILL' })
   } catch (err) {
     process.stderr.write((err as { code?: string }).code === 'ETIMEDOUT'
@@ -120,20 +148,23 @@ export function codexLaunchArgs(opts: { model?: string; promptRef?: string; thre
   ]
 }
 
+type CodexHistoryLookup = (sessionId: string) => Pick<SessionInfo, 'codexThreadId' | 'codexHomeName' | 'tmuxName'> | undefined
+
 export class CodexEngineAdapter implements EngineAdapter {
   readonly provider = 'codex' as const
   readonly channel = 'engine' as const
   readonly conversationField = 'codexThreadId' as const
   private readonly paster: PanePaster
+  private readonly historyOf: CodexHistoryLookup
   constructor(
     private readonly claude: ClaudeEngine,
     private readonly piggyback: CodexPiggyback,
     private readonly registry: Pick<SessionRegistry, 'get' | 'values'>,
     private readonly installer: typeof codexConfigInstaller = codexConfigInstaller,
-    timing: { pollMs?: number } = {},
-    private readonly historyOf: (threadId: string | undefined, sessionId: string) => Pick<SessionInfo, 'codexThreadId' | 'codexHomeName' | 'tmuxName'> | undefined = () => undefined,
+    opts: { pollMs?: number; historyOf?: CodexHistoryLookup } = {},
   ) {
-    this.paster = new PanePaster('codex', timing)
+    this.paster = new PanePaster('codex', opts)
+    this.historyOf = opts.historyOf ?? (() => undefined)
   }
 
   async start(): Promise<void> {}
@@ -165,12 +196,24 @@ export class CodexEngineAdapter implements EngineAdapter {
     return codexHookState(sessionId)?.threadId
   }
 
+  preflight(): string | undefined {
+    return codexNoDaemonRefusal()
+  }
+
+  /** Single owner of prior threadId/homeName lookup across resumeHome() and launch(). */
+  private resolvePrior(sessionId: string): { threadId?: string; homeName?: string } {
+    const hook = codexHookState(sessionId)
+    const rec = this.registry.get(sessionId) ?? this.historyOf(sessionId)
+    return {
+      threadId: hook?.threadId ?? rec?.codexThreadId,
+      homeName: hook?.homeName ?? rec?.codexHomeName ?? rec?.tmuxName,
+    }
+  }
+
   resumeHome(resume: ResumeContinuation) {
     if (resume.kind !== 'resume-session') return undefined
     const selfId = resume.fromSessionId
-    const prior = codexHookState(selfId)
-    const prevRec = this.registry.get(selfId)
-    const home = prior?.homeName ?? prevRec?.codexHomeName ?? prevRec?.tmuxName
+    const home = this.resolvePrior(selfId).homeName
     if (!home) return undefined
     return {
       key: home,
@@ -202,11 +245,10 @@ export class CodexEngineAdapter implements EngineAdapter {
     let threadId: string | undefined
     let codexHomeName = tmuxName
     if (continuation) {
-      const prior = codexHookState(continuation.fromSessionId)
-      const prev = this.registry.get(continuation.fromSessionId) ?? this.historyOf(input.threadId, continuation.fromSessionId)
-      threadId = prior?.threadId ?? prev?.codexThreadId
+      const prior = this.resolvePrior(continuation.fromSessionId)
+      threadId = prior.threadId
       if (!threadId) throw new Error(`codex session ${continuation.fromSessionId} has no conversation to resume`)
-      codexHomeName = prior?.homeName ?? prev?.codexHomeName ?? prev?.tmuxName ?? tmuxName
+      codexHomeName = prior.homeName ?? tmuxName
       const owner = resumeHomeOwner(this.registry.values(), { homeName: codexHomeName }, input.replacingSessionId, continuation.fromSessionId)
       if (owner) throw new Error(`codex home ${codexHomeName} is owned by ${owner.tmuxName} — cannot resume into it`)
     }

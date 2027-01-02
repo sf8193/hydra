@@ -1,6 +1,7 @@
 import { LOCAL_HOST, type HostName } from '../shared/host-protocol.js'
 import { engineProfile, type EngineName } from '../shared/engines/index.js'
 import { engineProgramRefusal } from '../engines/engine-program.js'
+import { resolveEngine } from '../sessions/engine-instances.js'
 import type { SpawnOpts } from '../sessions/registry.js'
 import { registry } from '../sessions/registry.js'
 import { hosts } from '../infra/host/pool.js'
@@ -84,9 +85,13 @@ export const remoteEngineRefusal = (host: HostName, engine: EngineName | undefin
     ? `${engineProfile(engine).label} runs only on ${LOCAL_HOST}; this session's work is on ${host}`
     : undefined
 
+/** Local binary preflight shared by Stage 0 spawn and handoff eligibility (kept off GET /api/settings). */
+export const localEngineRefusal = (engine: EngineName | undefined, model?: string): string | undefined =>
+  engineProgramRefusal(engine, model) ?? resolveEngine(engine).preflight?.()
+
 /** Single owner of handoff successor eligibility across `handoff` command and `handOff()`. */
 export const successorEligibilityRefusal = (host: HostName, engine: EngineName | undefined, model?: string): string | undefined =>
-  remoteEngineRefusal(host, engine) ?? (host === LOCAL_HOST ? engineProgramRefusal(engine, model) : undefined)
+  remoteEngineRefusal(host, engine) ?? (host === LOCAL_HOST ? localEngineRefusal(engine, model) : undefined)
 
 /** The machine these options leave no choice about, or undefined when placement picks one. */
 export function pinnedHost(opts: SpawnOpts | undefined): HostName | undefined {

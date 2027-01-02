@@ -10,16 +10,17 @@ import type { EngineAdapter, ProviderId } from '../engines/engine-adapter.js'
 // Exported by itself: main is always Claude and talks to it through ClaudeSubject, not the provider-neutral interface.
 export const claudeEngine = new ClaudeEngine(transport)
 
+const codexHistoryOf = (sessionId: string) => {
+  for (const t of threadRegistry.values()) {
+    const hit = t.sessionHistory.findLast(h => h.sessionId === sessionId)
+    if (hit) return hit
+  }
+  return undefined
+}
+
 export const engines: Record<ProviderId, EngineAdapter> = {
   claude: claudeEngine,
-  codex: new CodexEngineAdapter(
-    claudeEngine,
-    codexPiggyback,
-    registry,
-    undefined,
-    undefined,
-    (threadId, sessionId) => threadId ? threadRegistry.get(threadId)?.sessionHistory.findLast(h => h.sessionId === sessionId) : undefined,
-  ),
+  codex: new CodexEngineAdapter(claudeEngine, codexPiggyback, registry, undefined, { historyOf: codexHistoryOf }),
   omp: new OmpEngine(claudeEngine),
   agy: new AgyEngine(claudeEngine),
 }

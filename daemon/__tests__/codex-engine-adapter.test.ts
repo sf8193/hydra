@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { CodexEngineAdapter, assertCodexNoDaemon, writeCodexHooks } from '../../engines/codex-engine-adapter.js'
+import { CodexEngineAdapter, codexNoDaemonRefusal, writeCodexHooks } from '../../engines/codex-engine-adapter.js'
 import * as codexRollout from '../../engines/codex-rollout.js'
 import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { readMark } from '../../engines/codex-mark.js'
@@ -228,15 +228,29 @@ describe('CodexEngineAdapter real paths', () => {
     expect(classifyPersisted({ engine: 'codex', codexThreadId: 'T-1' }, true)).toBe('live')
   })
 
-  test('assertCodexNoDaemon rejects old codex binaries without --no-daemon and accepts current ones', () => {
+  test('codexNoDaemonRefusal rejects old binaries, ignores prose mentions, and invalidates on downgrade', () => {
     const dir = tempDir()
-    const oldBin = join(dir, 'codex-old')
-    const newBin = join(dir, 'codex-new')
-    writeFileSync(oldBin, '#!/bin/sh\necho "usage: codex [options]"\n')
-    writeFileSync(newBin, '#!/bin/sh\necho "      --no-daemon"\n')
-    chmodSync(oldBin, 0o755)
-    chmodSync(newBin, 0o755)
-    expect(() => assertCodexNoDaemon(oldBin)).toThrow('does not support --no-daemon')
-    expect(() => assertCodexNoDaemon(newBin)).not.toThrow()
+    const bin = join(dir, 'codex-fake')
+    const prev = process.env.HYDRA_CODEX_BIN
+    process.env.HYDRA_CODEX_BIN = bin
+    try {
+      writeFileSync(bin, '#!/bin/sh\necho "note: does not support --no-daemon"\n')
+      chmodSync(bin, 0o755)
+      expect(codexNoDaemonRefusal()).toContain('does not support --no-daemon')
+
+      writeFileSync(bin, '#!/bin/sh\necho "      --no-daemon"\n')
+      chmodSync(bin, 0o755)
+      expect(codexNoDaemonRefusal()).toBeUndefined()
+
+      // In-place downgrade at the same path with changed mtime/size must re-check.
+      writeFileSync(bin, '#!/bin/sh\necho "usage: codex"\n')
+      chmodSync(bin, 0o755)
+      const later = new Date(Date.now() + 5_000)
+      utimesSync(bin, later, later)
+      expect(codexNoDaemonRefusal()).toContain('does not support --no-daemon')
+    } finally {
+      if (prev === undefined) delete process.env.HYDRA_CODEX_BIN
+      else process.env.HYDRA_CODEX_BIN = prev
+    }
   })
 })

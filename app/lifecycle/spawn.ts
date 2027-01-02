@@ -17,14 +17,13 @@ import { clearIdleLimit } from '../../sessions/idle-limit.js'
 import { resolveSpawnTarget, modelAliasOf } from '../../shared/constants.js'
 import type { SessionType } from '../../shared/constants.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
-import { engineProgramRefusal } from '../../engines/engine-program.js'
 import { engineProfile } from '../../shared/engines/index.js'
 import { isResumeContinuation, launchContinuationFrom, type EngineAdapter, type ResumeContinuation } from '../../engines/engine-adapter.js'
 import { INBOX_LIMITS } from '../../config/write-confinement.js'
 import type { HostName } from '../../shared/host-protocol.js'
 import { hosts, putFilesToHost } from '../../infra/host/pool.js'
 import { LOCAL_HOST } from '../../shared/host-protocol.js'
-import { hostForSpawn, pinnedHost } from '../placement.js'
+import { hostForSpawn, localEngineRefusal, pinnedHost } from '../placement.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
 import { formatThreadName } from '../../gateways/discord-thread-name.js'
 import { hasWaits } from '../../sessions/tool-surface.js'
@@ -51,7 +50,7 @@ async function discardMadeThread(thread: { hydraMadeThread: boolean; threadId: s
 function localSpawnError(engine: ReturnType<typeof resolveSpawnTarget>['engine'], opts: SpawnOpts | undefined, requireSpawnCwd: boolean): Error | undefined {
   if (requireSpawnCwd && !process.env.SPAWN_CWD) return new Error('SPAWN_CWD env var is required -- set it to the working directory for spawned sessions')
   if (opts?.cwd && !existsSync(opts.cwd)) return new Error(`working directory ${opts.cwd} does not exist`)
-  const missingProgram = engineProgramRefusal(engine, opts?.model)
+  const missingProgram = localEngineRefusal(engine, opts?.model)
   return missingProgram ? new PolicyRefusal(missingProgram) : undefined
 }
 

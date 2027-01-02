@@ -98,7 +98,7 @@ describe('CodexEngineAdapter.launch', () => {
     } finally { fake.restore() }
   })
 
-  test('resumeSession falls back to carried history identity when prior session died before its first hook event', async () => {
+  test('resumeSession and resumeHome share history fallback when prior session died before its first hook event', async () => {
     const fake = withFakeTmux()
     const installer = fakeInstaller()
     const deadSid = 'dead-no-hook'
@@ -107,18 +107,58 @@ describe('CodexEngineAdapter.launch', () => {
       {} as any,
       { values: () => [].values(), get: () => undefined },
       installer,
-      {},
-      (tid, sid) => tid === 'th-no-hook' && sid === deadSid ? { codexThreadId: 'T-carried', codexHomeName: 'carriedhome', tmuxName: 'oldtmux' } : undefined,
+      {
+        historyOf: sid => sid === deadSid ? { codexThreadId: 'T-carried', codexHomeName: 'carriedhome', tmuxName: 'oldtmux' } : undefined,
+      },
     )
     try {
       expect(adapter.recoveryPlan({ tmuxName: 'oldtmux', sessionId: deadSid, codexThreadId: 'T-carried', codexHomeName: 'carriedhome' }).resume)
         .toEqual({ kind: 'at-launch', resumeSession: { fromSessionId: deadSid } })
-      const r = await adapter.launch({ ...baseInput, threadId: 'th-no-hook', continuation: { kind: 'resume-session', fromSessionId: deadSid } })
+      expect(adapter.resumeHome({ kind: 'resume-session', fromSessionId: deadSid })?.key).toBe('carriedhome')
+      const r = await adapter.launch({ ...baseInput, threadId: 'rehomed-thread', continuation: { kind: 'resume-session', fromSessionId: deadSid } })
       const cmd = fake.calls().findLast(c => c.startsWith('new-session'))!
       expect(cmd).toContain(`codex resume 'T-carried' -m 'gpt'`)
       expect(cmd).toContain(`export HYDRA_CODEX_HOME_NAME='carriedhome'`)
       expect(r.identity).toEqual({ codexThreadId: 'T-carried', codexHomeName: 'carriedhome' })
+
+      // Owner conflict on the history-fallback home is still rejected.
+      const ownerRec = { sessionId: 'other-owner', engine: 'codex', tmuxName: 'carriedhome' } as SessionInfo
+      const busyAdapter = new CodexEngineAdapter(
+        {} as any,
+        {} as any,
+        { values: () => [ownerRec].values(), get: () => undefined },
+        installer,
+        {
+          historyOf: sid => sid === deadSid ? { codexThreadId: 'T-carried', codexHomeName: 'carriedhome', tmuxName: 'oldtmux' } : undefined,
+        },
+      )
+      await expect(busyAdapter.launch({ ...baseInput, threadId: 'rehomed-thread', continuation: { kind: 'resume-session', fromSessionId: deadSid } }))
+        .rejects.toThrow('codex home carriedhome is owned by carriedhome')
     } finally { fake.restore() }
+  })
+
+  test('resolvePrior prefers hook state over registry and falls back to prev.tmuxName when codexHomeName is unset', async () => {
+    const fake = withFakeTmux()
+    const installer = fakeInstaller()
+    const sid = 'prior-precedence'
+    mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
+    writeFileSync(codexStateFile(sid), JSON.stringify({ threadId: 'T-hook', homeName: 'hookhome', transcriptPath: '/tmp/x.jsonl', live: 'idle' }))
+    const prevRec = { sessionId: sid, engine: 'codex', tmuxName: 'rectmux', codexThreadId: 'T-rec', codexHomeName: 'rechome', deadAt: 1 } as SessionInfo
+    const adapter = new CodexEngineAdapter({} as any, {} as any, { values: () => [prevRec].values(), get: id => id === sid ? prevRec : undefined }, installer)
+    try {
+      const r = await adapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: sid } })
+      expect(r.identity).toEqual({ codexThreadId: 'T-hook', codexHomeName: 'hookhome' })
+
+      rmSync(codexStateFile(sid), { force: true })
+      const noHomeRec = { sessionId: sid, engine: 'codex', tmuxName: 'rectmux', codexThreadId: 'T-rec', deadAt: 1 } as SessionInfo
+      const fallback = new CodexEngineAdapter({} as any, {} as any, { values: () => [noHomeRec].values(), get: id => id === sid ? noHomeRec : undefined }, installer)
+      expect(fallback.resumeHome({ kind: 'resume-session', fromSessionId: sid })?.key).toBe('rectmux')
+      const r2 = await fallback.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: sid } })
+      expect(r2.identity).toEqual({ codexThreadId: 'T-rec', codexHomeName: 'rectmux' })
+    } finally {
+      rmSync(codexStateFile(sid), { force: true })
+      fake.restore()
+    }
   })
 })
 

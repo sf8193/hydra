@@ -365,6 +365,8 @@ export interface EngineAdapter {
   conversationNow?(info: Pick<SessionInfo, 'tmuxName' | 'host'>): string | undefined
   /** The conversation id persisted in this engine's own per-session state (running or ended), keyed by `sessionId`. */
   conversationOfSession?(sessionId: string): string | undefined
+  /** Local CLI compatibility check run at Stage 0 spawn preflight and handoff eligibility (never GET /api/settings). Returns a refusal line or undefined. */
+  preflight?(): string | undefined
   /** Shared home-directory ownership for a resume continuation (e.g., Codex's CODEX_HOME). */
   resumeHome?(resume: ResumeContinuation): {
     readonly key: string
