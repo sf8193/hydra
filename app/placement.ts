@@ -85,17 +85,26 @@ export const remoteEngineRefusal = (host: HostName, engine: EngineName | undefin
     ? `${engineProfile(engine).label} runs only on ${LOCAL_HOST}; this session's work is on ${host}`
     : undefined
 
+export type EngineRefusal = { readonly refusal: string; readonly transient?: true }
+
 /** Local engine eligibility for spawn and handoff (installed binary + CLI compatibility); Web Settings uses engineProgramRefusal for subprocess-free presence checks. */
-export const localEngineRefusal = (engine: EngineName | undefined, model?: string): { readonly refusal: string; readonly transient?: true } | undefined => {
+export const localEngineRefusal = (engine: EngineName | undefined, model?: string): EngineRefusal | undefined => {
   const program = resolveEngineProgram(engine, model)
   if (!program) return undefined
   if ('refusal' in program) return { refusal: program.refusal }
   return resolveEngine(engine).preflight?.(program)
 }
 
+/** Single owner of `(host, engine, model)` eligibility (remote refusal, or local binary + CLI compatibility on `local`). */
+export const hostEngineRefusal = (host: HostName, engine: EngineName | undefined, model?: string): EngineRefusal | undefined => {
+  const remote = remoteEngineRefusal(host, engine)
+  if (remote) return { refusal: remote }
+  return host === LOCAL_HOST ? localEngineRefusal(engine, model) : undefined
+}
+
 /** Single owner of handoff successor eligibility across `handoff` command and `handOff()`. */
 export const successorEligibilityRefusal = (host: HostName, engine: EngineName | undefined, model?: string): string | undefined =>
-  remoteEngineRefusal(host, engine) ?? (host === LOCAL_HOST ? localEngineRefusal(engine, model)?.refusal : undefined)
+  hostEngineRefusal(host, engine, model)?.refusal
 
 /** The machine these options leave no choice about, or undefined when placement picks one. */
 export function pinnedHost(opts: SpawnOpts | undefined): HostName | undefined {

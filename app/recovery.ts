@@ -21,8 +21,9 @@ import { notifyOperator } from '../sessions/access.js'
 import { deadSessionLabel, recoveryEntry, recoveryModel } from '../infra/recovery-selection.js'
 import { recoveryEngine } from '../engines/history.js'
 import { engineOfModel, parseIdleTtl } from '../shared/constants.js'
+import { hostEngineRefusal } from './placement.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
-import type { ProviderId } from '../engines/engine-adapter.js'
+import { UnconfirmedStopError, type ProviderId } from '../engines/engine-adapter.js'
 import { activeBackoff, clearBackoff, recordFailure, type Backoff } from '../infra/recovery-backoff.js'
 import { conversationOf, isOwnSessionOf, sessionSpecialist, currentKickoff, declaredEngineOf, declaredInToml, getSpecialist, kickoffHash, readKickoff, setSpecialistThread, specialistForThread, targetKeyForThread, withTargetLock, withThreadLock, type Specialist } from '../sessions/specialists.js'
 import { formatAutoRecoverySummary, formatRecoveryGap, leftIdleNote, markListed, seedHeard, splitIdle, type LeftIdle, type RecoverResult } from './recover-idle.js'
@@ -107,7 +108,7 @@ export type ReviveOutcome =
    *  `worktree`: refused for its worktree before anything was torn down or started, and `reason` says why, for the operator;
    *  `heldIn`: refused before anything started, because a running session in that thread holds the name this revive claims;
    *  `contested`: refused before anything started, because the session is one specialist's and the thread is now another's; `tornDown`: the orphan was ended before it failed. */
-  | { ok: false; reason: string; lastTmuxName: string; busy?: true; backoff?: Backoff; worktree?: WorktreeRefusal; refused?: true; heldIn?: string; contested?: true; tornDown?: true }
+  | { ok: false; reason: string; lastTmuxName: string; busy?: true; backoff?: Backoff; worktree?: WorktreeRefusal; refused?: true; stopUncertain?: true; heldIn?: string; contested?: true; tornDown?: true } // refused: deterministic refusal, skip backoff
 
 /**
  * Put a session back in a thread whose session is gone: resume its conversation, else fork it, else
@@ -164,15 +165,20 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // Nothing of the conversation's folder is left to resume or fork in: only a fresh start (in req.cwd) runs.
   const freshOnly = place.kind === 'fresh'
 
-  if (req.orphan) {
+  const engine = req.engine ?? recoveryEngine(entry, dead, req.declaredEngine)
+  if (req.orphan) { // check eligibility before tearing down a live orphan so a bad host/CLI leaves it intact
+    const preflight = hostEngineRefusal(hosts.nameOf(req.orphan.info), engine, req.model)
+    if (preflight) {
+      const backoff = req.backoffKey && preflight.transient ? recordFailure(req.backoffKey, preflight.refusal) : undefined
+      return { ok: false, lastTmuxName, reason: `start failed: ${preflight.refusal}`, ...(preflight.transient ? {} : { refused: true as const }), ...(backoff && { backoff }) }
+    }
     const notNow = await req.beforeTearDown?.()
     if (notNow) return { ok: false, lastTmuxName, reason: notNow }
     process.stderr.write(`daemon: revive: tearing down orphaned ${req.orphan.info.tmuxName} first\n`)
     await killSession(req.orphan.info, req.orphan.reason, { ended: req.orphan.ended ?? 'died from crash', skipWorktreeDestroy: true, keepWatches: true, ...(req.silent && { silent: true }) })
     markDead(req.orphan.info, req.orphan.ended ?? 'died from crash')
   }
-
-  const engine = req.engine ?? recoveryEngine(entry, dead, req.declaredEngine)
+  // Read label/claudeSessionId/carried AFTER killSession: ClaudeEngine.stop discovers claudeSessionId lazily on teardown.
   const label = deadSessionLabel(entry, dead)
   const claudeSessionId = entry?.claudeSessionId ?? dead?.claudeSessionId
   // The `respawn` command is a fresh start: it carries no restrictions, parent or launch dir from the dead session.
@@ -231,6 +237,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   let busy = false
   let lastError: string | undefined
   let lastRefused = false   // the last tier failed with a refusal hydra.toml caused (a policy that cannot be read or satisfied), not a fault
+  let stopUncertain = false // a resumed pane could not be confirmed stopped; callers must warn instead of masking it
   let revived: Extract<ReviveOutcome, { ok: true }> | undefined
   try {
     revived = req.newThreadIn ? await respawnInNewThread(req.newThreadIn) : await restoreIfNotStarted(dead, cascade, 'revive')
@@ -251,7 +258,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // Total failure: `restoreIfNotStarted` put the dead record back (its PR watches deliver to the thread, and stayed).
   // A refusal hydra.toml caused is not a failure to back off from: once the operator fixes the config, the next revive must run.
   const backoff = req.backoffKey && !lastRefused ? recordFailure(req.backoffKey, lastError ?? 'all recovery methods failed') : undefined
-  return { ok: false, lastTmuxName, reason: lastError ? `start failed: ${lastError}` : 'all recovery methods failed', ...(lastRefused ? { refused: true as const } : {}), ...(backoff && { backoff }), ...(req.orphan && { tornDown: true as const }) }
+  return { ok: false, lastTmuxName, reason: lastError ? `start failed: ${lastError}` : 'all recovery methods failed', ...(lastRefused ? { refused: true as const } : {}), ...(stopUncertain ? { stopUncertain: true as const } : {}), ...(backoff && { backoff }), ...(req.orphan && { tornDown: true as const }) }
 
   function ok(result: Resumed, method: ReviveMethod): Extract<ReviveOutcome, { ok: true }> {
     return { ok: true, result, method, lastTmuxName }
@@ -299,11 +306,9 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
           })
         } catch (err) {
           process.stderr.write(`daemon: ${what} failed: ${err}\n`)
-          lastError = errorText(err); lastRefused = err instanceof PolicyRefusal
-        } finally {
-          for (const k of locks) activeResumeLocks.delete(k)
-          if (reservedHome) registry.reservedNames.delete(homeKey!)
-        }
+          lastError = errorText(err); lastRefused = err instanceof PolicyRefusal; stopUncertain = err instanceof UnconfirmedStopError
+        } finally { for (const k of locks) activeResumeLocks.delete(k); if (reservedHome) registry.reservedNames.delete(homeKey!) }
+        if (stopUncertain) return undefined // pane may still be running: do not fall through to tier 3 respawn
       }
       if (result) return ok(result, 'resumed')
       process.stderr.write(`daemon: resume tier 1 (--resume) failed for ${lastTmuxName}, trying fork-from-dead\n`)

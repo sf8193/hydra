@@ -14,6 +14,11 @@ import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
 import type { HostName, LaunchSignInVia, SessionLiveness } from '../shared/host-protocol.js'
 import type { EngineName } from '../shared/engines/index.js'
 import { metered } from '../shared/loop-watch.js'
+/** Thrown when a failed launch/resume could not confirm its pane stopped; halts recovery cascades so tier 3 cannot spawn a duplicate. */
+export class UnconfirmedStopError extends Error {
+  constructor(message: string) { super(message); this.name = 'UnconfirmedStopError' }
+}
+
 /**
  * The last turn ended on the engine's auth failure (its login expired). `didWork`: a tool ran in that turn before it
  * failed, so running its prompt again could repeat work. `messageId`: the channel message the turn answered, when it

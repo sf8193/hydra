@@ -355,7 +355,7 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
     await safeSend(msg.channelId, `⏳ A resume of this session is already in progress.`, { replyTo: msg.id })
     return 'a resume of it is already in progress'
   } else {
-    const why = outcome.worktree || outcome.refused ? outcome.reason : 'all recovery methods failed'
+    const why = outcome.worktree || outcome.refused || outcome.stopUncertain || (orphan && !outcome.tornDown) ? outcome.reason : 'all recovery methods failed'
     await reportError(msg.channelId, msg.id, 'resume', why)
     return why
   }
@@ -437,7 +437,7 @@ async function respawnThread(msg: InboundMessage, topic?: string, templateName?:
     }
     debouncedRefreshListDisplay()
   } else {
-    await reportError(msg.channelId, msg.id, 'respawn', !outcome.ok && (outcome.worktree || outcome.refused) ? outcome.reason : 'failed to spawn session')
+    await reportError(msg.channelId, msg.id, 'respawn', !outcome.ok && (outcome.worktree || outcome.refused || outcome.stopUncertain || (orphan && !outcome.tornDown)) ? outcome.reason : 'failed to spawn session')
   }
 }
 

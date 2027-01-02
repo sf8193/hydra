@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, ut
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { CodexEngineAdapter, codexNoDaemonRefusal, writeCodexHooks } from '../../engines/codex-engine-adapter.js'
+import { UnconfirmedStopError } from '../../engines/engine-adapter.js'
 import { resolveEngineProgram } from '../../engines/engine-program.js'
 import { doSpawnSession } from '../../app/lifecycle/spawn.js'
 import { PolicyRefusal } from '../../shared/launch-policy.js'
@@ -230,6 +231,63 @@ describe('CodexEngineAdapter real paths', () => {
   test('classifyPersisted uses tmux liveness for codex just like every other engine', () => {
     expect(classifyPersisted({ engine: 'codex', codexThreadId: 'T-1' }, false)).toBe('dead')
     expect(classifyPersisted({ engine: 'codex', codexThreadId: 'T-1' }, true)).toBe('live')
+  })
+
+  test('waitForResumeHook throws UnconfirmedStopError and logs on unconfirmed stop, and stays quiet on stopped', async () => {
+    const fake = withFakeTmux()
+    const sid = 'cx-wait-stop-1'
+    const priorSid = 'cx-wait-prior-1'
+    seedState(priorSid)
+    const dir = tempDir()
+    const pb = new CodexPiggyback(join(dir, 'pb.json'))
+    const adapter = new CodexEngineAdapter(
+      { liveness: () => 'alive', stop: async () => ({ status: 'stopped' }), peek: async () => '', surface: () => null, sendKeys: async () => ({ queued: false }), interrupt: async () => {} } as any,
+      pb, registry, { install: () => {} }, { pollMs: 1, resumeStartMs: 5 },
+    )
+    const hostStop = spyOn(hosts.local, 'stop').mockResolvedValue('still running')
+    const warns: string[] = []
+    const stderrSpy = spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => { warns.push(String(chunk)); return true }) as any)
+    try {
+      fake.alive('cx-t')
+      await expect(adapter.launch({
+        sessionId: sid, tmuxName: 'cx-t', host: LOCAL_HOST, cwd: dir, originalCwd: dir, model: 'gpt-5.6-luna', prompt: 'hi',
+        continuation: { kind: 'resume-session', fromSessionId: priorSid },
+      })).rejects.toThrow(UnconfirmedStopError)
+      expect(hostStop).toHaveBeenCalledWith('cx-t')
+      expect(warns.some(w => w.includes('still running'))).toBe(true)
+
+      // 'stopped' throws plain Error and adds no stderr warning.
+      warns.length = 0
+      hostStop.mockResolvedValue('stopped')
+      const stoppedErr = await adapter.launch({
+        sessionId: sid, tmuxName: 'cx-t', host: LOCAL_HOST, cwd: dir, originalCwd: dir, model: 'gpt-5.6-luna', prompt: 'hi',
+        continuation: { kind: 'resume-session', fromSessionId: priorSid },
+      }).catch(e => e)
+      expect(stoppedErr).toBeInstanceOf(Error)
+      expect(stoppedErr).not.toBeInstanceOf(UnconfirmedStopError)
+      expect(warns).toHaveLength(0)
+
+      // Wrong-thread branch throws UnconfirmedStopError and logs rejected stop().
+      hostStop.mockRejectedValue(new Error('tmux boom'))
+      const wrongAdapter = new CodexEngineAdapter(
+        { liveness: () => 'alive', stop: async () => ({ status: 'stopped' }), peek: async () => '', surface: () => null, sendKeys: async () => ({ queued: false }), interrupt: async () => {} } as any,
+        pb, registry, {
+          install: (_h, s) => {
+            setTimeout(() => writeFileSync(codexStateFile(s), JSON.stringify({ threadId: 'other-th', homeName: 'cx-t', transcriptPath: '/tmp/none.jsonl', live: 'idle' })), 5)
+          },
+        }, { pollMs: 1, resumeStartMs: 200 },
+      )
+      await expect(wrongAdapter.launch({
+        sessionId: sid, tmuxName: 'cx-t', host: LOCAL_HOST, cwd: dir, originalCwd: dir, model: 'gpt-5.6-luna', prompt: 'hi',
+        continuation: { kind: 'resume-session', fromSessionId: priorSid },
+      })).rejects.toThrow(UnconfirmedStopError)
+      expect(warns.some(w => w.includes('tmux boom'))).toBe(true)
+    } finally {
+      rmSync(codexStateFile(sid), { force: true })
+      stderrSpy.mockRestore()
+      hostStop.mockRestore()
+      fake.restore()
+    }
   })
 
   test('codexNoDaemonRefusal distinguishes deterministic missing-flag vs transient exit errors, handles short flags/stderr/TTL, and doSpawnSession refuses old binaries', async () => {
