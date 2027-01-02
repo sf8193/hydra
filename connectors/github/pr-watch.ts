@@ -641,7 +641,7 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
     const prData = await fetchPr(parsed)
     const ended = endedAs(prData)
     if (ended) return { started: false, text: `not watching ${prUrl} — it is ${ended}` }
-    if (prData) forgetPrClosed(prUrl)
+    if (prData) forgetPrClosed(prUrl, entry.createdAt)
     const wantsChecks = wantsFeedback || !!opts.notifyGreen || (wakeList?.includes('green') ?? false)
     const [ids, checkResult] = await Promise.all([
       wantsFeedback ? fetchSeedIds(parsed) : Promise.resolve(null),

@@ -37,8 +37,8 @@ export type WatchEntry = {
   greenWokenSha?: string
   // Last seen merge-conflict state (GitHub mergeable === false). Alert only on the flip to true.
   lastConflict?: boolean
-  // Started by a link in a reply (autoWatch), or by asking for its merge (isCloseOnlyAuto), not asked for: the first session to name a PR is not always the one
-  // working on it, so an explicit feedback watch from another target takes this watch over.
+  // Started by a link in a reply (autoWatch), not asked for: the first session to name a PR is not always the one
+  // working on it, so an explicit feedback watch from another target takes this watch over (never one made by asking for the merge: isCloseOnlyAuto).
   auto?: true
 }
 

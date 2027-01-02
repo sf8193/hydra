@@ -2,7 +2,8 @@ import { noteDeletedPost } from '../sessions/deleted-posts.js'
 import { gateway, PERMISSION_REPLY_RE } from '../infra/config.js'
 import { keepCommand } from './protocol/run-posts.js'
 import { attachmentStore, tellsSaveFailure } from './attachment-target.js'
-import { reserveUserIngress, tookMessage } from './user-ingress.js'
+import { answerOnceTaken } from './item-closers.js'
+import { reserveUserIngress } from './user-ingress.js'
 import { extractContextLinks, warmContextLink, MAX_CONTEXT_LINKS } from './context-links.js'
 import { refreshDashboard } from './dashboard.js'
 import { clearReplied } from '../infra/home-status.js'
@@ -204,7 +205,7 @@ function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId
       deferUntilTurnComplete: true, meta,
     }) })
     notePendingReply(transport.current(targetSessionId), meta)   // relaunched for the tools since it was picked: the new launch owes it
-  }, { before }).then(() => tookMessage(sent, targetSessionId, msg))
+  }, { before }).then(() => answerOnceTaken(sent, targetSessionId, msg))
 }
 
 // ---------------------------------------------------------------------------

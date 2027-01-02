@@ -154,9 +154,9 @@ export function stampMergeSha(askId: string, expectedRev: number, sha: string, o
   return true
 }
 
-/** The PR ended on GitHub: closes every open ask to merge it, in any thread or guest. `sessionId`: the guest whose own item it is. */
+/** The PR ended on GitHub: closes every open ask to merge it, in any thread or guest; one made after a close was seen may be for the PR opened again. `sessionId`: the guest whose own item it is. */
 export const closeItemsByPr = (canonicalUrl: string, how: 'merged' | 'pr_closed', at: number): Array<{ item: ClosedItem; threadId: string; sessionId?: string }> =>
-  allStores().flatMap(store => closeIn(store, i => { const ask = askOf(i); return ask?.ask === 'merge' && ask.prUrl === canonicalUrl }, how, at)
+  allStores().flatMap(store => closeIn(store, i => { const ask = askOf(i); return ask?.ask === 'merge' && ask.prUrl === canonicalUrl && (how === 'merged' || ask.askedAt <= at) }, how, at)
     .map(item => ({ item, ...placeOf(store) })))
 
 /** The operator wrote to this session at `at`: answers the questions it had asked by then. */

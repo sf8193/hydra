@@ -124,9 +124,13 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
       await told
       // Not told in the chat, hydra tells it, unless what closed the ask has.
       await notifyPrEndedOnce({ ...end, title: pr.facts.title })
-      return prEndedTold(end) ? undefined : `Merged, but the session was not told: ${failed}`
+      if (prEndedTold(end)) return undefined
+      process.stderr.write(`daemon: web: ${end.prUrl} merged, but ${end.to} was not told: ${failed}\n`)   // the tap may have been answered by now
+      return `Merged, but the session was not told: ${failed}`
     })()
-    return await Promise.race([settled, Bun.sleep(TOLD_WAIT_MS).then(() => undefined)])
+    const { promise: late, resolve } = Promise.withResolvers<undefined>()
+    const timer = setTimeout(resolve, TOLD_WAIT_MS, undefined)
+    return await Promise.race([settled, late]).finally(() => clearTimeout(timer))
   } catch (err) {
     return `Couldn't confirm the merge: ${why(err)}`
   }

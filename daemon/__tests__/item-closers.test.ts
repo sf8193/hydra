@@ -5,6 +5,7 @@ import { markOperatorDismissed, markOperatorWrote, operatorReplied } from '../..
 import { actRequest } from '../../app/web-act.js'
 import { mergeAct, prState, type MergeDeps } from '../../app/web-merge.js'
 import { isMergedPr, listRecentMergedPrs, recordMergedPr, _resetMergedPrsForTesting } from '../../connectors/github/merged-prs.js'
+import { tellPrEndedOnce } from '../../connectors/github/pr-end.js'
 import { autoWatch, ensureMergeCloseWatch, listWatches, prWatchDeps, unwatchPr, watchPr, _loadForTesting, _pollAllForTesting, _setPortsForTesting } from '../../connectors/github/pr-watch.js'
 import { emit, on, type EventMap } from '../../infra/event-bus.js'
 import { clearIdempotency, listIdempotencyEntries } from '../../infra/idempotency.js'
@@ -437,13 +438,39 @@ test('a notice that did not land is tried again at the next poll, though its ses
   expect([told, listWatches()]).toEqual([['t-kid'], []])
 })
 
+// Guards: an answer from GitHub that comes late undoing what was seen since: a close told twice, or an ask made after the PR reopened closed.
+test('a late answer about a PR undoes nothing newer', async () => {
+  const s = session('kid')
+  say(s, merge)
+  setSystemTime(NOW + 10)
+  emit('pr:observed', { prUrl: PR, state: 'CLOSED', at: NOW + 10 })
+  await settle()
+  emit('pr:observed', { prUrl: PR, state: 'OPEN', at: NOW + 5 })
+  expect(await notifyPrEndedOnce({ prUrl: PR, how: 'closed', to: 't-kid' })).toBe(false)
+  setSystemTime(NOW + 20)
+  say(s, merge)
+  emit('pr:observed', { prUrl: PR, state: 'CLOSED', at: NOW + 15 })
+  expect(lives(s)).toEqual(['open'])
+})
+
+// Guards: a close still being told when the PR opens again recorded afterwards, which silences the next close.
+test('a PR reopened while its close is being told has its next close told too', async () => {
+  session('kid')
+  let land!: () => void
+  const end = { prUrl: PR, how: 'closed', to: 't-kid' } as const
+  const first = tellPrEndedOnce(end, () => new Promise(r => { land = () => r(true) }))
+  emit('pr:observed', { prUrl: PR, state: 'OPEN', at: NOW + 1 })
+  land()
+  expect([await first, await notifyPrEndedOnce(end)]).toEqual([true, true])
+})
+
 // Guards: a tap on Merge, and every read of that PR's state, held for minutes behind another message's download.
 test('a tap on Merge answers though the session has not taken the message yet, and the telling goes on', async () => {
   const s = session('kid')
   say(s, merge)
   let take!: (took: boolean) => void
-  const sleep = spyOn(Bun, 'sleep').mockImplementation(async () => {})
-  try { expect(await tap({ askId: ask(s).askId }, webDeps({ say: () => new Promise(r => { take = r }) }))).toBeUndefined() } finally { sleep.mockRestore() }
+  const wait = spyOn(globalThis, 'setTimeout').mockImplementation(((done: () => void) => { queueMicrotask(done) }) as never)
+  try { expect(await tap({ askId: ask(s).askId }, webDeps({ say: () => new Promise(r => { take = r }) }))).toBeUndefined() } finally { wait.mockRestore() }
   expect((await prState(PR, webDeps().gql))[0]).toMatchObject({ state: 'MERGED' })
   expect(told).toEqual([])
   take(false)

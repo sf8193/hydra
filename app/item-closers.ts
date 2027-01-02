@@ -5,7 +5,12 @@ import { githubGql, readPr } from '../connectors/github/pr-merge.js'
 import { isMergedPr, recordMergedPr } from '../connectors/github/merged-prs.js'
 import { forgetPrClosed, tellPrEndedOnce, type PrEnd } from '../connectors/github/pr-end.js'
 import { ensureMergeCloseWatch } from '../connectors/github/pr-watch.js'
+import type { DeliveryResult } from '../engines/engine-adapter.js'
+import type { InboundMessage } from '../gateways/gateway.js'
 import { emit, on, type EventMap } from '../infra/event-bus.js'
+import { operatorReplied } from '../infra/home-status.js'
+import { fromOperator } from '../sessions/access.js'
+import { transport } from '../sessions/bridge-transport.js'
 import { closeAnswerItems, closeItemsByPr, openMergeAsks, setMergedPrLookup, stampMergeSha } from '../sessions/items.js'
 import { registry } from '../sessions/registry.js'
 import { nowMs } from '../shared/clock.js'
@@ -48,7 +53,7 @@ function onMergeAsked({ threadId, sessionId, asks }: EventMap['items:merge-asked
   const asker = sessionId ? undefined : registry.getByThread(threadId)
   for (const { askId, rev, prUrl } of asks) {
     const read = `${askId} ${rev}`
-    forgetPrClosed(prUrl)   // asked for while closed, it is told so again
+    forgetPrClosed(prUrl, nowMs())   // asked for while closed, it is told so again
     if (asker) ensureMergeCloseWatch(prUrl, asker, threadId)
     reading.add(read)
     ports.readHead(prUrl).then(({ sha, state, title, at }) => {
@@ -63,7 +68,7 @@ async function onPrObserved({ prUrl: seen, state, sha, title, at }: EventMap['pr
   const prUrl = canonicalPr(seen)?.prUrl
   if (!prUrl) return
   if (state === 'OPEN') {
-    forgetPrClosed(prUrl)
+    forgetPrClosed(prUrl, at)
     // An ask whose own read failed covers the first head a poll sees: a push in between is missed, every later one shows.
     if (sha) for (const ask of openMergeAsks()) if (ask.prUrl === prUrl) stampMergeSha(ask.askId, ask.rev, sha, reading.has(`${ask.askId} ${ask.rev}`), at)
     return
@@ -72,6 +77,17 @@ async function onPrObserved({ prUrl: seen, state, sha, title, at }: EventMap['pr
   if (state === 'MERGED') for (const threadId of closed.length ? closed.map(c => c.threadId) : [undefined]) recordMergedPr({ prUrl, title, threadId, at })
   const askers = new Set(closed.map(c => c.sessionId ?? c.threadId))
   await Promise.all([...askers].map(to => notifyPrEndedOnce({ prUrl, how: state === 'MERGED' ? 'merged' : 'closed', to, title })))
+}
+
+/**
+ * Whether the session took the message; `sent` is absent for one typed into its pane or held for its next idle. Taken in the session's own
+ * thread, the operator's words answer the questions it had asked when they were sent; what a tap says, and words it only overheard, answer none.
+ */
+export async function answerOnceTaken(sent: Promise<DeliveryResult> | undefined, sessionId: string, msg: InboundMessage): Promise<boolean> {
+  if (sent && (await sent).status !== 'accepted') return false
+  const info = registry.get(transport.current(sessionId))
+  if (info?.threadId === registry.resolveThreadId(msg) && fromOperator(msg) && !msg.tapped) operatorReplied(info, msg.createdAt.getTime(), msg.id)
+  return true
 }
 
 let offs: Array<() => void> = []
@@ -88,6 +104,7 @@ export function bindItemClosers(wired: CloserPorts = live): void {
 export function _unbindItemClosersForTesting(): void {
   for (const off of offs) off()
   offs = []
+  reading.clear()
   ports = live
   setMergedPrLookup(() => false)
 }

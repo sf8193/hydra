@@ -4,13 +4,6 @@
  * transcription) on message A cannot let a later message B overtake it.
  */
 
-import type { DeliveryResult } from '../engines/engine-adapter.js'
-import type { InboundMessage } from '../gateways/gateway.js'
-import { operatorReplied } from '../infra/home-status.js'
-import { fromOperator } from '../sessions/access.js'
-import { transport } from '../sessions/bridge-transport.js'
-import { registry } from '../sessions/registry.js'
-
 const tails = new Map<string, Promise<void>>()
 
 // ponytail: a hung predecessor only delays the next message this long, then
@@ -59,15 +52,4 @@ export function reserveUserIngress(
   tails.set(sessionId, tail)
   void tail.finally(() => { if (tails.get(sessionId) === tail) tails.delete(sessionId) })
   return run
-}
-
-/**
- * Whether the session took the message; `sent` is absent for one typed into its pane or held for its next idle. Taken in the session's own
- * thread, the operator's words answer the questions it had asked when they were sent; what a tap says, and words it only overheard, answer none.
- */
-export async function tookMessage(sent: Promise<DeliveryResult> | undefined, sessionId: string, msg: InboundMessage): Promise<boolean> {
-  if (sent && (await sent).status !== 'accepted') return false
-  const info = registry.get(transport.current(sessionId))
-  if (info?.threadId === registry.resolveThreadId(msg) && fromOperator(msg) && !msg.tapped) operatorReplied(info, msg.createdAt.getTime(), msg.id)
-  return true
 }
