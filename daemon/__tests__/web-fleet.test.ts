@@ -11,6 +11,7 @@ import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { progressDayFile, type ProgressEntry } from '../../shared/progress-log.js'
 import { _resetMergedPrsForTesting, listRecentMergedPrs, recordMergedPr } from '../../connectors/github/merged-prs.js'
+import { unwatchPr, _setWatchForTesting } from '../../connectors/github/pr-watch.js'
 import { setSpecialist, removeSpecialist } from '../../sessions/specialists.js'
 import { DAY_MS, KEEP_DAYS_DEFAULT } from '../../shared/day-files.js'
 import { arrived, lanesOf, LEFT_MS } from '../../shared/web-fleet.js'
@@ -363,4 +364,12 @@ test('the limits drawn include what an engine reads of its own', () => {
   _setUsageAlertsIO({ send: () => {}, log: () => {}, now: () => 1, relativeTime: () => undefined, load: () => ({}), save: () => {} })
   reportUsage({ kind: 'five_hour', percentUsed: 40, source: 'claude' })
   try { expect(fleetNow().limits).toEqual([{ label: 'Claude, 5-hour', left: 60, at: 1 }, line]) } finally { Object.assign(agy, { limits: real }); _resetUsageAlertsIO() }
+})
+
+// Guards: a close-only watch, which never learns the checks, hiding in the fleet what another watch of the PR knows.
+test('a PR watched twice is one in the fleet, with the checks one of its watches knows', () => {
+  const url = 'https://github.com/o/fleet/pull/7'
+  const watch = (to: string, prUrl: string, lastCheckStatus: string) => _setWatchForTesting({ prUrl, owner: 'o', repo: 'fleet', prNumber: 7, to, threadId: to, lastCheckStatus } as never)
+  watch('t-pm', `${url}/files`, 'failure'); watch('t-kid', url, 'unknown')
+  try { expect(fleetNow().prs.filter(p => p.repo === 'fleet').map(p => p.check)).toEqual(['failure']) } finally { unwatchPr(url) }
 })

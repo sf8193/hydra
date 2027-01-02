@@ -77,6 +77,9 @@ test('prMentions links only PRs the session owns, in every way progress names th
 test('prMentions: a PR known twice (watched and a deliverable) still links', () => {
   const url = 'https://github.com/o/r/pull/12'
   expect(linkPrs('#12', [url, `${url}/files`])).toBe(`<${url}|#12>`)
+  // A watch a merge ask made has the address in lower case, the deliverable as it was written.
+  const cased = 'https://github.com/Org/MyRepo/pull/12'
+  for (const text of ['MyRepo#12', 'myrepo#12']) expect(linkPrs(text, [cased.toLowerCase(), cased])).toBe(`<${cased}|${text}>`)
 })
 
 // set_progress: the same progress as a reply's, for a quiet stretch, with nothing posted.

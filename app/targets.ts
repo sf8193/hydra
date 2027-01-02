@@ -28,7 +28,7 @@ import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
 import { WITHDRAWN, deliverFailureExit, deliverFailureFlags, deliverFailureWord, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure } from '../shared/exit-codes.js'
 export { deliverFailureExit, deliverFailureFlags, deliverFailureWord, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure }
-import { markOperatorWrote } from '../infra/home-status.js'
+import { markOperatorWrote, operatorReplied } from '../infra/home-status.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { sessionNameForms } from '../shared/session-name.js'
 
@@ -57,8 +57,9 @@ export type DeliverOutcome =
  *  that can withdraw (a PR watch ended by a kill, a wait cancelled), asked under the thread's lock just before a revive or a specialist's
  *  fill, and again just before the message lands; false is exit 3. `whenConnected`: a landing is only on a session that is connected, never in
  *  the queue of one that is starting, unreachable or not yet at its first idle, which may never read it: that is exit 5, for a sender that keeps the message and tries again.
- *  `fromOperator`: the operator wrote a message (not a reaction) in it, which the Slack connector knows from its senders; landed, it answers what waits on them. */
-export type DeliverOpts = { initiator: string; sender?: string; idempotencyKey?: string; idempotencyTtlMs?: number; queue?: boolean; source?: string; lowPriority?: boolean; wanted?: () => boolean; whenConnected?: boolean; fromOperator?: boolean }
+ *  `fromOperator`: the operator wrote a message (not a reaction) in it, which the Slack connector knows from its senders; landed, it answers what waits on them.
+ *  `toldAt`: when they last sent one that was to this session, ms; the questions it had asked by then are answered. */
+export type DeliverOpts = { initiator: string; sender?: string; idempotencyKey?: string; idempotencyTtlMs?: number; queue?: boolean; source?: string; lowPriority?: boolean; wanted?: () => boolean; whenConnected?: boolean; fromOperator?: boolean; toldAt?: number }
 
 /**
  * What a `to` names, for delivery. Typed values (hydra.toml, the CLI) say their kind through `readTarget`: `main`, `specialist:<name>`,
@@ -262,7 +263,8 @@ async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived:
   if (opts.wanted && !opts.wanted()) return WITHDRAWN
   const r = await deliverToSession(info, text, { ...opts, ...(specialist && { meta: { specialist } }) })
   if (!r.ok) return r
-  if (opts.fromOperator) { markOperatorWrote(info); registry.debouncedPersist() }
+  info = registry.get(transport.current(info.sessionId)) ?? info   // relaunched while it was delivered: the new launch has it
+  if (opts.fromOperator) { markOperatorWrote(info); if (opts.toldAt !== undefined) operatorReplied(info, opts.toldAt); registry.debouncedPersist() }
   return { ok: true, status: r.status, ...(r.proof && { proof: r.proof }), sessionId: info.sessionId, sessionName: info.tmuxName, threadId: info.threadId, revived, ...(specialist && { specialist }) }
 }
 

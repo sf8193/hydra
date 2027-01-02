@@ -24,7 +24,7 @@ beforeAll(async () => {
     operators: [OP], people: { peer: [APP], dan: ['100000000000000002'] },
     channels: { [OPEN]: { requireMention: false }, [NAMES_APP]: { requireMention: false, allow: ['peer'] }, [NAMES_OTHERS]: { requireMention: false, allow: ['dan'] } },
   }))
-  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((_to: string, m: any) => { if (m.type === 'notification') landed.push(m.content) }) as any))
+  spies.push(spyOn(transport, 'deliver').mockImplementation((async (_to: string, m: any) => { if (m.type === 'notification') landed.push(m.content); return { status: 'accepted', via: 'bridge-socket' } }) as any))
   process.stderr.write = ((s: any) => { said.push(String(s)); return true }) as any
   ;(await import('../../app/router.js')).bindRouter()
 })

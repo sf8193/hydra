@@ -114,11 +114,14 @@ export const ROUTER_MAIN_NOTE = 'hydra: this Slack thread is new to main. Read t
   + 'bind the thread with `bind_conversation({ conversation, target, why })`, and let that session answer in the thread. '
   + 'Do not post in Slack yourself. The bind posts nothing in Slack.'
 
+/** Whether the app was tagged in it: in a DM only `routed` says so. */
+export const isTagged = (i: Item): boolean => i.kind === 'mention' || !!i.routed?.tagged
+
 /**
- * A delivery's items as the session the conversation is bound to reads them: whether the app that heard the thread was tagged in each (the connector's
- * own tag detection, `kind`), and who sent it. Approved is declared in `[people]`, the roster: the default a specialist's `reachable_by` admits.
+ * A delivery's items as the session the conversation is bound to reads them: whether the app that heard the thread was tagged in each
+ * (isTagged), and who sent it. Approved is declared in `[people]`, the roster: the default a specialist's `reachable_by` admits.
  */
-export const boundSessionFacts = (items: Item[]): Item[] => items.map(i => ({ ...i, tagged: i.kind === 'mention', from: i.operator ? 'operator' : i.person ? 'approved' : 'other' }))
+export const boundSessionFacts = (items: Item[]): Item[] => items.map(i => ({ ...i, tagged: isTagged(i), from: i.operator ? 'operator' : i.person ? 'approved' : 'other' }))
 
 /** Whether a message likely asks the session its conversation is bound to: the app was tagged in it by the operator or an approved person. */
 export const asksBoundSession = (i: Item): boolean => i.tagged === true && (i.from === 'operator' || i.from === 'approved')

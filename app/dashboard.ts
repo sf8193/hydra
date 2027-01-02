@@ -34,6 +34,8 @@ import { currentHydraConfig } from '../infra/hydra-config.js'
 import { DEFAULT_LAYOUT, LINE_MODULES, NEEDS_LAYOUT, lineOf, type HolderGroup, type HomeLayout, type HomeModule, type HomeSetting } from '../shared/home-layout.js'
 import { nest, rowCount } from '../shared/home-tree.js'
 import { classicTab } from './home-classic.js'
+import { checksOf } from '../shared/board-links.js'
+import { prKey } from '../shared/pr-url.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 import { nowMs } from '../shared/clock.js'
 import { on } from '../infra/event-bus.js'
@@ -264,13 +266,13 @@ const CI_WATCHES_MAX = 10
 const PROGRESS_STALE_MS = 30 * 60_000
 
 /** What a row's overview draws of the sessions folded into it, and the CI of the PRs it and they watch. */
-function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: ReadonlySet<string>, known: readonly BoardKid[]): OverviewContext {
+function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: ReadonlySet<string>, known: readonly BoardKid[], ci: OverviewContext['ci']): OverviewContext {
   return {
     ...(r.statusNeed && !r.turnCarried ? { statusNeed: true as const } : {}),
     kids: kids.map(boardKid),
     known,
     shown,
-    ci: new Map([r, ...kids].flatMap(k => k.watches.map(w => [w.prUrl, w.lastCheckStatus] as const))),
+    ci,
   }
 }
 const boardKid = (k: SessionRow): BoardKid => {
@@ -289,7 +291,8 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
   // A decision card is an item whether or not the session sent progress: a row with cards and no progress still draws them.
   const it = itemsOf(r)
   const stated = !!it.stated
-  const overview = p || it.items.length ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(itemMark(r.sessionId, i)), overviewContext(r, kids, shown, known), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
+  const watches = [r, ...kids].flatMap(k => k.watches), checkOf = checksOf(watches)
+  const overview = p || it.items.length ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(itemMark(r.sessionId, i)), overviewContext(r, kids, shown, known, new Map(watches.map(w => [prKey(w.prUrl), checkOf(w.prUrl)]))), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
   const selfOf = (own: OwnItem): OwnItem => {
     const { waitUntil, wokenAt, ...rest } = own
     const waitLine = waitStatusText(waitUntil, wokenAt, r.now)
@@ -313,7 +316,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
         // Newest artifacts first, as `links` has them.
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts.toReversed()],
         // The PRs a folded session watches are the row's too: no item holding one leaves it in this line, since that session has no row.
-        ci: [...new Map([...r.watches, ...kids.flatMap(k => k.watches)].map(w => [w.prUrl, w] as const)).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
+        ci: [...new Map(watches.map(w => [prKey(w.prUrl), w])).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: checkOf(w.prUrl) })),
         ...(p && r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
         ...board,
       },
@@ -707,6 +710,7 @@ export function bindDashboard(): () => void {
     ...(drawsChats() ? [on('session:need-answered', () => refreshDashboard(), 'dashboard: refresh when the operator answers a session')] : []),
     on('waits:changed', () => refreshDashboard(), 'dashboard: refresh when a wait is set or ends'),
     on('session:holds-changed', () => refreshDashboard(), 'dashboard: refresh when a hold is set or lifted'),
+    on('items:changed', () => refreshDashboard(), 'dashboard: refresh when an item changes or ends'),
   ]
   return () => { for (const off of offs) off() }
 }

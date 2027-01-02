@@ -3,7 +3,7 @@
  * embeds (gateways/discord-home.ts), escaping the text for its markup. Slack's Home tab does not use it (shared/home-board-classic.ts).
  */
 
-import { PR } from './pr-url.js'
+import { PR, prKey } from './pr-url.js'
 import type { BoardGroup } from './session-group.js'
 import type { Phase } from './phases.js'; import { boardHoldsForItem, type BoardHold } from './holds.js'
 import { isCardAct, type Act } from './acts.js'
@@ -12,7 +12,7 @@ import { cutAtWord } from './text.js'
 import { waitStatusText } from './wait-text.js'
 import type { HolderGroup, HomeModule, ItemField, LineModule } from './home-layout.js'
 import { ticketUrl, type TicketLinks } from './tickets.js'
-import { type CheckStatusType, ciMark, dropRepeats, linkKey, linkLabel, sameLink } from './board-links.js'
+import { type CheckStatusType, ciKey, ciMark, dropRepeats, linkLabel, sameLink } from './board-links.js'
 export { ciMark, dropRepeats, LINK_KINDS, LINK_WORD, linkKey, linkKind, linkLabel, prMentions, sameLink, type LinkKind } from './board-links.js'
 
 /**
@@ -593,7 +593,7 @@ export function cutGroups<G extends { kind: OverviewGroup['kind']; items: unknow
 /** An overview as the board draws it. `compact` (a row in a list of sessions): the headline, the On you items and the items that have a builder. `others`: the folded sessions no drawn item names. */
 export type BoardOverview = { /** What the Slack gateway draws over the groups; Discord's groups carry their own counts and draw none. Absent unless the session stated its overview (`stated`): a derived one has nothing of its own to count. */ headline?: string; stated: boolean; lead?: string; groups: OverviewGroup[]; compact: boolean; others?: BoardChip[] }
 
-/** What a row's overview draws from the sessions folded into it: `kids` (rollUp), `shown` the needs the top On you lists (needMark), `ci` the CI state of the PRs it knows by URL. */
+/** What a row's overview draws from the sessions folded into it: `kids` (rollUp), `shown` the needs the top On you lists (needMark), `ci` the CI state of the PRs it knows, by prKey. */
 export type OverviewContext = { /** The row's own status holds it on the operator (OnYouRow.statusNeed): one more on you, which the row's headline counts. */ statusNeed?: true; kids: readonly BoardKid[]; /** Other sessions on the board, which keep their own rows: a builder naming one is a chip to its thread too. */ known?: readonly BoardKid[]; shown: ReadonlySet<string>; ci: ReadonlyMap<string, string> }
 const NO_CONTEXT: OverviewContext = { kids: [], shown: new Set(), ci: new Map() }
 
@@ -610,7 +610,6 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
   const { headline, groups: plain } = overviewGroups(o, ctx.statusNeed ? 1 : 0, draw.agent)
   const kids = new Map(ctx.kids.map(k => [k.name.toLowerCase(), k]))
   const known = new Map((ctx.known ?? []).map(k => [k.name.toLowerCase(), k]))
-  const ci = new Map([...ctx.ci].map(([u, c]) => [linkKey(u), c]))
   const placed = new Set<BoardKid>()
   // The item as drawn: its wait, its links with their CI mark, the builder as a chip. A builder's thread is its chip, not also a link; a folded session's open lines are drawn under the first chip that names it.
   const drawn = (i: OverviewItem): BoardItem => {
@@ -627,9 +626,10 @@ export function boardOverview(o: { lead?: string; items: OverviewItem[] }, state
     const w = waitMark(i.since ?? i.seen, now)
     const wl = waitStatusText(waitUntil, wokenAt, now)
     // A line draws each URL once: a link equal to the key's, the move's, the direct link's or the chip's (a thread the chip already opens) is not drawn again, nor is one sent twice.
-    const marked = (url: string): BoardItemLink => ({ url, label: linkLabel(url), ...(ciMark(ci.get(linkKey(url)) ?? '') ? { mark: ciMark(ci.get(linkKey(url))!) } : {}) })
+    const markOf = (url: string): string => ciMark(ctx.ci.get(ciKey(url)) ?? '')
+    const marked = (url: string): BoardItemLink => ({ url, label: linkLabel(url), ...(markOf(url) ? { mark: markOf(url) } : {}) })
     const shownLinks = dropRepeats(links ?? [], [i.url, i.moveUrl, direct, chip?.url, live?.url]).map(marked)
-    const moveMark = i.moveUrl ? ciMark(ci.get(linkKey(i.moveUrl)) ?? '') : ''
+    const moveMark = i.moveUrl ? markOf(i.moveUrl) : ''
     return { ...rest, ...(moveMark ? { moveMark } : {}), ...(direct ? { direct: marked(direct) } : {}), ...(w ? { wait: w } : {}), ...(wl ? { waitLine: wl } : {}), ...(shownLinks.length ? { links: shownLinks } : {}), ...(chip ? { chip } : {}) }
   }
   // The top On you lists an item held by you: its row says how many, and keeps only the ones the top could not list.
@@ -752,8 +752,8 @@ export const holdsLinks = (groups: readonly OverviewGroup[]): boolean => groups.
 
 /** The watched PRs a row's CI line still lists once `groups` draw their items: one an item draws as a link is on that item, with its mark. */
 export const looseCi = (ci: BoardProgress['ci'], groups: readonly OverviewGroup[]): BoardProgress['ci'] => {
-  const held = new Set(groups.flatMap(g => g.items.flatMap(i => [...(i.links ?? []).map(l => l.url), ...(i.moveMark && i.moveUrl ? [i.moveUrl] : [])].map(linkKey))))
-  return ci.filter(c => !held.has(linkKey(c.url)))
+  const held = new Set(groups.flatMap(g => g.items.flatMap(i => [...(i.links ?? []).map(l => l.url), ...(i.moveMark && i.moveUrl ? [i.moveUrl] : [])].map(ciKey))))
+  return ci.filter(c => !held.has(prKey(c.url)))
 }
 
 /** A direct link with its name. Its CI mark is the board's to add (drawn, in boardOverview); the On you's lines carry none. */

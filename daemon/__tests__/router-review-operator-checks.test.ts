@@ -37,7 +37,7 @@ beforeAll(async () => {
   spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'react').mockImplementation((async (_c: string, _m: string, e: string) => { reacted.push(e) }) as any))
   spies.push(setHydra({ operators: [OP], channels: { [CHAN]: { requireMention: false } } }))
-  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') landed.push({ to, content: m.content }) }) as any))
+  spies.push(spyOn(transport, 'deliver').mockImplementation((async (to: string, m: any) => { if (m.type === 'notification') landed.push({ to, content: m.content }); return { status: 'accepted', via: 'bridge-socket' } }) as any))
   __test!.setLifecycle({
     doSpawnSession: (async () => { const sid = `rh-critic-${++n}`; spawned.push(sid); registry.set(sid, { ...owner, sessionId: sid, tmuxName: sid, sessionType: 'thread_guest' } as SessionInfo); return { name: sid, sessionId: sid, threadId: THREAD, url: '' } }) as any,
     killSession: (async (info: SessionInfo) => { registry.delete(info.sessionId) }) as any,
@@ -69,8 +69,8 @@ afterEach(async () => {
   registry.delete(owner.sessionId); registry.deleteThread(THREAD)
 })
 
-const say = (content: string, authorId = OP) =>
-  onMessage({ id: `m${++n}`, channelId: THREAD, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: THREAD, attachments: [], createdAt: new Date() })
+const say = (content: string, authorId = OP, tapped?: true) =>
+  onMessage({ id: `m${++n}`, channelId: THREAD, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: THREAD, attachments: [], createdAt: new Date(), ...(tapped && { tapped }) })
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)) }
 
 test("the operator's reply is a revision: back to the owner, quoted, not delivered as a plain message", async () => {
@@ -81,6 +81,15 @@ test("the operator's reply is a revision: back to the owner, quoted, not deliver
   expect(landed[0].to).toBe(owner.sessionId)
   expect(landed[0].content).toContain('> also check timeouts')
   expect(reacted).toContain('📝')
+})
+
+// Guards: a tap on Merge, which posts "Merged" for the operator, taken as their change to the review's prompt.
+test('what a tap says for the operator does not answer the wait: it reaches the session', async () => {
+  await holding()
+  await say('Merged: "Fix" (o/r#42)', OP, true); await settle()
+  const run = getRunByThread(THREAD)!
+  expect([run.phase, run.operatorReplies ?? []]).toEqual(['operator_checks', []])
+  expect(landed.map(l => [l.to, l.content])).toEqual([[owner.sessionId, 'Merged: "Fix" (o/r#42)']])
 })
 
 test('`approve` starts the critic at once', async () => {

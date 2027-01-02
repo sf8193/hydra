@@ -301,7 +301,7 @@ test('a session that could not start may be tried again with the same key', asyn
 test('what a tap tells the session goes once for two devices, and a tap it could not tell may be tried again', async () => {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   const heard: unknown[] = []
-  web.onMessage(async msg => { heard.push([msg.content, msg.sentFrom]) })
+  web.onMessage(async msg => { heard.push([msg.content, msg.sentFrom, msg.tapped]) })
   let down: string | undefined = 'the session is still ending'
   const sends = webSends(web.page, {
     sentFile: join(mkdtempSync(join(tmpdir(), 'web-sends-')), 'sent.json'),
@@ -314,7 +314,29 @@ test('what a tap tells the session goes once for two devices, and a tap it could
   expect(await tap('phone')).toBe('the session is still ending')
   down = undefined
   expect(await Promise.all([tap('phone'), tap('computer')])).toEqual([undefined, undefined])
-  expect(heard).toEqual([['Merged', 'phone']])
+  expect(heard).toEqual([['Merged', 'phone', true]])   // and not as the operator's own words, which would answer its open questions
+})
+
+// Guards: a merge from Home counted as told because it was posted, when no session took it.
+test('what a tap says reports whether the session took it, not that it was posted', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const told: boolean[] = []
+  const sends = webSends(web.page, {
+    sentFile: join(mkdtempSync(join(tmpdir(), 'web-sends-')), 'sent.json'),
+    board: async () => { throw new Error('not asked') },
+    takes: () => true, settled: () => true, conversationOf: () => undefined, lastIn: () => undefined, revive: async () => undefined,
+    act: async (to, act, _user, { say }) => { told.push(await say(to, (act as { id: string }).id, 'Merged')); return undefined },
+  })
+  const outcomes = [{ took: Promise.resolve(true) }, { took: Promise.resolve(false) }, undefined]
+  for (const [i, outcome] of outcomes.entries()) {
+    web.onMessage(async () => outcome)
+    await sends.act(thread, `k${i}`, { kind: 'answer', id: `q${i}`, choice: 'a' }, 'phone')
+  }
+  web.onMessage(async () => { throw new Error('down') })
+  await sends.act(thread, 'k3', { kind: 'answer', id: 'q3', choice: 'a' }, 'phone')
+  // Asked for again after it was not taken: still not told, though it is in the chat.
+  await sends.act(thread, 'again', { kind: 'answer', id: 'q1', choice: 'a' }, 'phone')
+  expect(told).toEqual([true, false, false, false, false])
 })
 
 test('the page hears its key back, deletes, and that main got a message', async () => {

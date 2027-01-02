@@ -1,5 +1,6 @@
 // The production router: an operator's message in a specialist's own thread while no session is home there.
 // It is held for the specialist, the specialist is started by the rule, and the message lands in its session: never main's.
+import { on } from '../../infra/event-bus.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { gateway, STATE_DIR } from '../../infra/config.js'
 import * as access from '../../sessions/access.js'
@@ -10,6 +11,11 @@ import { _resetBackoff } from '../../infra/recovery-backoff.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { setSpecialistThread } from '../../sessions/specialists.js'
 import { _forThreadForTesting, bindSpecialistThreadDrop, _forgetMemory, _resetHeld, drainRestored, heldCount, loadHeld, MAX_HOLD_MS, _restoreHeldForTesting, RETRY_MS, specialistThreadDeps } from '../../app/specialist-thread.js'
+import { flushAllHeld, _resetDelivery, _setDeliveryDeps } from '../../app/typed-delivery.js'
+import { bindItemClosers, _unbindItemClosersForTesting } from '../../app/item-closers.js'
+import { mergeAct } from '../../app/web-merge.js'
+import { _resetMergedPrsForTesting } from '../../connectors/github/merged-prs.js'
+import { clearIdempotency, listIdempotencyEntries } from '../../infra/idempotency.js'
 import { fakeAdapter } from './test-harness.js'
 import { setHydra } from './test-hydra.js'
 import { needsOperator } from '../../infra/home-status.js'
@@ -26,13 +32,15 @@ const OP = '100000000000000001'
 const declared: { name: string; homePlace: boolean; extra?: string }[] = []
 const hydra = () => setHydra({ operators: [OP], channels: { [CHAN]: { requireMention: false } }, specialists: declared.map(d => `[specialists.${d.name}]\nworkdir = "/tmp"\nkickoff = "be the specialist"\nreachable_by = ["role:anyone"]\n${d.homePlace ? `home_place = "discord:${CHAN}"\n` : ''}${d.extra ?? ''}`).join('\n') || undefined })
 
-let onMessage: (msg: any) => Promise<void>
+let onMessage: (msg: any) => Promise<any>
 const spies: Array<{ mockRestore(): void }> = []
 const said: Array<{ threadId: string; text: string }> = []
 const landed: Array<{ to: string; content: string }> = []
 const spawns: any[][] = []
 const timers: Array<() => void> = []
 let failSpawn: string | undefined
+let refused = false
+let engine: Promise<void> | undefined   // set: the engine takes a message only once this resolves
 let clock = 1_000_000
 let n = 0
 const sessions: string[] = []
@@ -46,7 +54,7 @@ beforeAll(async () => {
   spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'react').mockImplementation((async () => {}) as any))
   spies.push(setHydra({ operators: [OP], channels: { chan: { requireMention: false } } }))
-  spies.push(spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') landed.push({ to, content: m.content }) }) as any))
+  spies.push(spyOn(transport, 'deliver').mockImplementation((async (to: string, m: any) => { if (m.type === 'notification') landed.push({ to, content: m.content }); await engine; return refused ? { status: 'rejected', reason: 'gone' } : { status: 'accepted', via: 'bridge-socket' } }) as any))
   ;(await import('../../app/router.js')).bindRouter()
 })
 afterAll(() => { for (const s of spies) s.mockRestore() })
@@ -65,7 +73,7 @@ function occupy(threadId: string, o: { alive?: boolean; connected?: boolean; lis
 }
 
 beforeEach(() => {
-  landed.length = 0; said.length = 0; spawns.length = 0; timers.length = 0; failSpawn = undefined; clock = 1_000_000
+  landed.length = 0; said.length = 0; spawns.length = 0; timers.length = 0; failSpawn = undefined; refused = false; engine = undefined; clock = 1_000_000
   reviveDeps.threadExists = async () => true
   _setDaemonStartedAtForTesting(0)
   specialistThreadDeps.now = () => clock
@@ -99,8 +107,8 @@ const specialist = (threadId: string, extra: Record<string, unknown> = {}) => {
   setSpecialistThread(name, threadId)
   return name
 }
-const say = (threadId: string, content = 'proceed with it', authorId = OP) =>
-  onMessage({ id: `m${++n}`, channelId: threadId, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: threadId, attachments: [], createdAt: new Date() })
+const say = (threadId: string, content = 'proceed with it', authorId = OP, tapped?: true, createdAt = new Date()) =>
+  onMessage({ id: `m${++n}`, channelId: threadId, authorId, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: threadId, attachments: [], createdAt, ...(tapped && { tapped }) })
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)) }
 const toMain = () => landed.filter(l => l.to === 'main')
 
@@ -173,6 +181,104 @@ test("a chat message from the operator answers what waits on them; a guest's rea
     expect(rec().lastOperatorMessageAt).toBeGreaterThan(5)
     expect(needsOperator(rec(), [])).toBe(false)
   } finally { transport.bridges.delete(live.sessionId) }
+})
+
+// Guards: Merge on Home, which posts "Merged" for the operator, answering a question the session still has open (operator:replied closes it).
+test('what a tap says for the operator ends the turn and is no reply, to a live session or held for a specialist', async () => {
+  const replied: (string | undefined)[] = [], off = on('operator:replied', e => { replied.push(e.messageId) }, 'test')
+  const live = occupy('st-plain-tap', { listening: true })
+  transport.bridges.set(live.sessionId, { sessionId: live.sessionId, socket: { destroyed: false, write: () => true } } as any)
+  specialist('st-thread-tap')
+  try {
+    for (const thread of ['st-plain-tap', 'st-thread-tap']) {
+      await say(thread, 'Merged', OP, true); await settle()
+      expect(registry.get(registry.getByThread(thread)!)!.lastOperatorMessageAt).toBeGreaterThan(0)
+    }
+    expect(replied).toEqual([])
+    await say('st-plain-tap'); await settle()
+    expect(replied).toHaveLength(1)
+  } finally { off(); transport.bridges.delete(live.sessionId) }
+})
+
+// Guards: a message sent before a question was asked, and delivered after it, answering it: the event must carry when it was sent.
+test('a reply counts from when it was sent, to a live session or held for a specialist', async () => {
+  const at: number[] = [], off = on('operator:replied', e => { at.push(e.at) }, 'test')
+  const live = occupy('st-plain-sent', { listening: true })
+  transport.bridges.set(live.sessionId, { sessionId: live.sessionId, socket: { destroyed: false, write: () => true } } as any)
+  specialist('st-thread-sent')
+  try {
+    for (const thread of ['st-plain-sent', 'st-thread-sent']) { await say(thread, 'yes', OP, undefined, new Date(5_000)); await settle() }
+    expect(at).toEqual([5_000, 5_000])
+  } finally { off(); transport.bridges.delete(live.sessionId) }
+})
+
+// Guards: the router saying a session took a message its engine refused, which leaves a merge from Home told to nobody.
+test('a message to a session says whether it was taken; one held for a specialist is', async () => {
+  occupy('st-plain-took', { listening: true })
+  specialist('st-thread-took')
+  const took = async (thread: string) => await (await say(thread))?.took
+  expect([await took('st-plain-took'), await took('st-thread-took')]).toEqual([true, true])
+  await settle()
+  const replied: unknown[] = [], off = on('operator:replied', e => { replied.push(e) }, 'test')
+  refused = true
+  try { expect(await took('st-plain-took')).toBe(false) } finally { off() }
+  expect(replied).toEqual([])   // and words nobody took close no question
+})
+
+// Guards: a merge from Home counted as told for a week, or a question closed, while the message is only in memory, where a restart loses it.
+test('a message held in memory until the session is idle is not taken yet', async () => {
+  occupy('st-plain-hold', { listening: true })
+  const env = { ...process.env }, replied: unknown[] = [], off = on('operator:replied', e => { replied.push(e) }, 'test')
+  let working = true
+  Object.assign(process.env, { HYDRA_TYPED_DELIVERY_MODE: 'hold', HYDRA_TYPED_DELIVERY_USER_IDS: OP })
+  _setDeliveryDeps({ isWorking: async () => working, occupancy: () => 'connected' })
+  try {
+    expect(await (await say('st-plain-hold'))?.took).toBe(false)
+    expect([landed, replied]).toEqual([[], []])
+    working = false
+    await flushAllHeld(); await settle()
+    expect([landed.length, replied.length]).toEqual([1, 1])
+  } finally { off(); process.env = env; _resetDelivery() }
+})
+
+// Guards: a merge from Home told twice. Its message was held until the session was idle, so hydra told the session too; and one that goes past a held message takes it along, untyped.
+test('a merge tapped on Home reaches a working session now though typed messages are held, and it is told once', async () => {
+  occupy('st-plain-tap', { listening: true })
+  const env = { ...process.env }, PR = 'https://github.com/o/r/pull/42', hydraTold: string[] = []
+  let working = true
+  Object.assign(process.env, { HYDRA_TYPED_DELIVERY_MODE: 'hold', HYDRA_TYPED_DELIVERY_USER_IDS: OP })
+  _setDeliveryDeps({ isWorking: async () => working, occupancy: () => 'connected' })
+  bindItemClosers({ deliver: async ({ to }) => { hydraTold.push(to); return { ok: true, status: 'queued', sessionId: 's', sessionName: 's', threadId: to, revived: false } }, readHead: () => new Promise(() => {}) })
+  try {
+    expect(await (await say('st-plain-tap', 'typed'))?.took).toBe(false)
+    expect(await mergeAct('st-plain-tap', { kind: 'merge', need: 'n', sha: 'aaa', base: 'main', url: PR, failed: false, open: 0 }, {
+      board: async () => ({ merges: [{ thread: 'st-plain-tap', need: 'n', url: PR, words: '' }] }) as never,
+      say: async (thread, _key, text) => await (await say(thread, text, OP, true))?.took,
+      gql: async () => ({ data: { repository: { viewerDefaultMergeMethod: 'SQUASH', pullRequest: { id: 'P', title: 'Fix', body: '', state: 'MERGED', isDraft: false, mergeable: 'MERGEABLE', headRefOid: 'aaa', baseRefName: 'main', additions: 1, deletions: 1, changedFiles: 1, reviewThreads: { nodes: [] }, commits: { nodes: [] } } } } }),
+    })).toBeUndefined()
+    expect(landed.map(l => l.content)).toEqual([expect.stringContaining('Merged: ')])
+    working = false
+    await flushAllHeld(); await settle()
+    expect([landed.map(l => l.content.includes('Merged: ')), hydraTold]).toEqual([[true, false], []])
+  } finally { _unbindItemClosersForTesting(); for (const e of listIdempotencyEntries()) clearIdempotency(e.key); _resetMergedPrsForTesting(); process.env = env; _resetDelivery() }
+})
+
+// Guards: a message lost for good. Its hold was deleted by the delivery of an earlier one, still waiting for the engine when the operator killed the session and wrote again.
+test('killed while the engine has not taken the first message: the next one is held on its own, and delivered', async () => {
+  specialist('st-thread-slow')
+  let accept!: () => void
+  engine = new Promise(r => { accept = r })
+  await say('st-thread-slow', 'first'); await settle()
+  expect([landed.length, heldCount('st-thread-slow')]).toEqual([1, 0])   // handed over: nothing is held, so `!stop` interrupts and a kill counts nothing
+  const first = registry.getByThread('st-thread-slow')!
+  registry.delete(first); registry.deleteThread('st-thread-slow')
+  failSpawn = 'no seat'
+  await say('st-thread-slow', 'second'); await settle()
+  accept(); await settle()
+  expect(heldCount('st-thread-slow')).toBe(1)
+  failSpawn = undefined; clock += RETRY_MS + 1; _resetBackoff()
+  timers.shift()!(); await settle()
+  expect(landed.map(l => l.content.includes('second'))).toEqual([false, true])
 })
 
 test('golden: an ordinary session thread is unchanged. Occupied goes to its session; vacant still goes to main, nothing started', async () => {
@@ -383,6 +489,20 @@ describe("a per-conversation specialist's ended conversation thread", () => {
   const made: string[] = []
   afterEach(() => { for (const t of made.splice(0)) threadRegistry.delete(t) })
   beforeAll(() => bindSpecialistThreadDrop())
+
+  // Guards: the same loss while the first start is still running: its end deletes only the hold it was for.
+  test('a start that ends after a kill leaves the hold made since', async () => {
+    specialist('st-thread-rekill')
+    const ends: Array<() => void> = [], ensure = specialistThreadDeps.ensure
+    specialistThreadDeps.ensure = async (...a) => { await new Promise<void>(r => { ends.push(r) }); return ensure(...a) }
+    await say('st-thread-rekill', 'first'); await settle()
+    emitSessionDeath({ sessionId: 'x', tmuxName: 'x', threadId: 'st-thread-rekill' } as any, true)
+    await say('st-thread-rekill', 'second'); await settle()
+    ends[0]!(); await settle()
+    expect([landed, heldCount('st-thread-rekill')]).toEqual([[], 1])
+    ends[1]!(); await settle()
+    expect(landed.map(l => l.content.includes('second'))).toEqual([true])
+  })
 
   test('ended by its idle limit: the reply revives the conversation in its own thread, under its name, and lands there; main gets nothing', async () => {
     const name = perConversation()

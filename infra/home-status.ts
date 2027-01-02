@@ -116,7 +116,7 @@ export function clearReplied(info: ReplyFields, chatId: string, messageId: strin
   return true
 }
 
-/** A message delivered to the session; `fromOperator` when the operator wrote it, which answers what waits on them (needsOperator). */
+/** A message on its way to the session; `fromOperator` when the operator sent it, which answers what waits on them (needsOperator). */
 export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = nowMs(), message?: string): void {
   info.lastUserMessageAt = now
   if (fromOperator) markOperatorWrote(info, now, message)
@@ -128,10 +128,12 @@ type OperatorMarkTarget = ReplyMarks & WaitFields & Partial<Pick<SessionInfo, 's
 const waitsForAnswer = (info: OperatorMarkTarget): boolean =>
   standingProgress(info)?.holder === 'you' || openLines(info) || (info.attentionAt ?? 0) > answeredAt(info)
 
-/** The operator's message reached the session, by any path: it answers what waits on them (needsOperator) and ends a standing "you" turn once per turn. */
-export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs(), message?: string): void {
-  markAnswered(info, now, { message })
-}
+/** The operator's message, or what a tap says for them, by any path: it answers what waits on them (needsOperator) and ends a standing "you" turn once per turn. The questions asked in words are closed by operatorReplied. */
+export const markOperatorWrote = (info: OperatorMarkTarget, now = nowMs(), message?: string): void => markAnswered(info, now, { message })
+
+/** The session took words the operator wrote to it: they answer the questions it had asked by `sentAt`, which may be well before they landed. */
+export const operatorReplied = ({ sessionId, threadId }: Pick<SessionInfo, 'sessionId' | 'threadId'>, sentAt: number, messageId?: string): void =>
+  emit('operator:replied', { sessionId, threadId, ...(messageId && { messageId }), at: sentAt })
 
 /** The operator cleared what waits on them with nothing sent (Done): it closes as a message closes it, and is not logged as an answer. */
 export function markOperatorDismissed(info: OperatorMarkTarget, now = nowMs()): void {

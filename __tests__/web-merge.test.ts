@@ -6,6 +6,7 @@ import { join } from 'path'
 import { askedHeads } from '../app/web-merge-heads.js'
 import { mergeAct, mergeAsks, type MergeDeps } from '../app/web-merge.js'
 import { MERGE, READ, readPr } from '../connectors/github/pr-merge.js'
+import { clearIdempotency, listIdempotencyEntries } from '../infra/idempotency.js'
 import { kept } from '../web/store.js'
 import type { HomeBoard } from '../shared/home-board.js'
 import type { BoardResponse } from '../shared/web-api.js'
@@ -26,7 +27,7 @@ function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: stri
   let state = o.state ?? 'OPEN'
   const deps: MergeDeps = {
     board: async () => boardOf(progress),
-    say: async (_thread, _key, text) => { seen.said.push(text) },
+    say: async (_thread, _key, text) => { seen.said.push(text); return true },
     gql: async query => {
       if (query.startsWith('mutation')) {
         seen.merges++
@@ -66,7 +67,9 @@ test('a moved head, a closed need and a refusal merge nothing and tell nothing',
 test('already merged, or merged with its answer lost, is merged: one call at most, and the session is told', async () => {
   const done = github({ state: 'MERGED' })
   const lost = github({ lose: true })
-  expect([await tap(done.deps), await tap(lost.deps)]).toEqual([undefined, undefined])
+  expect(await tap(done.deps)).toBeUndefined()
+  for (const e of listIdempotencyEntries()) clearIdempotency(e.key)   // two merges, not one tapped twice
+  expect(await tap(lost.deps)).toBeUndefined()
   expect([done.seen.merges, lost.seen.merges]).toEqual([0, 1])
   expect(lost.seen.said).toEqual(['Merged: "Fix" (o/r#7)'])
 })

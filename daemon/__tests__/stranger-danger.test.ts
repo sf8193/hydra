@@ -106,7 +106,7 @@ describe('a muted thread and an admitted stranger', () => {
     registry.set('sess', info)
     spies2 = [
       spyOn(registry, 'has').mockImplementation(((id: string) => id === 'sess') as any),
-      spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') landed.push(`${to}:${m.content}`) }) as any),
+      spyOn(transport, 'deliver').mockImplementation((async (to: string, m: any) => { if (m.type === 'notification') landed.push(`${to}:${m.content}`); return { status: 'accepted', via: 'bridge-socket' } }) as any),
     ]
   })
   afterEach(() => { for (const s of spies2) s.mockRestore(); registry.delete('sess') })
@@ -143,7 +143,7 @@ describe("a 👍 replays the stranger's first message", () => {
     registry.set('sess', info)
     spies4 = [
       spyOn(registry, 'has').mockImplementation(((id: string) => id === 'sess') as any),
-      spyOn(transport, 'sendOrQueue').mockImplementation(((_to: string, m: any) => { if (m.type === 'notification') landed.push(m.content) }) as any),
+      spyOn(transport, 'deliver').mockImplementation((async (_to: string, m: any) => { if (m.type === 'notification') landed.push(m.content); return { status: 'accepted', via: 'bridge-socket' } }) as any),
     ]
   })
   afterEach(() => { for (const s of spies4) s.mockRestore(); registry.delete('sess') })
@@ -177,7 +177,7 @@ describe('a muted thread and a sender admitted by a mention', () => {
     registry.set('sess', info)
     spies3 = [
       spyOn(registry, 'has').mockImplementation(((id: string) => id === 'sess') as any),
-      spyOn(transport, 'sendOrQueue').mockImplementation(((to: string, m: any) => { if (m.type === 'notification') landed.push(to) }) as any),
+      spyOn(transport, 'deliver').mockImplementation((async (to: string, m: any) => { if (m.type === 'notification') landed.push(to); return { status: 'accepted', via: 'bridge-socket' } }) as any),
     ]
   })
   afterEach(() => { for (const s of spies3) s.mockRestore(); registry.delete('sess'); setHydra({ operators: ['op'], channels: { ch: { onlyOperators: true } } }) })

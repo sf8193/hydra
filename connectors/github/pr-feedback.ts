@@ -1,6 +1,7 @@
 // Comment/review selection and feedback message formatting for GitHub PR watches.
 // Pure helpers kept separate from connectors/github/pr-watch.ts's poll orchestration and persistence.
 
+import type { DeliverFailure } from '../../shared/exit-codes.js'
 import { DELIVER_MAX_MESSAGE_BYTES } from '../../shared/constants.js'
 import { storedWakeOn, WAKE_ON_VALUES, wakesOn, type CheckResult, type WakeEvent } from './pr-checks.js'
 
@@ -38,8 +39,22 @@ export type WatchEntry = {
   // Last seen merge-conflict state (GitHub mergeable === false). Alert only on the flip to true.
   lastConflict?: boolean
   // Started by a link in a reply (autoWatch), not asked for: the first session to name a PR is not always the one
-  // working on it, so an explicit feedback watch from another target takes this watch over.
+  // working on it, so an explicit feedback watch from another target takes this watch over (never one made by asking for the merge: isCloseOnlyAuto).
   auto?: true
+}
+
+/** Made when its session asked for the PR's merge (pr-watch.ts ensureMergeCloseWatch), only to hear it end: no other session takes it over. */
+export const isCloseOnlyAuto = (e: WatchEntry): boolean => !!e.auto && e.wakeOn?.length === 1 && e.wakeOn[0] === 'close'
+
+/** Whether it has read no comment or review, so hearing them now would send every old one. */
+export const isUnseeded = (e: WatchEntry): boolean => e.lastReviewCommentId === 0 && e.lastIssueCommentId === 0 && e.lastReviewId === 0
+
+/** Whether a notice that failed this way is owed at the next poll. */
+export function retryWatchFailure(kind: DeliverFailure['kind']): boolean {
+  switch (kind) {
+    case 'orphaned': case 'wait': case 'deferred': case 'stuck': case 'failed': case 'unknown': case 'in-flight': return true
+    case 'permanent': case 'gone': case 'uncertain-gone': case 'no-specialist': case 'malformed': return false
+  }
 }
 
 /** Order for pr-watches.json: for each PR, watches WITH feedback come last (explicit feedback last of all),

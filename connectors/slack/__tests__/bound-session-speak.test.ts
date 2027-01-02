@@ -227,6 +227,8 @@ describe('a delivery to the session a thread is bound to: the facts per message,
       expect(renderItem(i)).toContain('tagged=false from=approved]')
       expect(boundSessionNote([i], 'hydra', true)).toContain('you are listening')
     }
+    // Guards: a tag in a group DM, which comes as `dm`, told to the session as words to stay quiet about.
+    expect(boundSessionFacts([{ ...base, kind: 'dm', routed: { via: 'rule', tagged: true } }])[0]!.tagged).toBe(true)
     expect(boundSessionNote(boundSessionFacts([{ ...base, kind: 'mention' }]), 'hydra', true)).toContain('likely being asked')
   })
 

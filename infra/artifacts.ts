@@ -79,7 +79,7 @@ export function sanitizeArtifacts(list: string[]): string[] {
 /** What a link points at, where two URLs can name the same thing: a PR (owner/repo#N), a Linear issue (its key), a Slack thread (channel and root). */
 function linkIdentity(url: string): string | null {
   const pr = url.match(/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/)
-  if (pr) return `pr:${pr[1]}/${pr[2]}#${pr[3]}`
+  if (pr) return `pr:${pr[1]}/${pr[2]}#${pr[3]}`.toLowerCase()
   const issue = linearIssue(url)
   if (issue) return `linear:${issue.workspace}/${issue.key}`
   const archive = parseArchiveUrl(url, true)

@@ -99,6 +99,13 @@ export function listRecentMergedPrs(start: number, end: number, now: number = no
   return recentMerged.filter(m => m.at >= cutoff && m.at > start && m.at <= end).map(m => ({ ...m, threadIds: [...m.threadIds] }))
 }
 
+/** Whether the PR at this canonical address is known to have merged. */
+export function isMergedPr(prUrl: string): boolean {
+  ensureLoaded()
+  const cutoff = nowMs() - MERGED_KEEP_MS
+  return recentMerged.some(m => m.prUrl === prUrl && m.at >= cutoff)
+}
+
 export function _resetMergedPrsForTesting(unload = false): void {
   recentMerged.length = 0
   loaded = !unload

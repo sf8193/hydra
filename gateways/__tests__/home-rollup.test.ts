@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
 import { discordHomePages, onYouFits as discordFits } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
-import { boardOverview, LONG_IDLE_MS, pinned } from '../../shared/home-board.js'
+import { boardOverview, LONG_IDLE_MS, looseCi, pinned } from '../../shared/home-board.js'
 import { NOW, pmRows, pr, row, thread } from './fixtures/rollup-board.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
@@ -215,6 +215,35 @@ describe('the sessions under an overview-sending one are rolled into its items',
   test('a folded session\'s watched PR that no item holds stays in the CI line', () => {
     const rows = edit(pmRows(), 'owl', { watches: [{ prUrl: pr(555), prNumber: 555, lastCheckStatus: 'failure' }] as never })
     expect(discord(rows)).toContain(`✗ [#555](${pr(555)})`)
+  })
+
+  // Guards: one PR watched by two sessions that type its repo in different cases, listed twice, or without its CI mark on the item that links it.
+  test('a PR watched under another case is one in the CI line, and marks the item that links it', () => {
+    const cased = (url: string) => url.replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)/, (_, repo) => `http://github.com/${repo.toUpperCase()}`)
+    const watched = (name: string, url: string, n: number) => (rows: Row[]) => edit(rows, name, { watches: [{ prUrl: url, prNumber: n, lastCheckStatus: 'failure' }] as never })
+    expect(discord(watched('squid', cased(pr(555)), 555)(watched('owl', pr(555), 555)(pmRows()))).match(/#555\]/g)).toHaveLength(1)
+    expect(discord(pmRows().map(r => ({ ...r, watches: r.watches.map(w => ({ ...w, prUrl: cased(w.prUrl) })) })))).toContain(`[PR #1949](<${pr(1949)}>) ✓`)
+  })
+
+  // Guards: a close-only watch, which never learns the checks, hiding what another watch of the PR knows, in the CI line or on its item.
+  test('a PR watched twice shows the checks one of its watches knows, whichever comes first', () => {
+    const cased = (n: number) => pr(n).replace(/github\.com\/[^/]+\/[^/]+/, m => `github.com${m.slice(10).toUpperCase()}`) + '/files'
+    const watch = (url: string, n: number, lastCheckStatus: string) => ({ prUrl: url, prNumber: n, lastCheckStatus })
+    for (const knownFirst of [true, false]) {
+      const known = [watch(cased(555), 555, 'failure'), watch(cased(1949), 1949, 'success')], blind = [watch(pr(555), 555, 'unknown'), watch(pr(1949), 1949, 'unknown')]
+      const rows = edit(edit(pmRows().map(r => ({ ...r, watches: [] })), 'pm', { watches: (knownFirst ? known : blind) as never }), 'owl', { watches: (knownFirst ? blind : known) as never })
+      expect(board(rows).sessions.find(s => s.name === 'pm')!.progress!.ci.map(c => [c.number, c.check])).toEqual([[555, 'failure'], [1949, 'success']])
+      expect(discord(rows)).toContain(`[PR #1949](<${pr(1949)}>) ✓`)
+      expect(discord(rows).match(/#1949\]/g)).toHaveLength(1)
+    }
+  })
+
+  // Guards: a watch on a PR's /files marking no item that links the PR and listing it again, or marking a link to a comment in it.
+  test('a watch on a PR\'s /files marks the item that links the PR, and no comment in it', () => {
+    const rows = (link: string) => edit(pmRows().map(r => ({ ...r, watches: [] })), 'pm', { watches: [{ prUrl: `${pr(1949)}/files`, prNumber: 1949, lastCheckStatus: 'success' }] as never, progress: { ...pmRows()[0]!.progress!, overview: { items: [{ key: 'K', move: 'm', holder: 'me', seen: NOW, links: [link] }] } } as never })
+    const drawn = (link: string) => { const p = board(rows(link)).sessions.find(s => s.name === 'pm')!.progress!; return [p.overview!.groups.flatMap(g => g.items.flatMap(i => i.links?.map(l => !!l.mark) ?? [])), looseCi(p.ci, p.overview!.groups).length] }
+    for (const page of [pr(1949), `${pr(1949)}/files`, `${pr(1949)}/files?w=1`]) expect(drawn(page)).toEqual([[true], 0])
+    for (const inside of ['#issuecomment-1', '?w=1#issuecomment-1']) expect(drawn(pr(1949) + inside)).toEqual([[false], 1])
   })
 
   test('a named builder in trouble is a chip that says so', () => {

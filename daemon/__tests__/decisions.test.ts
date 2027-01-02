@@ -471,8 +471,8 @@ test('a tap on the last open card ends the asking session\'s turn of "you"; with
   operatorConfig()
   ;(gateway as any).isThreadId = () => true
   spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: true, status: 'delivered', sessionId: 's1', sessionName: 'sloth', threadId: 't1', revived: false }))
-  const answered: unknown[] = [], cleared: string[] = []
-  const offs = [on('session:operator-answered', e => { answered.push(e.message) }, 'test'), on('session:need-answered', e => { cleared.push(e.sessionId) }, 'test')]
+  const answered: unknown[] = [], cleared: string[] = [], replied: string[] = []
+  const offs = [on('operator:replied', e => { replied.push(e.sessionId) }, 'test'), on('session:operator-answered', e => { answered.push(e.message) }, 'test'), on('session:need-answered', e => { cleared.push(e.sessionId) }, 'test')]
   const tap = (id: string, now = NOW) => decisionClick({ userId: '100', customId: `decision:${id}:a`, messageContent: 'card', edited: async () => false, respond: async () => {}, clearButtons: async () => {} } as unknown as ButtonClick, dir, now)
   try {
     await tap('0123456789')
@@ -480,6 +480,8 @@ test('a tap on the last open card ends the asking session\'s turn of "you"; with
     await tap('bbbbbbbbbb')
     // No message id on the answered turn: the Decisions page lists the tap from its card, never a second time from the progress log.
     expect([openNeed(info), cleared, answered]).toEqual([false, ['s1'], [undefined]])
+    // Nor is it the operator's reply, which would close the questions the session asked in words.
+    expect(replied).toEqual([])
     // Regression: the tap also ended a merge ask it did not answer, and took its Merge button with it.
     appendFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...open, id: 'cccccccccc' }) + '\n')
     info.progress = { ...info.progress, at: NOW + 1, act: { verb: 'merge', via: 'pr' } }

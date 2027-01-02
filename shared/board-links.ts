@@ -3,12 +3,23 @@
  * Extracted from shared/home-board.ts to keep board modules small and cohesive.
  */
 
-/** A URL as one key, so the same page spelled two ways is one link. */
-export const linkKey = (url: string): string => { try { return new URL(url).href } catch { return url } }
+import { isPrPage, PR, prKey } from './pr-url.js'
+
+/** A URL as one key, so the same page spelled two ways is one link. GitHub reads a PR's owner and repo in any case. */
+export const linkKey = (url: string): string => { try { const { href } = new URL(url), https = href.replace(/^http:/, 'https:'); return PR.test(https) ? https.replace(PR, pr => pr.toLowerCase()) : href } catch { return url } }
 
 export type CheckStatusType = 'pending' | 'success' | 'failure' | 'unknown'
 /** A watched PR's checks in words. */
 export const CHECK_WORDS: Record<CheckStatusType, string | undefined> = { success: 'checks passed', failure: 'checks failed', pending: 'checks running', unknown: undefined }
+
+/** The prKey of the PR whose page or /files a link opens, which a CI mark is for; a comment or commit in one is a link of its own. */
+export const ciKey = (url: string): string => isPrPage(url) ? prKey(url) : linkKey(url)
+
+/** What the watches of a PR know of its checks, by any spelling of its address: one that only waits for the close never learns them. */
+export const checksOf = (watches: readonly { prUrl: string; lastCheckStatus: CheckStatusType }[]): ((prUrl: string) => CheckStatusType) => {
+  const known = new Map(watches.filter(w => w.lastCheckStatus !== 'unknown').map(w => [prKey(w.prUrl), w.lastCheckStatus]))
+  return url => known.get(prKey(url)) ?? 'unknown'
+}
 
 /** As linkKey, a trailing slash apart. */
 export const slashlessKey = (url: string): string => linkKey(url).replace(/\/+$/, '')
@@ -72,12 +83,12 @@ const PR_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/
  */
 export function prMentions(text: string, knownUrls: readonly string[]): { text: string; url?: string }[] {
   // One entry per PR: a PR both watched and a deliverable is still one match.
-  const known = [...new Map(knownUrls.flatMap(u => { const m = PR_URL.exec(u); return m ? [[m[0], { owner: m[1], repo: m[2], n: m[3], url: m[0] }] as const] : [] })).values()]
+  const known = [...new Map(knownUrls.flatMap(u => { const m = PR_URL.exec(u); return m ? [[m[0].toLowerCase(), { owner: m[1]!.toLowerCase(), repo: m[2]!.toLowerCase(), n: m[3], url: m[0] }] as const] : [] })).values()]
   const out: { text: string; url?: string }[] = []
   let at = 0
   for (const m of text.matchAll(/(?:\b([\w.-]+)\/)?(?:\b([\w.-]+))?#(\d+)\b/g)) {
     const [whole, owner, repo, n] = m
-    const hits = known.filter(k => k.n === n && (!repo || k.repo === repo) && (!owner || k.owner === owner))
+    const hits = known.filter(k => k.n === n && (!repo || k.repo === repo.toLowerCase()) && (!owner || k.owner === owner.toLowerCase()))
     if (hits.length !== 1) continue
     if (m.index > at) out.push({ text: text.slice(at, m.index) })
     out.push({ text: whole, url: hits[0]!.url })

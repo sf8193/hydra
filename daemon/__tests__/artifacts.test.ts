@@ -345,6 +345,12 @@ describe('slackLinkLines', () => {
     expect(lines).toEqual([`• <${url}|my PR> ✓`])
   })
 
+  // Guards: a PR in a repo with capitals listed twice, as its watch and as its deliverable.
+  test('a PR is one link however its address is cased', () => {
+    const url = 'https://github.com/Org/MyRepo/pull/1'
+    expect(boardLinks({ watches: [watch({ prUrl: url.toLowerCase() })], artifacts: [url], contextLinks: [] })).toHaveLength(1)
+  })
+
   test('caps total lines at max (default 5), dropping lowest-priority first', () => {
     const lines = slackLinkLines({
       watches: [watch({ prUrl: 'https://github.com/o/r/pull/1' }), watch({ prUrl: 'https://github.com/o/r/pull/2', prNumber: 2 })],

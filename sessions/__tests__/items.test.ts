@@ -6,7 +6,7 @@ import { STATE_DIR } from '../../infra/config.js'
 import { on, type EventMap } from '../../infra/event-bus.js'
 import { applySessionItems, closeAnswerItems, closeItemsByPr, dismissItem, moveItems, stampMergeSha, withdrawItems } from '../items.js'
 import { killsInProgress } from '../kills.js'
-import { sessionItemsOf, ownerItemsOf, registry, SessionRegistry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../registry.js'
+import { sessionItemsOf, registry, SessionRegistry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../registry.js'
 import { isPushedSince, TOMBSTONE_TTL_MS, type ThreadItem } from '../../shared/items.js'
 
 const NOW = 1_800_000_000_000
@@ -47,7 +47,7 @@ test('a guest keeps its items on its own record: its host\'s are neither read, c
   say(host, question)
   const before = JSON.stringify(threadRegistry.get('t-host'))
   say(guest, question, { key: 'with host', on: 'host' })
-  expect([guest.guestItems!.map(i => i.key), guest.guestItems![1]!.on, ownerItemsOf(guest)]).toEqual([['Wire', 'with host'], { kind: 'outside', name: 'host' }, undefined])
+  expect([guest.guestItems!.map(i => i.key), guest.guestItems![1]!.on]).toEqual([['Wire', 'with host'], { kind: 'outside', name: 'host' }])
   closeAnswerItems(guest, NOW)
   expect(withdrawItems(guest, NOW).map(i => i.key)).toEqual(['with host'])
   expect(lives(guest)).toEqual(['answered', 'withdrawn'])

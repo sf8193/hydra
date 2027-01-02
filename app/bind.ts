@@ -26,6 +26,7 @@ import { bindFeeds } from './feeds.js'
 import { bindProgressLog } from './progress-log.js'
 import { bindHandoffLog } from '../infra/handoff-log.js'
 import { bindDashboard } from './dashboard.js'
+import { bindItemClosers } from './item-closers.js'
 
 export function bindDaemon(): void {
   bindPreviewConfig()
@@ -54,4 +55,5 @@ export function bindDaemon(): void {
   bindProgressLog()
   bindHandoffLog()
   bindDashboard()
+  bindItemClosers()
 }

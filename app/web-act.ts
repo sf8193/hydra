@@ -68,8 +68,9 @@ export function actRequest(body: unknown): { key: string; act: Act } | undefined
   const { key, act } = (body ?? {}) as { key?: unknown; act?: Partial<Record<string, unknown>> }
   if (typeof key !== 'string' || !key) return undefined
   if (act?.kind === 'merge') {
-    const { need, sha, base, url, failed, open } = act
-    return typeof need === 'string' && typeof sha === 'string' && /^[0-9a-f]{40,64}$/.test(sha) && typeof base === 'string' && typeof url === 'string' && typeof failed === 'boolean' && typeof open === 'number' ? { key, act: { kind: 'merge', need, sha, base, url, failed, open } } : undefined
+    const { need, askId, sha, base, url, failed, open } = act
+    if (askId !== undefined && !(typeof askId === 'string' && /^a-[0-9a-f]+$/.test(askId))) return undefined
+    return typeof need === 'string' && typeof sha === 'string' && /^[0-9a-f]{40,64}$/.test(sha) && typeof base === 'string' && typeof url === 'string' && typeof failed === 'boolean' && typeof open === 'number' ? { key, act: { kind: 'merge', need, ...(askId && { askId }), sha, base, url, failed, open } } : undefined
   }
   if (act?.kind !== 'answer' || typeof act.id !== 'string' || typeof act.choice !== 'string') return undefined
   const choice = LETTERS.find(l => l === act.choice)

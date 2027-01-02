@@ -13,8 +13,9 @@ import type { DeliverOutcome } from '../../app/targets.js'
 import { spelledBare } from '../../shared/target-kind.js'
 import { receivedLine } from './lines.js'
 import type { RouteTarget, FileRef, SlackActions, ConversationConfig, ConversationEntry, ConversationDeps, Removal } from './conversation-types.js'
+import { isDmPlace } from '../../config/types.js'
 import { isDm, placeName, placesOf, placeOptions, addressOf } from './places.js'
-import { type Item, BATCH_MAX_BYTES, EXTERNAL_AUDIENCE_NOTE, formatDelivery, NEW_TO_MAIN_NOTE, ROUTER_MAIN_NOTE, boundSessionFacts, BOUND_NOTE_ROOM, boundSessionNote, packItems, itemKey, itemOrderTs } from './items.js'
+import { type Item, BATCH_MAX_BYTES, EXTERNAL_AUDIENCE_NOTE, formatDelivery, NEW_TO_MAIN_NOTE, ROUTER_MAIN_NOTE, boundSessionFacts, isTagged, BOUND_NOTE_ROOM, boundSessionNote, packItems, itemKey, itemOrderTs } from './items.js'
 import { cmpTs, insertTs, insertEdit, hasOwed, clearWaitIfDone, keyOf, noteTalk, DELIVERED_KEEP, EDITS_KEEP } from './entries.js'
 import type { Notices } from './notices.js'
 
@@ -595,7 +596,10 @@ export class Delivery {
     const note = fresh ? (routerOf(cfg.hydra, appOfEntry(entry)) === MAIN ? ROUTER_MAIN_NOTE : NEW_TO_MAIN_NOTE) : toSession ? boundSessionNote(items, appName(cfg.hydra.slackApps, appOfEntry(entry)), !!this.host.deps.speaksIn?.(target.to)) : undefined
     const message = formatDelivery(entry, items, { place: placeName(cfg, entry.channel), ...(cfg.workspaceUrl && { workspaceUrl: cfg.workspaceUrl }), ...(note && { note }) })
     const idempotencyKey = `slack-watch-${appPrefix(entry.app, '-')}${entry.channel}-${entry.threadTs}-${itemKey(batch[0])}-${itemKey(batch[batch.length - 1])}-${target.to}`
-    try { return await this.host.deps.deliver({ ...target, conversation: conversationId(entry) }, message, idempotencyKey, batch.some(i => i.operator && ANSWERING_KINDS.includes(i.kind))) } catch (err) {
+    // Written to the app: a tag anywhere, or its own DM. A DM with another person is only overheard.
+    const botDm = placesOf(cfg, entry.channel).some(isDmPlace)
+    const told = batch.filter(i => i.operator && (isTagged(i) || (i.kind === 'dm' && botDm))).map(i => Math.floor(parseFloat(i.ts) * 1000))
+    try { return await this.host.deps.deliver({ ...target, conversation: conversationId(entry) }, message, idempotencyKey, batch.some(i => i.operator && ANSWERING_KINDS.includes(i.kind)), told.length ? Math.max(...told) : undefined) } catch (err) {
       // A deliver that threw: failed (exit 6), as targets.ts's `deliverVia` answers a throw.
       return { ok: false, failure: { kind: 'failed', reason: err instanceof Error ? err.message : String(err) } }
     }
