@@ -5,12 +5,13 @@ import { authorityId, ownerHoldsOf, ownerWaitsOf, registry, type SessionInfo, ty
 import { nextWait, type Wait } from '../shared/waits.js'
 import { listedHolds, toBoardHolds, type ListedHold } from '../shared/holds.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
-import { effectiveTurn, homeStatusMove, standingProgress, turnSeenOf, type EffectiveTurn } from '../infra/home-status.js'
-import { itemsFollowing, itemsOf, linesAreNeeds, openItems, turnsUnder, type HomeStatus, type OverviewItem, type TurnLender } from '../shared/home-board.js'
+import { effectiveTurn, homeStatusMove, standingProgress, turnSeenOf, type CardsByThread, type EffectiveTurn } from '../infra/home-status.js'
+import { itemsFollowing, itemsOf, openItems, turnsUnder, type HomeStatus, type OverviewItem, type TurnLender } from '../shared/home-board.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { owesReply } from './reply-guard.js'
-import { saidOf } from './thread-board.js'
+import { readCards } from './open-cards.js'
+import { askingTurn, saidOf } from './thread-board.js'
 import { nowMs } from '../shared/clock.js'
 import type { ProjectedBoard } from '../shared/project-board.js'
 
@@ -43,10 +44,8 @@ function onWait(wait: Wait | undefined, p: SessionProgress | undefined): Session
 export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: number = nowMs()): EffectiveTurn {
   const wait = nextWait(ownerWaitsOf(info)), p = onWait(wait, standingProgress(info))   // items declare no turn
   const since = status ? statusSince(info.sessionId, status, now) : undefined
-  // A turn of "you" that an overview speaks for is no ask (linesAreNeeds), so no item that follows it may ask it.
-  const holder = p?.holder === 'you' && !linesAreNeeds(p) ? undefined : p?.holder
   return effectiveTurn({
-    declared: p ? { holder, next: p.next, nextUrl: p.nextUrl, ...(p.act ? { act: p.act } : {}), ...(p.phase ? { phase: p.phase } : {}), ...(p.waitUntil !== undefined ? { waitUntil: p.waitUntil } : {}), ...(p.meanwhile ? { meanwhile: p.meanwhile } : {}), ...(p.wokenAt !== undefined ? { wokenAt: p.wokenAt } : {}), at: p.at, since: turnSeenOf(p) } : { ...(wait?.wokenAt !== undefined && { wokenAt: wait.wokenAt }) },
+    declared: p ? { holder: p.holder, next: p.next, nextUrl: p.nextUrl, ...(p.act ? { act: p.act } : {}), ...(p.phase ? { phase: p.phase } : {}), ...(p.waitUntil !== undefined ? { waitUntil: p.waitUntil } : {}), ...(p.meanwhile ? { meanwhile: p.meanwhile } : {}), ...(p.wokenAt !== undefined ? { wokenAt: p.wokenAt } : {}), at: p.at, since: turnSeenOf(p) } : { ...(wait?.wokenAt !== undefined && { wokenAt: wait.wokenAt }) },
     threadUrl: sessionUrl(info),
     ...(wait ? { wait: wait.at } : {}),
     ...(status ? { status } : {}),
@@ -56,22 +55,25 @@ export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: num
   })
 }
 
-/** A session as a lender of its turn (turnsUnder): its effective turn `t`, when it has one, and its own last next step. The one place the turn becomes a lender, for the board's rows and the list's sessions. */
-export const lenderOf = (info: SessionInfo, t: EffectiveTurn): TurnLender => {
+/** A session as a lender of its turn (turnsUnder): its effective turn `t`, when it has one, and its own last next step. The one place the turn becomes a lender, for the board's rows and the list's sessions. A turn of "you" that is no ask of its own (askingTurn) is not lent: an item would ask it by an id no ask has. */
+export const lenderOf = (info: SessionInfo, t: EffectiveTurn, cards: CardsByThread): TurnLender => {
   const holds = toBoardHolds(ownerHoldsOf(info), info.tmuxName, sessionUrl(info))
   const lastNext = info.now ?? standingProgress(info)?.next
+  const lent = t.holder !== 'you' || t.fact || askingTurn(info, cards)?.holder === 'you'
   return {
     sessionId: info.sessionId,
     name: info.tmuxName,
     ...(authorityId(info) ? { parentId: authorityId(info)! } : {}),
-    ...(t.holder ? { turn: { holder: t.holder, ...(t.fact ? { fact: t.fact } : {}), ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.act ? { act: t.act } : {}), ...(t.phase ? { phase: t.phase } : {}), ...(t.waitUntil !== undefined ? { waitUntil: t.waitUntil } : {}), ...(t.meanwhile ? { meanwhile: t.meanwhile } : {}), ...(t.wokenAt !== undefined ? { wokenAt: t.wokenAt } : {}), ...(t.since !== undefined ? { since: t.since } : {}), ...(holds ? { holds } : {}) } } : {}),
+    ...(t.holder && lent ? { turn: { holder: t.holder, ...(t.fact ? { fact: t.fact } : {}), ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.act ? { act: t.act } : {}), ...(t.phase ? { phase: t.phase } : {}), ...(t.waitUntil !== undefined ? { waitUntil: t.waitUntil } : {}), ...(t.meanwhile ? { meanwhile: t.meanwhile } : {}), ...(t.wokenAt !== undefined ? { wokenAt: t.wokenAt } : {}), ...(t.since !== undefined ? { since: t.since } : {}), ...(holds ? { holds } : {}) } } : {}),
     ...(lastNext ? { lastNext } : {}),
   }
 }
 
 /** The sessions as lenders of their turns, each read as a board reads it (its effective turn at its `status`). */
-export const lendersOf = (ss: readonly SessionInfo[], statuses: readonly (HomeStatus | undefined)[], now: number = nowMs()): TurnLender[] =>
-  ss.map((s, i) => lenderOf(s, effectiveTurnOf(s, statuses[i], now)))
+export const lendersOf = (ss: readonly SessionInfo[], statuses: readonly (HomeStatus | undefined)[], now: number = nowMs()): TurnLender[] => {
+  const cards = readCards(now)
+  return ss.map((s, i) => lenderOf(s, effectiveTurnOf(s, statuses[i], now), cards))
+}
 
 /** What a session says it carries, as `hydra list --json` reads it: its last overview, `at` when it was sent, with each item as the board draws it: one that follows its builder (it sent no holder) has that session's effective turn. Absent for a session that has sent none. */
 export const overviewOf = (info: SessionInfo, lenders: readonly TurnLender[]): { overview?: { lead?: string; items: OverviewItem[]; at: number } } => {

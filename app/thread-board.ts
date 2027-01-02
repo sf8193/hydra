@@ -22,15 +22,20 @@ export function heldLive(): (s: SessionInfo) => boolean {
   return s => transport.has(s.sessionId) || !ended.has(s.sessionId)
 }
 
+/** Its standing progress, without a turn of "you" that is no ask of its own: one its overview speaks for, or its open card said again. */
+export function askingTurn(info: SessionInfo, cards: CardsByThread): SessionProgress | undefined {
+  const p = standingProgress(info)
+  return p?.holder === 'you' && (!linesAreNeeds(p) || turnIsCard(p, !!cards.get(info.threadId)?.some(a => a.session === info.tmuxName))) ? { ...p, holder: undefined } : p
+}
+
 /** What a session asks in its `progress` and not in an item: the overview items on the operator, its open `needs_you` lines, and its turn of "you". */
 function saidAsks(info: SessionInfo, cards: CardsByThread): BoardSaid[] {
-  const stands = standingProgress(info)
-  if (!stands) return []
-  const p = turnIsCard(stands, !!cards.get(info.threadId)?.some(a => a.session === info.tmuxName)) ? { ...stands, holder: undefined } : stands
+  const p = askingTurn(info, cards)
+  if (!p) return []
   const own = sessionItemsOf(info), sent = { ...p, askUrls: undefined, ...(p.overview && { overview: { ...p.overview, items: p.overview.items.filter(i => !replacedBy(own, i)) } }) }
   const needs = needsOf({ sessionId: info.sessionId, name: info.tmuxName, url: '', openLines: openLines(info), progress: sent })
   // Behind its lines too: an item of a parent's that follows it asks it by this id.
-  const turn = p.holder === 'you' && p.next && linesAreNeeds(p) ? { text: p.next, askId: saidAskId(info.sessionId, p.next), act: p.act, moveUrl: p.nextUrl, since: turnSeenOf(p) } : undefined
+  const turn = p.holder === 'you' && p.next ? { text: p.next, askId: saidAskId(info.sessionId, p.next), act: p.act, moveUrl: p.nextUrl, since: turnSeenOf(p) } : undefined
   return [...new Map([...needs, ...(turn ? [turn] : [])].map((n): [string, BoardSaid] => {
     const prUrl = mergePrUrl(n), contextMsgId = p.askIds?.['key' in n && n.key ? itemAskKey(n.key, n.text) : lineAskKey(n.text)]
     return [n.askId!, { threadId: info.threadId, sessionId: info.sessionId, askId: n.askId!, rev: Bun.hash.crc32(n.text), text: n.text, askedAt: n.since, canDone: !prUrl, ...('key' in n && n.key && { key: n.key }), ...(prUrl && { prUrl }), ...(contextMsgId && { contextMsgId }) }]

@@ -11,7 +11,8 @@ import { _unbindItemClosersForTesting, bindItemClosers } from '../../app/item-cl
 import { _unbindProgressLogForTesting, bindProgressLog } from '../../app/progress-log.js'
 import { asksNow, boardNow } from '../../app/thread-board.js'
 import { moveKept, recordHome, unlinkRehomed } from '../../app/thread-kept.js'
-import { itemsListed, lendersOf, liveNamesOf, turnOf } from '../../app/turn.js'
+import { effectiveTurnOf, itemsListed, lenderOf, lendersOf, liveNamesOf, turnOf } from '../../app/turn.js'
+import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
 import { decisionsFrom } from '../../app/web-decisions.js'
 import { changesSince, fleetNow } from '../../app/web-fleet.js'
 import { panelOf } from '../../app/web-panel.js'
@@ -130,7 +131,7 @@ test('an item that follows a child by `progress` is no ask of the parent\'s own'
   expect(asksNow()).toEqual([])
 })
 
-// Guards: a parent's item asking its child's turn by an id no ask has, where the child's own overview speaks for that turn.
+// Guards: a parent's item asking its child's turn by an id no ask has, where the child's own overview or open card speaks for that turn.
 test('an item asks its child\'s turn only where that turn is an ask', async () => {
   session('pm', { progress: { inFlight: 'x', next: 'y', needsYou: [], holder: 'me', at: NOW, overview: { at: NOW, items: [{ key: 'K', move: 'fix', builder: 'kid', seen: NOW }] } } })
   const kid = session('kid', { parentId: 's-pm', progress: { inFlight: 'x', next: 'Merge PR #7', needsYou: [], holder: 'you', at: NOW, overview: { at: NOW, items: [{ key: 'L', move: 'tests', holder: 'me', seen: NOW }] } } })
@@ -140,6 +141,15 @@ test('an item asks its child\'s turn only where that turn is an ask', async () =
   kid.progress!.at = NOW + 1
   const turn = [saidAskId('s-kid', 'Merge PR #7')]
   expect(await both()).toEqual([turn, turn])
+  // Its open card said again: the card is the ask.
+  kid.progress!.act = { verb: 'decide', via: 'card' }
+  expect(await both()).toEqual([turn, turn])
+  _setHydraConfigForTesting({ ...EMPTY_CONFIG, decisions: { enabled: true } } as never)
+  appendLog(STATE_DIR, { event: 'asked', kind: 'ask', id: 'card-1', session: 'kid', thread: 't-kid', messageId: 'm', question: 'Which?', options: ['x', 'y'], pick: 'a', at: new Date(NOW).toISOString() } as never)
+  try { expect(await both()).toEqual([['card-1'], ['card-1']]) } finally { rmSync(join(STATE_DIR, DECISIONS_LOG)) }
+  // A guest's card is not its own, and at a dialog the turn is hydra's word: lent as ever.
+  const lent = (by: string, status?: 'plan_mode') => lenderOf(kid, effectiveTurnOf(kid, status, NOW), new Map([['t-kid', [{ session: by } as never]]])).turn?.holder
+  expect([lent('kid'), lent('guest'), lent('kid', 'plan_mode')]).toEqual([undefined, 'you', 'you'])
 })
 
 // Guards: an ask gone from Home because its session crashed, or because the parent whose item shows it did.

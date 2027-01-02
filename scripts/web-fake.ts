@@ -370,8 +370,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
           for (const s of flat(sessions)) {
             const self = s.progress?.self, turn = self?.holder === 'you' && ids.has(saidAskId(s.sessionId, self.move))
             if (turn) s.progress = { ...s.progress!, self: { ...self, holder: 'me' } }
-            // With nothing left that it asks, hydra's call ends too.
-            if ([...ids].some(id => id === troubleAskId(s.sessionId, 'attention') || asks.get(id)?.sessionId === s.sessionId) && !asksInWords(s)) Object.assign(s, { holds: false, ...(s.status.state === 'needs_you' && { status: { ...s.status, state: 'idle' } }) })
+            // With nothing left that it asks, a card or a merge too, hydra's call ends with it.
+            if (ids.has(troubleAskId(s.sessionId, 'attention')) || ([...ids].some(id => asks.get(id)?.sessionId === s.sessionId) && !asksNow().some(a => a.sessionId === s.sessionId && a.kind !== 'trouble'))) Object.assign(s, { holds: false, ...(s.status.state === 'needs_you' && { status: { ...s.status, state: 'idle' } }) })
           }
           quiet = quietAfter(quiet, { kind: 'snooze', askIds: [...ids], until: 0 }, Date.now())
         }
