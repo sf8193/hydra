@@ -185,6 +185,7 @@ function fakeAdapter(provider: 'claude' | 'codex' | 'omp') {
     surface: () => null,
     recoveryPlan: (s: any, o: any) => orig[provider].recoveryPlan(s, o),
     resumeHome: (r: any) => orig[provider].resumeHome?.(r),
+    preflight: (p: any) => orig[provider].preflight?.(p),
   }
 }
 
@@ -363,22 +364,12 @@ describe('handleResumeIntercept — Codex', () => {
     writeFileSync(bin, '#!/bin/sh\necho "usage: codex"\n', { mode: 0o755 })
     const prevBin = process.env.HYDRA_CODEX_BIN
     process.env.HYDRA_CODEX_BIN = bin
-    const { PolicyRefusal } = await import('../../shared/launch-policy.js')
-    const { resolveEngineProgram } = await import('../../engines/engine-program.js')
-    const { codexNoDaemonRefusal } = await import('../../engines/codex-engine-adapter.js')
-    const origLaunch = engines.codex.launch
-    engines.codex.launch = async () => {
-      const p = resolveEngineProgram('codex')
-      const pre = p && !('refusal' in p) ? codexNoDaemonRefusal(p) : undefined
-      if (pre) throw pre.transient ? new Error(pre.refusal) : new PolicyRefusal(pre.refusal)
-      return origLaunch.call(engines.codex, { sessionId: 'x' } as any)
-    }
     try {
       const err = await handleResumeIntercept(msg())
+      expect(launches).toHaveLength(0)
       expect(err).toContain('does not support --no-daemon')
       expect(sent.join('\n')).toContain('does not support --no-daemon')
     } finally {
-      engines.codex.launch = origLaunch
       if (prevBin === undefined) delete process.env.HYDRA_CODEX_BIN
       else process.env.HYDRA_CODEX_BIN = prevBin
       rmSync(dir, { recursive: true, force: true })
