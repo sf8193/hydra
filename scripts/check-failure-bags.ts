@@ -78,9 +78,6 @@ function unwrapShapeWrapper(node: ts.TypeNode): ts.TypeNode | null {
 /** Container wrappers unwrapped only outside `&` factors so `{ ok: false }[] & { b?: true }` does not merge `{ b?: true }` inward. */
 function unwrapContainerWrapper(node: ts.TypeNode): ts.TypeNode | null {
   if (ts.isArrayTypeNode(node)) return node.elementType
-  if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword && ts.isArrayTypeNode(node.type)) {
-    return node.type.elementType
-  }
   if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && CONTAINER_WRAPPERS.has(node.typeName.text) && node.typeArguments?.length === 1) {
     return node.typeArguments[0]
   }
@@ -116,7 +113,7 @@ function expandType(
   if (ts.isUnionTypeNode(node)) {
     const arms: Arm[] = []
     for (const part of node.types) {
-      const res = expandType(part, byName, visiting, consumedLiterals, recordConsumed, false)
+      const res = expandType(part, byName, visiting, consumedLiterals, recordConsumed, inIntersection)
       if (res.overflow) return res
       arms.push(...res.arms)
       if (arms.length > MAX_PRODUCT_ARMS) return { arms: [], overflow: true }
@@ -189,16 +186,32 @@ function mentionsOkFalse(
     if (containerInner) return mentionsOkFalse(containerInner, byName, visited, false)
   }
   if (ts.isTypeLiteralNode(node)) return node.members.some(isOkFalseProperty)
-  if (ts.isUnionTypeNode(node)) return node.types.some(t => mentionsOkFalse(t, byName, visited, false))
+  if (ts.isUnionTypeNode(node)) return node.types.some(t => mentionsOkFalse(t, byName, visited, inIntersection))
   if (ts.isIntersectionTypeNode(node)) return node.types.some(t => mentionsOkFalse(t, byName, visited, true))
   if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
     const def = byName.get(node.typeName.text)
-    if (def && !visited.has(def.name)) {
-      visited.add(def.name)
-      return mentionsOkFalse(def.node, byName, visited, inIntersection)
+    if (def) {
+      const visitKey = `${def.name}:${inIntersection ? 1 : 0}`
+      if (!visited.has(visitKey)) {
+        visited.add(visitKey)
+        return mentionsOkFalse(def.node, byName, visited, inIntersection)
+      }
     }
   }
   return false
+}
+
+/** Record direct top-level TypeLiteralNodes of a composition so overflowing unions skip re-scanning trailing arms regardless of order. */
+function markTopLevelLiterals(node: ts.TypeNode, out: Set<ts.TypeLiteralNode>, inIntersection = false): void {
+  const shapeInner = unwrapShapeWrapper(node)
+  if (shapeInner) { markTopLevelLiterals(shapeInner, out, inIntersection); return }
+  if (!inIntersection) {
+    const containerInner = unwrapContainerWrapper(node)
+    if (containerInner) { markTopLevelLiterals(containerInner, out, false); return }
+  }
+  if (ts.isTypeLiteralNode(node)) { out.add(node); return }
+  if (ts.isUnionTypeNode(node)) { for (const t of node.types) markTopLevelLiterals(t, out, inIntersection); return }
+  if (ts.isIntersectionTypeNode(node)) { for (const t of node.types) markTopLevelLiterals(t, out, true) }
 }
 
 export type FailureBagHit = {
@@ -254,6 +267,7 @@ export function scanFailureBags(
     ): Arm[] => {
       const res = expandType(node, byName, visiting, consumedLiterals, true)
       if (res.overflow) {
+        markTopLevelLiterals(node, consumedLiterals)
         if (isFailureName || mentionsOkFalse(node, byName, new Set(visiting))) {
           overflows.push({ path, line })
         }
