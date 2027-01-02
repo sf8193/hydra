@@ -1,6 +1,7 @@
 // Comment/review selection and feedback message formatting for GitHub PR watches.
 // Pure helpers kept separate from connectors/github/pr-watch.ts's poll orchestration and persistence.
 
+import type { DeliverFailure } from '../../shared/exit-codes.js'
 import { DELIVER_MAX_MESSAGE_BYTES } from '../../shared/constants.js'
 import { storedWakeOn, WAKE_ON_VALUES, wakesOn, type CheckResult, type WakeEvent } from './pr-checks.js'
 
@@ -44,6 +45,14 @@ export type WatchEntry = {
 
 /** Made when its session asked for the PR's merge (pr-watch.ts ensureMergeCloseWatch), only to hear it end: no other session takes it over. */
 export const isCloseOnlyAuto = (e: WatchEntry): boolean => !!e.auto && e.wakeOn?.length === 1 && e.wakeOn[0] === 'close'
+
+/** Whether a notice that failed this way is owed at the next poll. */
+export function retryWatchFailure(kind: DeliverFailure['kind']): boolean {
+  switch (kind) {
+    case 'orphaned': case 'wait': case 'deferred': case 'stuck': case 'failed': case 'unknown': case 'in-flight': return true
+    case 'permanent': case 'gone': case 'uncertain-gone': case 'no-specialist': case 'malformed': return false
+  }
+}
 
 /** Order for pr-watches.json: for each PR, watches WITH feedback come last (explicit feedback last of all),
  *  so an older build that loads into Map<prUrl, WatchEntry> keeps the builder's feedback watch on revert. */

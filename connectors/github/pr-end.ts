@@ -13,6 +13,9 @@ const telling = new Map<string, { since: number; done: Promise<boolean> }>()
 
 export const prEndedTold = (end: PrEnd): boolean => checkIdempotency(keyOf(end)).blocked
 
+/** Someone is telling `to` now, which can take minutes. */
+export const tellingPrEnd = (end: PrEnd): boolean => telling.has(keyOf(end))
+
 /** Runs `tell` unless `to` has been told. Another caller telling it now is waited for, and its failure leaves this one to tell. True: `tell` landed. */
 export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean>): Promise<boolean> {
   const key = keyOf(end)
@@ -25,9 +28,9 @@ export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean>):
   return run
 }
 
-/** The PR was open, or its merge was asked for again, at `at`: its next close is news to everyone. A close told since then stands: an answer can come late. */
-export function forgetPrClosed(prUrl: string, at: number): void {
-  const closed = keyOf({ prUrl, how: 'closed', to: '' })
-  for (const e of listIdempotencyEntries()) if (e.key.startsWith(closed) && e.createdAt <= at) clearIdempotency(e.key)
-  for (const [key, t] of telling) if (key.startsWith(closed) && t.since <= at) telling.delete(key)
+/** The PR was open, or its merge was asked for again, at `at`: its next close is news to everyone, or to `to` alone. A close told since then stands: an answer can come late. */
+export function forgetPrClosed(prUrl: string, at: number, to?: string): void {
+  const closed = keyOf({ prUrl, how: 'closed', to: to ?? '' }), named = (key: string): boolean => to === undefined ? key.startsWith(closed) : key === closed
+  for (const e of listIdempotencyEntries()) if (named(e.key) && e.createdAt <= at) clearIdempotency(e.key)
+  for (const [key, t] of telling) if (named(key) && t.since <= at) telling.delete(key)
 }

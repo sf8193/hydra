@@ -10,6 +10,7 @@ import { autoWatch, ensureMergeCloseWatch, listWatches, prWatchDeps, unwatchPr, 
 import { emit, on, type EventMap } from '../../infra/event-bus.js'
 import { clearIdempotency, listIdempotencyEntries } from '../../infra/idempotency.js'
 import { applySessionItems, dismissItems, moveItems, stampMergeSha } from '../../sessions/items.js'
+import { transport } from '../../sessions/bridge-transport.js'
 import { registry, sessionItemsOf, threadRegistry, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
 import { removeSpecialist, setSpecialist } from '../../sessions/specialists.js'
 import { isPushedSince } from '../../shared/items.js'
@@ -413,11 +414,11 @@ test('hydra\'s own notice reaches a guest by its session', async () => {
   expect(got).toEqual(['s-critic'])
 })
 
-// Guards: a merge from Home recorded as told when its message was posted and no session took it.
+// Guards: a merge from Home recorded as told when its message was posted and no session took it, or hydra's failed notice sent twice at once.
 test('when the asker\'s session did not take what Home said, hydra tells it, or its watch does later', async () => {
   const s = session('kid')
   say(s, merge)
-  refuse = 2   // what closed the ask, and Home after it
+  refuse = 1   // one try, shared by what closed the ask and Home; a second would land
   expect(await tap({ askId: ask(s).askId }, webDeps({ say: async () => false }))).toBe('Merged, but the session was not told: it did not take the message')
   expect(told).toEqual([])
   await _pollAllForTesting()
@@ -509,4 +510,95 @@ test('what the operator writes in Slack answers only when it was to the session,
   expect([lives(s), s.lastOperatorMessageAt]).toEqual([['open', 'open'], NOW + 10])
   await deliverForSlack({ to: '1234567890' }, 'to the app', 'k2', true, NOW + 5)
   expect(lives(s)).toEqual(['answered', 'open'])
+})
+
+// Guards: every PR's polling stopped for as long as one merged PR's message from Home takes to land.
+test('a poll leaves a PR whose end is being told for the next one, and polls the others', async () => {
+  const s = session('kid'), peer = session('peer'), api = prWatchDeps.api, polled: string[] = []
+  say(s, merge)
+  await watchPr('https://github.com/o/r/pull/43', peer.sessionId, peer.threadId, { wakeOn: ['close'] })
+  prWatchDeps.api = async e => { polled.push(e); return api(e) }
+  let take!: (took: boolean) => void
+  const merging = tap({ askId: ask(s).askId }, webDeps({ say: () => new Promise(r => { take = r }) }))
+  while (!take) await settle()
+  await _pollAllForTesting()   // never returns, when it waits for the message
+  expect([polled.some(e => e.endsWith('pulls/43')), told, listWatches().some(w => w.to === 't-kid')]).toEqual([true, [], true])
+  take(true)
+  await merging
+  await _pollAllForTesting()
+  expect([told, listWatches().map(w => w.to)]).toEqual([[], ['t-peer']])
+})
+
+// Guards: an asker that had stopped watching, and whose session has ended, never told when the one notice did not land.
+test('a notice that did not land is tried again though its asker had stopped watching and its session has ended', async () => {
+  const s = session('kid')
+  say(s, merge)
+  unwatchPr(PR)
+  registry.delete(s.sessionId); registry.deleteThread(s.threadId)
+  pr = { ...pr, state: 'closed', merged: true }
+  refuse = 1
+  await _pollAllForTesting()
+  await settle()
+  expect(told).toEqual([])
+  await _pollAllForTesting()
+  expect([told, listWatches()]).toEqual([['t-kid'], []])
+})
+
+// Guards: an ask on an open PR closed by an answer from before the PR was opened again. The head is the same before and after.
+test('a CLOSED answer older than the last OPEN one closes no ask', async () => {
+  const s = session('kid')
+  say(s, merge)
+  for (const [state, at] of [['OPEN', NOW + 1], ['OPEN', NOW + 20], ['CLOSED', NOW + 10]] as const) emit('pr:observed', { prUrl: PR, state, sha: 'aaa', at })
+  await settle()
+  expect([lives(s), told]).toEqual([['open'], []])
+  emit('pr:observed', { prUrl: PR, state: 'CLOSED', sha: 'aaa', at: NOW + 30 })
+  await settle()
+  expect([lives(s), told]).toEqual([['pr_closed'], ['t-kid']])
+})
+
+// Guards: what one of two watches on a PR was asked to do lost at load, because the other spells the address another way.
+test('two watches saved under two spellings load as one that does what both did', () => {
+  const file = join(STATE_DIR, 'pr-watches.json'), cased = 'https://github.com/Org/MyRepo/pull/42'
+  const saved = (prUrl: string, over: object) => ({ prUrl, owner: 'Org', repo: 'MyRepo', prNumber: 42, to: 't-kid', threadId: 't-kid', createdAt: 1, ...over })
+  writeFileSync(file, JSON.stringify([saved(cased.toLowerCase(), { notifyGreen: true, wakeOn: ['green', 'close'], pinMessageId: 'p1' }), saved(cased, { wakeOn: ['feedback'] })]))
+  try { _loadForTesting() } finally { rmSync(file) }
+  expect(listWatches()).toMatchObject([{ prUrl: cased, notifyGreen: true, pinMessageId: 'p1' }])
+  expect([...listWatches()[0]!.wakeOn!].sort()).toEqual(['close', 'feedback', 'green'])
+})
+
+// Guards: a Slack reply that lands while its session is relaunched closing nothing, because it names the launch that ended.
+test('a reply from Slack delivered during a relaunch answers the new launch\'s questions', async () => {
+  const thread = '1234567891'
+  const s = session('kid', { threadId: thread, adapter: { liveness: () => 'alive', isConnected: () => true, deliver: async () => {
+    registry.delete('s-kid')
+    registry.set('s-new', { ...s, sessionId: 's-new' } as SessionInfo); registry.setThread(thread, 's-new')
+    transport.moveQueue('s-kid', 's-new')
+    return { status: 'accepted', via: 'bridge-socket' }
+  } } as never })
+  say(s, question)
+  await deliverForSlack({ to: thread }, 'yes', 'k3', true, NOW + 5)
+  expect([replied.map(r => r.sessionId), lives(s), registry.get('s-new')!.lastOperatorMessageAt]).toEqual([['s-new'], ['answered'], NOW])
+})
+
+// Guards: a thread told that a PR closed told again because another one asked for its merge while it was still closed.
+test('asking for a closed PR\'s merge tells only the one that asked', async () => {
+  const a = session('a'), ab = session('ab')
+  pr = { ...pr, state: 'closed' }
+  for (const s of [a, ab]) { say(s, merge); heads.at(-1)!.resolve('aaa'); await settle() }
+  expect(told).toEqual(['t-a', 't-ab'])
+  say(a, merge); heads.at(-1)!.resolve('aaa'); await settle()
+  expect(told).toEqual(['t-a', 't-ab', 't-a'])
+  expect(await notifyPrEndedOnce({ prUrl: PR, how: 'closed', to: 't-ab' })).toBe(false)
+})
+
+// Guards: every old review comment sent as new, when a merge was asked for while watch_pr was still reading the PR.
+test('a watch a merge ask made while watch_pr read the PR starts at the newest comment too', async () => {
+  const s = session('kid'), api = prWatchDeps.api
+  prWatchDeps.api = async e => {
+    if (e.endsWith('pulls/42')) ensureMergeCloseWatch(PR, s.sessionId, s.threadId)
+    return e.includes('/comments?') ? [{ id: 9, created_at: '', updated_at: '' }] : api(e)
+  }
+  expect(await watchPr(PR, s.sessionId, s.threadId)).toContain('already watching')
+  expect(listWatches()).toMatchObject([{ lastReviewCommentId: 9, lastIssueCommentId: 9 }])
+  expect(listWatches()[0]!.wakeOn).toBeUndefined()
 })

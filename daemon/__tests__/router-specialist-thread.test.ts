@@ -11,6 +11,7 @@ import { _resetBackoff } from '../../infra/recovery-backoff.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { setSpecialistThread } from '../../sessions/specialists.js'
 import { _forThreadForTesting, bindSpecialistThreadDrop, _forgetMemory, _resetHeld, drainRestored, heldCount, loadHeld, MAX_HOLD_MS, _restoreHeldForTesting, RETRY_MS, specialistThreadDeps } from '../../app/specialist-thread.js'
+import { _resetDelivery, _setDeliveryDeps } from '../../app/typed-delivery.js'
 import { fakeAdapter } from './test-harness.js'
 import { setHydra } from './test-hydra.js'
 import { needsOperator } from '../../infra/home-status.js'
@@ -35,6 +36,7 @@ const spawns: any[][] = []
 const timers: Array<() => void> = []
 let failSpawn: string | undefined
 let refused = false
+let engine: Promise<void> | undefined   // set: the engine takes a message only once this resolves
 let clock = 1_000_000
 let n = 0
 const sessions: string[] = []
@@ -48,7 +50,7 @@ beforeAll(async () => {
   spies.push(spyOn(gateway, 'typing').mockImplementation((async () => {}) as any))
   spies.push(spyOn(gateway, 'react').mockImplementation((async () => {}) as any))
   spies.push(setHydra({ operators: [OP], channels: { chan: { requireMention: false } } }))
-  spies.push(spyOn(transport, 'deliver').mockImplementation((async (to: string, m: any) => { if (m.type === 'notification') landed.push({ to, content: m.content }); return refused ? { status: 'rejected', reason: 'gone' } : { status: 'accepted', via: 'bridge-socket' } }) as any))
+  spies.push(spyOn(transport, 'deliver').mockImplementation((async (to: string, m: any) => { if (m.type === 'notification') landed.push({ to, content: m.content }); await engine; return refused ? { status: 'rejected', reason: 'gone' } : { status: 'accepted', via: 'bridge-socket' } }) as any))
   ;(await import('../../app/router.js')).bindRouter()
 })
 afterAll(() => { for (const s of spies) s.mockRestore() })
@@ -67,7 +69,7 @@ function occupy(threadId: string, o: { alive?: boolean; connected?: boolean; lis
 }
 
 beforeEach(() => {
-  landed.length = 0; said.length = 0; spawns.length = 0; timers.length = 0; failSpawn = undefined; refused = false; clock = 1_000_000
+  landed.length = 0; said.length = 0; spawns.length = 0; timers.length = 0; failSpawn = undefined; refused = false; engine = undefined; clock = 1_000_000
   reviveDeps.threadExists = async () => true
   _setDaemonStartedAtForTesting(0)
   specialistThreadDeps.now = () => clock
@@ -217,6 +219,36 @@ test('a message to a session says whether it was taken; one held for a specialis
   refused = true
   try { expect(await took('st-plain-took')).toBe(false) } finally { off() }
   expect(replied).toEqual([])   // and words nobody took close no question
+})
+
+// Guards: a merge from Home counted as told for a week while the message is only in memory, where a restart loses it.
+test('a message held in memory until the session is idle is not taken yet', async () => {
+  occupy('st-plain-hold', { listening: true })
+  const env = { ...process.env }
+  Object.assign(process.env, { HYDRA_TYPED_DELIVERY_MODE: 'hold', HYDRA_TYPED_DELIVERY_USER_IDS: OP })
+  _setDeliveryDeps({ isWorking: async () => true, occupancy: () => 'connected' })
+  try {
+    expect(await (await say('st-plain-hold'))?.took).toBe(false)
+    expect(landed).toEqual([])
+  } finally { process.env = env; _resetDelivery() }
+})
+
+// Guards: a message lost for good. Its hold was deleted by the delivery of an earlier one, still waiting for the engine when the operator killed the session and wrote again.
+test('killed while the engine has not taken the first message: the next one is held on its own, and delivered', async () => {
+  specialist('st-thread-slow')
+  let accept!: () => void
+  engine = new Promise(r => { accept = r })
+  await say('st-thread-slow', 'first'); await settle()
+  expect([landed.length, heldCount('st-thread-slow')]).toEqual([1, 0])   // handed over: nothing is held, so `!stop` interrupts and a kill counts nothing
+  const first = registry.getByThread('st-thread-slow')!
+  registry.delete(first); registry.deleteThread('st-thread-slow')
+  failSpawn = 'no seat'
+  await say('st-thread-slow', 'second'); await settle()
+  accept(); await settle()
+  expect(heldCount('st-thread-slow')).toBe(1)
+  failSpawn = undefined; clock += RETRY_MS + 1; _resetBackoff()
+  timers.shift()!(); await settle()
+  expect(landed.map(l => l.content.includes('second'))).toEqual([false, true])
 })
 
 test('golden: an ordinary session thread is unchanged. Occupied goes to its session; vacant still goes to main, nothing started', async () => {
@@ -427,6 +459,20 @@ describe("a per-conversation specialist's ended conversation thread", () => {
   const made: string[] = []
   afterEach(() => { for (const t of made.splice(0)) threadRegistry.delete(t) })
   beforeAll(() => bindSpecialistThreadDrop())
+
+  // Guards: the same loss while the first start is still running: its end deletes only the hold it was for.
+  test('a start that ends after a kill leaves the hold made since', async () => {
+    specialist('st-thread-rekill')
+    const ends: Array<() => void> = [], ensure = specialistThreadDeps.ensure
+    specialistThreadDeps.ensure = async (...a) => { await new Promise<void>(r => { ends.push(r) }); return ensure(...a) }
+    await say('st-thread-rekill', 'first'); await settle()
+    emitSessionDeath({ sessionId: 'x', tmuxName: 'x', threadId: 'st-thread-rekill' } as any, true)
+    await say('st-thread-rekill', 'second'); await settle()
+    ends[0]!(); await settle()
+    expect([landed, heldCount('st-thread-rekill')]).toEqual([[], 1])
+    ends[1]!(); await settle()
+    expect(landed.map(l => l.content.includes('second'))).toEqual([true])
+  })
 
   test('ended by its idle limit: the reply revives the conversation in its own thread, under its name, and lands there; main gets nothing', async () => {
     const name = perConversation()

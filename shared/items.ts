@@ -139,7 +139,7 @@ function nextItem(was: ThreadItem | undefined, { key, on: onWord, raw }: ItemDel
     }
     // Asked again (ask: "merge" sent), a merge covers the PR's head as it is now: unknown until it is read (mergeAsksToRefresh). An edit that leaves ask out asks nothing anew.
     const merge = kept?.ask === 'merge' ? kept : undefined
-    on = prUrl ? { kind: 'operator', ask: 'merge', ...meta, prUrl, askedSha: raw.ask === undefined && merge ? merge.askedSha : null, ...(merge?.headSha && { headSha: merge.headSha, headShaAt: merge.headShaAt }) }
+    on = prUrl ? { kind: 'operator', ask: 'merge', ...meta, prUrl, askedSha: raw.ask === undefined && merge ? merge.askedSha : null, ...(merge?.headSha && { headSha: merge.headSha, ...(merge.headShaAt !== undefined && { headShaAt: merge.headShaAt }) }) }
       : { kind: 'operator', ask: plain, ...meta }
   } else {
     const child = ctx.resolveChild(onWord)

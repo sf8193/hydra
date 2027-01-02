@@ -97,5 +97,5 @@ A decision card waiting on the operator is a need of its session on the Home boa
 Decided by the operator on 2027-01-01 (decision `05c5b31432`). The session that asked for the merge (the builder) is told, once, that its PR merged or closed. Rejected: telling the parent only, and telling both.
 
 - **A merge from Home.** The builder is told. The automatic watch of a session above it ends without a word: hydra knows who asked, and the parent hears the outcome from its builder, so its own notice would be the same news twice. A watch someone asked for (`watch_pr`) still tells its session.
-- **A merge on GitHub.** Every watch on the PR tells its session, a parent's automatic one included: nobody tapped Merge for a known builder, so hydra silences none.
+- **A merge on GitHub.** Every watch on the PR that wakes on `close` (the default) tells its session, a parent's automatic one included: nobody tapped Merge for a known builder, so hydra silences none. One whose `wake_on` leaves `close` out ends without a word.
 - **Until sessions write items.** A merge ask is what makes hydra follow a PR for a builder that has no watch on it, and no session writes one until Step 6 of the items work. Until then, a builder with no watch does not hear of a merge on GitHub.

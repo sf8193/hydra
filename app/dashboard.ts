@@ -34,6 +34,7 @@ import { currentHydraConfig } from '../infra/hydra-config.js'
 import { DEFAULT_LAYOUT, LINE_MODULES, NEEDS_LAYOUT, lineOf, type HolderGroup, type HomeLayout, type HomeModule, type HomeSetting } from '../shared/home-layout.js'
 import { nest, rowCount } from '../shared/home-tree.js'
 import { classicTab } from './home-classic.js'
+import { linkKey } from '../shared/board-links.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 import { nowMs } from '../shared/clock.js'
 import { on } from '../infra/event-bus.js'
@@ -313,7 +314,7 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
         // Newest artifacts first, as `links` has them.
         prs: [...r.watches.map(w => w.prUrl), ...r.artifacts.toReversed()],
         // The PRs a folded session watches are the row's too: no item holding one leaves it in this line, since that session has no row.
-        ci: [...new Map([...r.watches, ...kids.flatMap(k => k.watches)].map(w => [w.prUrl, w] as const)).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
+        ci: [...new Map([...r.watches, ...kids.flatMap(k => k.watches)].map(w => [linkKey(w.prUrl), w] as const)).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         ...(p && r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),
         ...board,
       },

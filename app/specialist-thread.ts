@@ -174,18 +174,23 @@ export function holdForSpecialist(threadId: string, specialist: string, msg: Inb
   if (!hold.draining && !hold.waiting) void drain(threadId, hold)
 }
 
+/** `hold` is done with. One made since, for a message written after a kill, stays. */
+function release(threadId: string, hold: Hold): void {
+  if (holds.get(threadId) === hold) holds.delete(threadId)
+  persist()
+}
+
 async function drain(threadId: string, hold: Hold): Promise<void> {
   hold.draining = true
   try {
     expire(threadId, hold)
-    if (!hold.items.length) { holds.delete(threadId); persist(); return }
+    if (!hold.items.length) { release(threadId, hold); return }
     // The thread may belong to another specialist now, or to none (hydra.toml changed, or the conversation's session was killed, while the messages waited).
     const owner = whoseThread(threadId)
     if (!owner) {
       const dropped = hold.items.length
       hold.items = []
-      holds.delete(threadId)
-      persist()
+      release(threadId, hold)
       const them = dropped === 1 ? 'it' : 'them'
       await tell(threadId, hold, hold.conversationId !== undefined
         ? await notInThread(threadId, hold, hold.conversationId, dropped)
@@ -207,8 +212,7 @@ async function drain(threadId: string, hold: Hold): Promise<void> {
         // Cleared before telling: a message that arrives meanwhile starts a hold of its own.
         const dropped = hold.items.length
         hold.items = []
-        holds.delete(threadId)
-        persist()
+        release(threadId, hold)
         await tell(threadId, hold, `⚠️ ${hold.lastError}. ${count(dropped)} not delivered. Check \`hydra specialist show ${hold.specialist}\`, then send ${dropped === 1 ? 'it' : 'them'} again.`)
         return
       }
@@ -240,8 +244,7 @@ async function drain(threadId: string, hold: Hold): Promise<void> {
       hold.items.shift()
       persist()
     }
-    holds.delete(threadId)
-    persist()
+    release(threadId, hold)
   } finally {
     hold.draining = false
   }

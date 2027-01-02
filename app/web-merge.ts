@@ -121,9 +121,8 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
     // Only once the telling is under way: what closes the ask tells its session too, unless someone is.
     emit('pr:observed', { prUrl: pr.facts.url, state: 'MERGED', title: pr.facts.title, sha: pr.facts.sha, at: nowMs() })
     const settled = (async () => {
-      await told
-      // Not told in the chat, hydra tells it, unless what closed the ask has.
-      await notifyPrEndedOnce({ ...end, title: pr.facts.title })
+      // Not told in the chat, hydra tells it: asked for now, this shares the notice of what closed the ask.
+      await Promise.all([told, notifyPrEndedOnce({ ...end, title: pr.facts.title })])
       if (prEndedTold(end)) return undefined
       process.stderr.write(`daemon: web: ${end.prUrl} merged, but ${end.to} was not told: ${failed}\n`)   // the tap may have been answered by now
       return `Merged, but the session was not told: ${failed}`

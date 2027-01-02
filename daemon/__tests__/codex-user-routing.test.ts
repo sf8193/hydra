@@ -24,7 +24,7 @@ describe('Codex user-message routing ratchet', () => {
 
   test('both router paths use the shared helper', () => {
     expect(source).toMatch(/return enqueueUserMessage\(msg, targetSessionId, chatId, before\)/)
-    expect(source).toMatch(/await enqueueUserMessage\(msg, targetSessionId, effectiveChatId\)/)
+    expect(source).toMatch(/\{ handed, taken \} = enqueueUserMessage\(msg, targetSessionId, effectiveChatId\)/)
   })
 
   test('! captures the interrupt promise and hands it to the reserved slot', () => {

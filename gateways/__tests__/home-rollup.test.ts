@@ -217,6 +217,14 @@ describe('the sessions under an overview-sending one are rolled into its items',
     expect(discord(rows)).toContain(`✗ [#555](${pr(555)})`)
   })
 
+  // Guards: one PR watched by two sessions that type its repo in different cases, listed twice, or without its CI mark on the item that links it.
+  test('a PR watched under another case is one in the CI line, and marks the item that links it', () => {
+    const cased = (url: string) => url.replace(/github\.com\/([^/]+\/[^/]+)/, (_, repo) => `github.com/${repo.toUpperCase()}`)
+    const watched = (name: string, url: string, n: number) => (rows: Row[]) => edit(rows, name, { watches: [{ prUrl: url, prNumber: n, lastCheckStatus: 'failure' }] as never })
+    expect(discord(watched('squid', cased(pr(555)), 555)(watched('owl', pr(555), 555)(pmRows()))).match(/#555\]/g)).toHaveLength(1)
+    expect(discord(pmRows().map(r => ({ ...r, watches: r.watches.map(w => ({ ...w, prUrl: cased(w.prUrl) })) })))).toContain(`[PR #1949](<${pr(1949)}>) ✓`)
+  })
+
   test('a named builder in trouble is a chip that says so', () => {
     const rows = edit(pmRows(), 'crab', { status: 'login_required' })
     expect(discord(rows)).toContain(`🦀 [crab](<${thread('crab-thread')}>) (Login needed)`)

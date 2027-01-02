@@ -263,7 +263,12 @@ async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived:
   if (opts.wanted && !opts.wanted()) return WITHDRAWN
   const r = await deliverToSession(info, text, { ...opts, ...(specialist && { meta: { specialist } }) })
   if (!r.ok) return r
-  if (opts.fromOperator) { markOperatorWrote(info); if (opts.toldAt !== undefined) operatorReplied(info, opts.toldAt); registry.debouncedPersist() }
+  if (opts.fromOperator) {
+    const now = registry.get(transport.current(info.sessionId)) ?? info   // relaunched while it was delivered: the new launch has it
+    markOperatorWrote(now)
+    if (opts.toldAt !== undefined) operatorReplied(now, opts.toldAt)
+    registry.debouncedPersist()
+  }
   return { ok: true, status: r.status, ...(r.proof && { proof: r.proof }), sessionId: info.sessionId, sessionName: info.tmuxName, threadId: info.threadId, revived, ...(specialist && { specialist }) }
 }
 

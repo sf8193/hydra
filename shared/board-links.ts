@@ -3,8 +3,8 @@
  * Extracted from shared/home-board.ts to keep board modules small and cohesive.
  */
 
-/** A URL as one key, so the same page spelled two ways is one link. */
-export const linkKey = (url: string): string => { try { return new URL(url).href } catch { return url } }
+/** A URL as one key, so the same page spelled two ways is one link. GitHub reads a PR's owner and repo in any case. */
+export const linkKey = (url: string): string => { try { return new URL(url).href.replace(/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\//, pr => pr.toLowerCase()) } catch { return url } }
 
 export type CheckStatusType = 'pending' | 'success' | 'failure' | 'unknown'
 /** A watched PR's checks in words. */

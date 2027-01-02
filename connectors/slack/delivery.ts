@@ -596,9 +596,9 @@ export class Delivery {
     const note = fresh ? (routerOf(cfg.hydra, appOfEntry(entry)) === MAIN ? ROUTER_MAIN_NOTE : NEW_TO_MAIN_NOTE) : toSession ? boundSessionNote(items, appName(cfg.hydra.slackApps, appOfEntry(entry)), !!this.host.deps.speaksIn?.(target.to)) : undefined
     const message = formatDelivery(entry, items, { place: placeName(cfg, entry.channel), ...(cfg.workspaceUrl && { workspaceUrl: cfg.workspaceUrl }), ...(note && { note }) })
     const idempotencyKey = `slack-watch-${appPrefix(entry.app, '-')}${entry.channel}-${entry.threadTs}-${itemKey(batch[0])}-${itemKey(batch[batch.length - 1])}-${target.to}`
-    // Written to the app: a tag, or its own DM. A DM with another person is only overheard.
+    // Written to the app: a tag anywhere, or its own DM. A DM with another person is only overheard.
     const botDm = placesOf(cfg, entry.channel).some(isDmPlace)
-    const told = batch.filter(i => i.operator && (i.kind === 'mention' || (i.kind === 'dm' && botDm))).map(i => Math.floor(parseFloat(i.ts) * 1000))
+    const told = batch.filter(i => i.operator && (i.kind === 'mention' || i.routed?.tagged || (i.kind === 'dm' && botDm))).map(i => Math.floor(parseFloat(i.ts) * 1000))
     try { return await this.host.deps.deliver({ ...target, conversation: conversationId(entry) }, message, idempotencyKey, batch.some(i => i.operator && ANSWERING_KINDS.includes(i.kind)), told.length ? Math.max(...told) : undefined) } catch (err) {
       // A deliver that threw: failed (exit 6), as targets.ts's `deliverVia` answers a throw.
       return { ok: false, failure: { kind: 'failed', reason: err instanceof Error ? err.message : String(err) } }

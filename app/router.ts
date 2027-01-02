@@ -165,9 +165,7 @@ async function deliverToSession(msg: InboundMessage, targetSessionId: string, be
   // Nothing here may yield before enqueueUserMessage: its ingress slot is reserved synchronously.
   void gateway.typing(msg.channelId).catch(() => {})
   const ack = ackReactionOf()
-  if (ack) {
-    void gateway.react(msg.channelId, msg.id, ack).catch(() => {})
-  }
+  if (ack) void gateway.react(msg.channelId, msg.id, ack).catch(() => {})
 
   const sessionInfo = registry.get(targetSessionId)
   if (sessionInfo) {
@@ -185,27 +183,27 @@ async function deliverToSession(msg: InboundMessage, targetSessionId: string, be
   }
   const chatId = sessionInfo?.threadId ?? msg.channelId
 
-  return enqueueUserMessage(msg, targetSessionId, chatId, before)
+  return enqueueUserMessage(msg, targetSessionId, chatId, before).taken
 }
 
 /**
- * Reserve the session's ingress slot synchronously, then enrich and deliver
- * as a distinct next turn. `before` (a `!` interrupt) is awaited inside the
- * slot so the stripped message is admitted only after the interrupt settles. Whether the session took it, or holds it for its next idle.
+ * Reserve the session's ingress slot synchronously, then enrich and deliver as a distinct next turn. `before` (a `!` interrupt) is
+ * awaited inside the slot so the stripped message is admitted only after the interrupt settles. `handed`: it left for the session.
+ * `taken`: whether the session took it, which an engine may say a minute later.
  */
-function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId: string, before?: Promise<unknown>): Promise<boolean> {
+function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId: string, before?: Promise<unknown>): { handed: Promise<void>; taken: Promise<boolean> } {
   noteHeard(registry.get(targetSessionId)?.threadId)   // in use: boot recovery measures idle from this
-  let sent: Promise<DeliveryResult> | undefined
-  return reserveUserIngress(targetSessionId, async () => {
+  let sent: Promise<DeliveryResult> | undefined, held = false
+  const handed = reserveUserIngress(targetSessionId, async () => {
     const { content, meta } = await buildNotificationPayload(msg, chatId, targetSessionId)
     // Trusted senders may be pasted or held (typed-delivery.ts) to avoid the harness's mid-turn "not from your user" warning.
     // A pasted or held message does not reach the bridge now, so the reply guard is armed here for every outcome.
-    await deliverUserMessage(targetSessionId, content, meta, () => { sent = transport.deliver(targetSessionId, {
-      type: 'notification', content, allowPiggyback: true,
-      deferUntilTurnComplete: true, meta,
-    }) })
+    held = (await deliverUserMessage(targetSessionId, content, meta, () => { sent = transport.deliver(targetSessionId, { type: 'notification', content, allowPiggyback: true, deferUntilTurnComplete: true, meta }) })).by === 'held'
     notePendingReply(transport.current(targetSessionId), meta)   // relaunched for the tools since it was picked: the new launch owes it
-  }, { before }).then(() => answerOnceTaken(sent, targetSessionId, msg))
+  }, { before })
+  const taken = handed.then(() => answerOnceTaken(sent, targetSessionId, msg, held))
+  taken.catch(() => {})   // for a caller that waits only for `handed`
+  return { handed, taken }
 }
 
 // ---------------------------------------------------------------------------
@@ -218,7 +216,7 @@ export function bindRouter(): void {
   setHeldDelivery(async (msg, info) => {
     info.lastActive = nowMs()
     registry.debouncedPersist()
-    await enqueueUserMessage(msg, info.sessionId, info.threadId)
+    await enqueueUserMessage(msg, info.sessionId, info.threadId).handed
   })
 
   gateway.onThreadDelete(onThreadDeleted)
@@ -305,6 +303,7 @@ export function bindRouter(): void {
       if (msg.isThread) threadRegistry.markEndSeen(registry.resolveThreadId(msg))   // the operator wrote here: a crash that ended the thread's last session is seen, no longer trouble (endIsTrouble)
       // A run in its prelude (`review +owner-prompted`) takes the operator's prose; every command still goes to its handler.
       const takenByRun = async () => {
+        if (msg.tapped) return false   // what a tap says for them ("Merged: …") is the session's news, not their word on the review
         const thread = registry.resolveThreadId(msg), run = getRunByThread(thread)
         // Kept before the run acts: an `approve` launches the critic, and a restart there must not lose the word.
         if (run && (run.protocol.isPrelude(run.phase) || run._leavingPrelude || run.heldOperatorWords)) keepCommand(msg)
@@ -847,9 +846,7 @@ export function bindRouter(): void {
     void gateway.typing(msg.channelId).catch(() => {})
 
     const ack = ackReactionOf()
-    if (ack) {
-      void gateway.react(msg.channelId, msg.id, ack).catch(() => {})
-    }
+    if (ack) void gateway.react(msg.channelId, msg.id, ack).catch(() => {})
 
     let targetSessionId = 'main'
     let effectiveChatId = chat_id
@@ -882,6 +879,8 @@ export function bindRouter(): void {
     if (heldHearer) return heldHearer
     if (targetSessionId === 'main') targetSessionId = hearerOf(msg)?.sessionId ?? 'main'   // a session bound to this chat (bind_session) hears it before main
     if (targetSessionId === 'main') msg.isThread ? gateway.noSessionFor?.(msg.channelId) : noteMainChannel(msg.channelId)
-    await enqueueUserMessage(msg, targetSessionId, effectiveChatId)
+    const { handed, taken } = enqueueUserMessage(msg, targetSessionId, effectiveChatId)
+    await handed
+    return msg.isThread && targetSessionId === 'main' ? undefined : { took: taken }   // main has a thread's message only when its session is gone: that one did not take it
   }
 }
