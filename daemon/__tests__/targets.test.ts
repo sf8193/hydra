@@ -167,7 +167,7 @@ describe('the landing', () => {
     paneProbe.stuckState = (name: string) => name === live.tmuxName ? { kind: 'unknown_dialog' } as any : null
     expect(await deliverToTarget({ to: 'tg-stuck' }, 'm', opts)).toEqual({ ok: false, failure: { kind: 'no-specialist', reason: 'no such specialist: tg-stuck' } }) // not all digits
     const name = specialist('tg-stuck')
-    expect(await deliverToTarget({ to: name }, 'm', { ...opts, idempotencyKey: `tg-k-${++n}` })).toEqual({ ok: false, failure: { kind: 'deferred', reason: `stuck: unknown_dialog — ${live.tmuxName} is waiting on a dialog: answer it in its pane or as its thread says; do not kill it`, cause: 'it is waiting on a dialog' } })
+    expect(await deliverToTarget({ to: name }, 'm', { ...opts, idempotencyKey: `tg-k-${++n}` })).toEqual({ ok: false, failure: { kind: 'stuck', reason: `stuck: unknown_dialog — ${live.tmuxName} is waiting on a dialog: answer it in its pane or as its thread says; do not kill it`, cause: 'it is waiting on a dialog' } })
     expect(written).toBe(0)
     paneProbe.stuckState = () => null
     expect(await deliverToTarget({ to: name }, 'm', opts)).toMatchObject({ ok: true, status: 'delivered' })
@@ -178,7 +178,7 @@ describe('the landing', () => {
     const held = occupy('tg-held', { connected: false })   // ten minutes old: past the grace window
     paneProbe.stuckState = (n: string) => n === held.tmuxName ? { kind: 'unknown_dialog' } as any : null
     const r = await deliverToTarget({ to: name }, 'm', { ...opts, queue: true })
-    expect(r).toMatchObject({ ok: false, failure: { kind: 'deferred' } })
+    expect(r).toMatchObject({ ok: false, failure: { kind: 'stuck' } })
     expect((r as any).failure.reason).toStartWith('stuck: unknown_dialog — ')
     expect((r as any).failure.reason).toContain('do not kill it')
     expect(transport.messageQueues.get(held.sessionId) ?? []).toHaveLength(0)

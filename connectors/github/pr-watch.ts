@@ -6,7 +6,7 @@ import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { atomicWriteFileSync, formatDuration, safeSend } from '../../infra/util.js'
 import { getSpecialist, specialistForThread } from '../../sessions/specialists.js'
 import type { DeliverOpts, DeliverOutcome } from '../../app/targets.js'
-import { deliverFailureExit } from '../../shared/exit-codes.js'
+import { deliverFailureExit, type DeliverFailure } from '../../shared/exit-codes.js'
 import { timed } from '../../shared/loop-watch.js'
 import { ghApiFetch, ghLogin, loadGhToken, type PrRef } from './gh-api.js'
 import { carryOwnPosts, forgetOwnPosts, ownPostsOn, recordOwnPost, type PostReport } from './own-posts.js'
@@ -296,6 +296,13 @@ function watchThreadTarget(entry: WatchEntry): string {
   return entry.to === 'main' ? 'main' : getSpecialist(entry.to)?.threadId ?? entry.threadId
 }
 
+function retryWatchFailure(kind: DeliverFailure['kind']): boolean {
+  switch (kind) {
+    case 'orphaned': case 'wait': case 'deferred': case 'stuck': case 'failed': case 'in-flight': return true
+    case 'permanent': case 'gone': case 'no-specialist': case 'malformed': return false
+  }
+}
+
 /** Keyed, queued delivery to the watching session's live thread (reused by merged/closed and wake-on-green; no revive, no lowPriority). */
 async function deliverToWatchThread(entry: WatchEntry, eventKey: string, note: string): Promise<{ outcome: DeliverOutcome; transient: boolean; changed: boolean }> {
   const wasTracked = hasWatch(entry)
@@ -304,9 +311,8 @@ async function deliverToWatchThread(entry: WatchEntry, eventKey: string, note: s
   const outcome = await ports.deliver({ to }, note, {
     initiator: 'pr-watch', source: 'pr-watch', idempotencyKey: `prwatch:${entry.prUrl}:${eventKey}:${to}`, queue: true,
   })
-  // Exits 4-7 are transient (orphaned/booting/busy/backing off/in flight): retry next poll under the same key.
-  const exit = outcome.ok ? undefined : deliverFailureExit(outcome.failure)
-  const transient = exit !== undefined && exit >= 4 && exit <= 7
+  // Retry next poll under the same key (keeps `stuck` retryable, matching legacy exits 4-7).
+  const transient = !outcome.ok && retryWatchFailure(outcome.failure.kind)
   const changed = (wasTracked && !hasWatch(entry)) || entry.to !== toBefore
   return { outcome, transient, changed }
 }

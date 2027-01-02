@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test'
-import { deliverFailureExit, deliverFailureFlags, isUncertainDeliverFailure, outcomeOf, type DeliverExit, type DeliverFailure } from '../../app/targets.js'
-import { deliverWord } from '../../shared/exit-codes.js'
+import { deliverFailureExit, deliverFailureFlags, deliverFailureWord, isUncertainDeliverFailure, outcomeOf, type DeliverExit, type DeliverFailure } from '../../app/targets.js'
+import { deliverWord, type DeliverWord } from '../../shared/exit-codes.js'
 
 test('a rejection the engine marks retryable lands as deferred (exit 5), so a caller retries it (#782)', () => {
   const l = outcomeOf({ status: 'rejected', retryable: true, reason: 'turn is busy' }, false)
@@ -33,22 +33,25 @@ test('only a send that may have landed is uncertain', () => {
   expect(uncertain({ status: 'rejected', retryable: true, reason: 'x' })).toBe(false)
 })
 
-test('deliverFailureExit and deliverFailureFlags derive the exact exit code and wire flags for every kind', () => {
-  const cases: Array<[DeliverFailure, DeliverExit, Record<string, true> | undefined, boolean]> = [
-    [{ kind: 'permanent', reason: 'too large' }, 3, { permanent: true }, false],
-    [{ kind: 'gone', reason: 'dead' }, 3, undefined, false],
-    [{ kind: 'gone', reason: 'rejected', uncertain: true }, 3, { uncertain: true }, true],
-    [{ kind: 'orphaned', reason: 'no bridge' }, 4, undefined, false],
-    [{ kind: 'wait', reason: 'at max' }, 5, { wait: true }, false],
-    [{ kind: 'deferred', reason: 'booting' }, 5, undefined, false],
-    [{ kind: 'failed', reason: 'error' }, 6, undefined, false],
-    [{ kind: 'failed', reason: 'unknown', uncertain: true }, 6, { uncertain: true }, true],
-    [{ kind: 'in-flight', reason: 'pending' }, 7, undefined, false],
-    [{ kind: 'no-specialist', reason: 'missing' }, 8, undefined, false],
-    [{ kind: 'malformed', reason: 'bad' }, 8, { malformed: true }, false],
+test('deliverFailureExit, deliverFailureWord, and deliverFailureFlags derive the exact values for every kind', () => {
+  const cases: Array<[DeliverFailure, DeliverExit, DeliverWord, Record<string, true> | undefined, boolean]> = [
+    [{ kind: 'permanent', reason: 'too large' }, 3, 'failed', { permanent: true }, false],
+    [{ kind: 'gone', reason: 'dead' }, 3, 'failed', undefined, false],
+    [{ kind: 'gone', reason: 'rejected', uncertain: true }, 3, 'failed', { uncertain: true }, true],
+    [{ kind: 'orphaned', reason: 'no bridge' }, 4, 'failed', undefined, false],
+    [{ kind: 'wait', reason: 'at max' }, 5, 'deferred', { wait: true }, false],
+    [{ kind: 'deferred', reason: 'booting' }, 5, 'deferred', undefined, false],
+    [{ kind: 'stuck', reason: 'stuck: unknown_dialog — waiting' }, 5, 'failed', undefined, false],
+    [{ kind: 'failed', reason: 'error' }, 6, 'failed', undefined, false],
+    [{ kind: 'failed', reason: 'unknown', uncertain: true }, 6, 'failed', { uncertain: true }, true],
+    [{ kind: 'in-flight', reason: 'pending' }, 7, 'deferred', undefined, false],
+    [{ kind: 'no-specialist', reason: 'missing' }, 8, 'failed', undefined, false],
+    [{ kind: 'malformed', reason: 'bad' }, 8, 'failed', { malformed: true }, false],
   ]
-  for (const [failure, exit, flags, uncertain] of cases) {
+  for (const [failure, exit, word, flags, uncertain] of cases) {
     expect(deliverFailureExit(failure)).toBe(exit)
+    expect(deliverFailureWord(failure)).toBe(word)
+    expect(deliverWord(exit, failure.reason)).toBe(word)
     expect(deliverFailureFlags(failure)).toEqual(flags)
     expect(isUncertainDeliverFailure(failure)).toBe(uncertain)
   }

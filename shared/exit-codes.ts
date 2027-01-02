@@ -50,12 +50,13 @@ export type DeliverFailureFlags = { permanent?: true; wait?: true; malformed?: t
 
 /**
  * Tagged failure union for `DeliverOutcome` (matching `ReviveFailure` in `app/revive-thread.ts`).
- * Exit codes and CLI wire flags are derived solely by `deliverFailureExit` and `deliverFailureFlags`.
+ * Exit codes, result words, and CLI wire flags are derived solely by the helpers below.
  * - `permanent`: message exceeds `DELIVER_MAX_MESSAGE_BYTES`; drop it, alert, never retry.
  * - `gone`: dead, missing, withdrawn, contested/held elsewhere, held schedule names, `SpecialistError` exit 3, or non-retryable rejection (`uncertain` when `mayHaveLanded`).
  * - `orphaned`: running with no bridge connected (or `main` disconnected).
  * - `wait`: per-conversation specialist at `max_sessions`, or older Slack waiters ahead.
- * - `deferred`: booting, unreachable, settling, still ending, retryable rejection, `SpecialistError` exit 5, or stuck on a dialog (`stuck:`).
+ * - `deferred`: booting, unreachable, settling, still ending, retryable rejection, or `SpecialistError` exit 5.
+ * - `stuck`: waiting on a dialog or prompt on screen (`STUCK_PREFIX`); exit 5, result word `failed` (waiting does not clear it).
  * - `failed`: backing off, relaunch hold, died during delivery, broken socket, bridge absent after reachability check, thrown deliver, `SpecialistError` exit 6, or unknown outcome (`uncertain` when outcome unknown).
  * - `in-flight`: a delivery with this idempotency key is still pending.
  * - `no-specialist`: declared target names no specialist record.
@@ -67,6 +68,7 @@ export type DeliverFailure =
   | { kind: 'orphaned'; reason: string }
   | { kind: 'wait'; reason: string }
   | { kind: 'deferred'; reason: string; cause?: string }
+  | { kind: 'stuck'; reason: string; cause?: string }
   | { kind: 'failed'; reason: string; cause?: string; uncertain?: true }
   | { kind: 'in-flight'; reason: string }
   | { kind: 'no-specialist'; reason: string }
@@ -79,11 +81,28 @@ export function deliverFailureExit(failure: DeliverFailure): DeliverExit {
     case 'gone': return 3
     case 'orphaned': return 4
     case 'wait':
-    case 'deferred': return 5
+    case 'deferred':
+    case 'stuck': return 5
     case 'failed': return 6
     case 'in-flight': return 7
     case 'no-specialist':
     case 'malformed': return 8
+  }
+}
+
+/** Single owner of the `DeliverWord` for a failed delivery, without sniffing `STUCK_PREFIX`. */
+export function deliverFailureWord(failure: DeliverFailure): DeliverWord {
+  switch (failure.kind) {
+    case 'wait':
+    case 'deferred':
+    case 'in-flight': return 'deferred'
+    case 'permanent':
+    case 'gone':
+    case 'orphaned':
+    case 'stuck':
+    case 'failed':
+    case 'no-specialist':
+    case 'malformed': return 'failed'
   }
 }
 
@@ -97,6 +116,7 @@ export function deliverFailureFlags(failure: DeliverFailure): DeliverFailureFlag
     case 'failed': return failure.uncertain ? { uncertain: true } : undefined
     case 'orphaned':
     case 'deferred':
+    case 'stuck':
     case 'in-flight':
     case 'no-specialist': return undefined
   }

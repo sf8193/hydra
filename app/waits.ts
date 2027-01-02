@@ -20,7 +20,7 @@ import { nowMs } from '../shared/clock.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 import { readWaitCall, waitCancelledForOperator, waitsForOperator, waitSetText, waitStuckForOperator, waitsText, waitsUncertainForOperator, wakeText, WAIT_SOURCE, WAITS_PAUSE_MS, WAITS_PAUSED, type Wait, type WAIT_TOOL } from '../shared/waits.js'
 import { dropWaits, removeWaits, storeWaits, threadHolding, threadWaits, waitsOn } from '../sessions/waits.js'
-import { deliverFailureExit, deliverToTarget, isUncertainDeliverFailure, type DeliverFailure } from './targets.js'
+import { deliverToTarget, isUncertainDeliverFailure, type DeliverFailure } from './targets.js'
 
 /** How long a delivered wait's key is kept: past any retry of a delivery that landed while the record still held the wait (a crash between the two). */
 const KEY_TTL_MS = 7 * 86_400_000
@@ -98,7 +98,7 @@ function whyStuck(info: SessionInfo | undefined, failure: DeliverFailure): strin
     case 'orphaned': return 'it runs but is not connected to hydra (type `resume` here to reconnect it)'
   }
   const cause = 'cause' in failure ? failure.cause : undefined
-  return cause ?? (deliverFailureExit(failure) === 5 ? 'it is busy starting or ending' : failure.reason)
+  return cause ?? (failure.kind === 'deferred' ? 'it is busy starting or ending' : failure.reason)
 }
 
 /** The waits a step is delivering: a revive can outlast the clock's step. By wait, not by thread: a revive in a new thread takes its waits there. */
@@ -187,7 +187,7 @@ async function wake(fromThreadId: string): Promise<void> {
     // Brought back for it, or starting anyway: the wait lands once it is connected.
     if (there && (occupancy(there) === 'starting' || transport.isSettling(there.sessionId))) { starting.set(threadId, nowMs()); return }
     // Deleted while hydra was not there to hear of it: its waits end, as they do when it is (onThreadDeleted).
-    if (deliverFailureExit(f) === 3 && gateway.isThreadId(threadId) && !(await gateway.threadExists(threadId))) return dropWaits(threadId, 'the thread was deleted')
+    if (f.kind === 'gone' && gateway.isThreadId(threadId) && !(await gateway.threadExists(threadId))) return dropWaits(threadId, 'the thread was deleted')
     return tellStuck(threadId, batch, whyStuck(there, f), now)
   }
   for (const id of new Set([fromThreadId, threadId])) forgetStarts(id)

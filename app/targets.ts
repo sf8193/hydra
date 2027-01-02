@@ -25,8 +25,8 @@ import { untilKilled } from './session-lifecycle.js'
 import { aboutToRevive, currentRecoveryDeps, reviveThreadForDelivery } from './recovery.js'
 import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
-import { WITHDRAWN, deliverFailureExit, deliverFailureFlags, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure, type DeliverFailureFlags } from '../shared/exit-codes.js'
-export { deliverFailureExit, deliverFailureFlags, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure, type DeliverFailureFlags }
+import { STUCK_PREFIX, WITHDRAWN, deliverFailureExit, deliverFailureFlags, deliverFailureWord, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure, type DeliverFailureFlags } from '../shared/exit-codes.js'
+export { deliverFailureExit, deliverFailureFlags, deliverFailureWord, isUncertainDeliverFailure, type DeliverExit, type DeliverFailure, type DeliverFailureFlags }
 import { markOperatorWrote } from '../infra/home-status.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { sessionNameForms } from '../shared/session-name.js'
@@ -134,7 +134,7 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
   const occ = occupancy(info)
   const refused = senderRefusal(info, occ)
   if (refused) {
-    if (refused.exit === 5) return { ok: false, failure: { kind: 'deferred', reason: refused.reason, ...(refused.cause && { cause: refused.cause }) } }
+    if (refused.exit === 5) return { ok: false, failure: { kind: refused.reason.startsWith(STUCK_PREFIX) ? 'stuck' : 'deferred', reason: refused.reason, ...(refused.cause && { cause: refused.cause }) } }
     return { ok: false, failure: { kind: refused.exit === 4 ? 'orphaned' : 'gone', reason: refused.reason } }
   }
   // Like a booting one, an unreachable session (its host cannot answer) takes a `queue` send: its bridge flushes the queue on connect.
