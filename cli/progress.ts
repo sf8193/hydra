@@ -1,5 +1,5 @@
-// `hydra progress <platform>`: the calling session sets its own progress on the Home board from a script, with no model step. It reads one progress
-// object on stdin (what set_progress takes) and sends it with the session's own identity (HYDRA_SESSION_ID and HYDRA_SESSION_TOKEN, which the
+// `hydra progress <platform>`: the calling session sets its own progress on the Home board from a script, with no model step. It reads one
+// object on stdin (what set_progress takes: `now` and `items`, or a `progress`, bare or under that name) and sends it with the session's own identity (HYDRA_SESSION_ID and HYDRA_SESSION_TOKEN, which the
 // session's shell and any script it runs inherit); the daemon applies it through the one writer set_progress uses (app/own-record.ts).
 // Exit codes (docs/exit-codes.md): 0 set (an overview cut or with links dropped is stored, and the note is on stdout); 1 refused or unusable (including no daemon running for the platform) (the reason on stderr; the old progress is kept), or
 // an overview refused whole while the rest was stored (stderr says which: `overview refused, ...` then `stored anyway: ...`; the board keeps its last overview); 75 the daemon did not
@@ -14,7 +14,7 @@ import { GATEWAY_PLATFORMS, isChatPlatform } from '../shared/gateways/index.js'
 /** Far above the largest progress hydra keeps (24 items, each field a few hundred characters): a bound on what a script can hand the daemon. */
 export const MAX_PROGRESS_BYTES = 256 * 1024
 
-export const PROGRESS_USAGE = `usage: hydra progress <${GATEWAY_PLATFORMS.join('|')}>   (one progress object as JSON on stdin: {"in_flight": "...", "next": "...", "needs_you": [], "holder": "me"}, as set_progress takes it)`
+export const PROGRESS_USAGE = `usage: hydra progress <${GATEWAY_PLATFORMS.join('|')}>   (one progress object as JSON on stdin: {"in_flight": "...", "next": "...", "needs_you": [], "holder": "me"}, or {"now": "...", "items": []}, as set_progress takes it)`
 
 /** What the confined launches' sandbox does to this command, said plainly: they cannot reach the daemon's socket, and nothing here widens that. */
 const CONFINED_WHY = 'this session is restricted or write-confined, so it cannot reach the daemon\'s socket; use the set_progress tool (or a reply\'s progress) instead'
@@ -24,7 +24,7 @@ type Env = Record<string, string | undefined>
 /** The one progress object on stdin, or why it is not one. `null` is an object the daemon refuses (it keeps what the session last said). */
 export function parseProgressInput(text: string): { progress: unknown } | { error: string } {
   if (Buffer.byteLength(text) > MAX_PROGRESS_BYTES) return { error: `stdin is over ${MAX_PROGRESS_BYTES / 1024} KB: a progress is a few short lines (the overview holds at most 24 items)` }
-  if (!text.trim()) return { error: 'no progress on stdin: send one JSON object, {"in_flight": "...", "next": "...", "needs_you": [], "holder": "me"}' }
+  if (!text.trim()) return { error: 'no progress on stdin: send one JSON object, {"in_flight": "...", "next": "...", "needs_you": [], "holder": "me"} or {"now": "...", "items": []}' }
   try { return { progress: JSON.parse(text) } } catch (e) { return { error: `stdin is not JSON (${(e as Error).message})` } }
 }
 

@@ -41,7 +41,6 @@ import { deliverFailureExit, deliverFailureFlags, deliverFailureWord, deliverToT
 import { readTarget, spelled } from '../shared/target-kind.js'
 import { deliverWord, EX_TEMPFAIL } from '../shared/exit-codes.js'
 import { formatWithdrawnItemsNote } from '../shared/items.js'
-import type { ToolArgsMap } from '../shared/tool-args.js'
 import { parseCLIRequest, type CLIConversationPost, type CLIRequest, type CLIRequestFor, type CLIResponse } from '../shared/cli-protocol.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
 import { operatorIds } from '../sessions/access.js'
@@ -53,7 +52,7 @@ import { loopHealth, timed } from '../shared/loop-watch.js'
 import { formatWorktrees, worktreeRows } from './session-worktrees.js'
 import { proposeConfigChange, voidProposal } from './config-proposals.js'
 import { runsInProgress } from './protocol/state.js'
-import { setProgress } from './own-record.js'
+import { setProgressByScript } from './own-record.js'
 import { activeHoldsKillNote } from './holds.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -407,7 +406,7 @@ async function handleConfigVoid(req: CLIRequestFor<'config-void'>): Promise<CLIR
   return r.ok ? respond(req, true, { id, closed: r.closed, cards: r.cards }) : respond(req, false, `nothing was voided: ${r.error}`)
 }
 
-// `hydra progress`: the calling session's own progress, with nothing posted and no reply bookkeeping touched (setProgress, the one writer
+// `hydra progress`: the calling session's own progress, with nothing posted and no reply bookkeeping touched (setProgressByScript, through the one writer
 // set_progress uses). Who it writes for is the session the token proves, if its kind may call set_progress; the HYDRA_SESSION_ID the CLI also sends must be that session, so a
 // token cannot be used under another's id. A script writes and exits, so the record is kept at once (reply's debounce would lose it to a restart).
 function handleProgress(req: CLIRequestFor<'progress'>): CLIResponse {
@@ -418,7 +417,7 @@ function handleProgress(req: CLIRequestFor<'progress'>): CLIResponse {
   // The tool's own gate (main, and any kind of session not given set_progress, is refused here, as the bridge refuses the tool): a CLI is no way round it.
   if (!isToolAllowed(caller.sessionId, 'set_progress')) return respond(req, false, `progress not changed: ${refusalText(caller.sessionId, 'set_progress')}`)
   try {
-    const text = setProgress(caller.sessionId, { progress: req.params.progress as ToolArgsMap['set_progress']['progress'] })
+    const text = setProgressByScript(caller.sessionId, req.params.progress)
     registry.persist()
     return respond(req, true, text)
   } catch (err) {

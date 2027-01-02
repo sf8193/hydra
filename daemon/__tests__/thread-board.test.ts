@@ -9,6 +9,7 @@ import { _closeFeedWindowsForTesting, _resetFeedsForTesting, bindFeeds } from '.
 import { __test as classic } from '../../app/home-classic.js'
 import { _unbindItemClosersForTesting, bindItemClosers } from '../../app/item-closers.js'
 import { _unbindProgressLogForTesting, bindProgressLog } from '../../app/progress-log.js'
+import { setProgress } from '../../app/own-record.js'
 import { asksNow, boardNow } from '../../app/thread-board.js'
 import { moveKept, recordHome, unlinkRehomed } from '../../app/thread-kept.js'
 import { effectiveTurnOf, itemsListed, lenderOf, lendersOf, liveNamesOf, turnOf } from '../../app/turn.js'
@@ -150,6 +151,16 @@ test('an item asks its child\'s turn only where that turn is an ask', async () =
   // A guest's card is not its own, and at a dialog the turn is hydra's word: lent as ever.
   const lent = (by: string, status?: 'plan_mode') => lenderOf(kid, effectiveTurnOf(kid, status, NOW), new Map([['t-kid', [{ session: by } as never]]])).turn?.holder
   expect([lent('kid'), lent('guest'), lent('kid', 'plan_mode')]).toEqual([undefined, 'you', 'you'])
+})
+
+// Guards: a session told to ask again, as an item, what its open decision card asks.
+test('the turn that says an open card again is not among what the switch to items ended', () => {
+  const s = session('a')
+  const switched = () => { s.progress = { inFlight: 'x', next: 'Pick a region', needsYou: [], holder: 'you', act: { verb: 'decide', via: 'card' }, at: NOW }; return setProgress('s-a', { now: null, items: [] }) }
+  expect(switched()).toContain('"Pick a region". Send again')
+  _setHydraConfigForTesting({ ...EMPTY_CONFIG, decisions: { enabled: true } } as never)
+  appendLog(STATE_DIR, { event: 'asked', kind: 'ask', id: 'card-1', session: 'a', thread: 't-a', messageId: 'm', question: 'Which region?', options: ['x', 'y'], pick: 'a', at: new Date(NOW).toISOString() } as never)
+  try { expect(switched()).toBe('set, nothing posted') } finally { rmSync(join(STATE_DIR, DECISIONS_LOG)) }
 })
 
 // Guards: an ask gone from Home because its session crashed, or because the parent whose item shows it did.
@@ -484,4 +495,13 @@ test('a deleted thread no longer stands for the one it took over, with decisions
     onThreadDeleted('t-new')
     expect(recordHome('472d35be-061a-43d8-bd50-eba33b094694')).toBe('472d35be-061a-43d8-bd50-eba33b094694')
   }
+})
+
+// Guards: an ask of a `progress` that the first write with items ended staying open for good in the log.
+test('the log says what went with a `progress` that items took the place of', () => {
+  bindProgressLog()
+  const s = session('a', { progress: { inFlight: 'x', next: 'build', needsYou: [], holder: 'me', at: NOW, overview: { at: NOW, items: [{ key: 'Tax', move: 'file', holder: 'you', seen: NOW }] } } })
+  s.progress!.overview!.items.push({ key: 'Wire', move: 'send', holder: 'you', seen: NOW }, { key: 'Old', move: 'x', holder: 'you', seen: NOW, dismissed: NOW })
+  setProgress(s.sessionId, { now: null, items: [question] })
+  expect(logged().map(e => [e.key, e.holder])).toEqual([['Wire', { from: 'new', to: 'you' }], ['a', { from: 'me' }], ['Tax', { from: 'you', to: 'removed' }]])
 })

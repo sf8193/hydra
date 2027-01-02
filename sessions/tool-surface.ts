@@ -120,6 +120,13 @@ const withheldFromHelper = (sessionId: string, toolName: string): boolean =>
 export const hasWaits = (sessionId: string, kind: ToolBase = sessionId === 'main' ? 'master_orchestrator' : registry.get(sessionId)?.sessionType ?? 'thread_owner'): boolean =>
   BASE_TOOLS[kind].has(WAIT_TOOL) && !withheldFromHelper(sessionId, WAIT_TOOL)
 
+/** Whether `HYDRA_V5_SESSIONS` (names, comma-separated, or `*`) puts a session launched now as `name` on the items API: `reply` and `set_progress` with `now` and `items`. */
+export const launchesOnItemsApi = (name: string): boolean =>
+  (process.env.HYDRA_V5_SESSIONS || '').split(',').map(s => s.trim()).some(s => s !== '' && (s === '*' || s === name))
+
+/** Whether this session is on the items API: as its launch had it, so the tools it loaded never change under it. Main has no record. */
+export const usesV5ItemsApi = (sessionId: string): boolean => sessionId === 'main' ? launchesOnItemsApi(sessionId) : registry.get(sessionId)?.itemsApi === true
+
 /** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the ticket reporter where `reportsTickets` allows and the standards' tool where `takesStandards` does. */
 export function getToolsForSession(sessionId: string): SessionTool[] {
   const tools = toolsOf(sessionId).filter(t => !withheldFromHelper(sessionId, t.name))
@@ -139,15 +146,16 @@ function withoutDecisions(t: SessionTool): SessionTool {
 }
 
 function toolsOf(sessionId: string): SessionTool[] {
+  const v5 = usesV5ItemsApi(sessionId)
   if (sessionId === 'main') {
-    return computeToolsForSession('master_orchestrator', new Set<Capability>(['main_handoff']))
+    return computeToolsForSession('master_orchestrator', new Set<Capability>(['main_handoff']), undefined, v5)
   }
   const info = registry.get(sessionId)
   // A pending session has not reached registry.set() or Stage 5 verification yet, even if it declared restrictions.
   if (!info && pendingSession(sessionId)) return []
-  if (isWriteConfinedSession(sessionId)) return computeToolsForSession(info?.sessionType ?? 'thread_owner', new Set(), { descriptions: info?.toolDescriptions, inputSchemas: info?.toolInputSchemas }).filter(t => CONFINED_TOOLS.has(t.name))
+  if (isWriteConfinedSession(sessionId)) return computeToolsForSession(info?.sessionType ?? 'thread_owner', new Set(), { descriptions: info?.toolDescriptions, inputSchemas: info?.toolInputSchemas }, v5).filter(t => CONFINED_TOOLS.has(t.name))
   if (isRestrictedSession(sessionId)) {
-    const tools = computeToolsForSession('restricted', new Set(), { descriptions: info?.toolDescriptions, inputSchemas: info?.toolInputSchemas })
+    const tools = computeToolsForSession('restricted', new Set(), { descriptions: info?.toolDescriptions, inputSchemas: info?.toolInputSchemas }, v5)
     // send_to_thread is advertised only to a specialist with someone to send to; the call is held to the list at the gate either way.
     return sendsToOf(info).length ? tools : tools.filter(t => t.name !== 'send_to_thread')
   }
@@ -162,6 +170,7 @@ function toolsOf(sessionId: string): SessionTool[] {
       descriptions: info.toolDescriptions,
       inputSchemas: info.toolInputSchemas,
     },
+    v5,
   )
 }
 

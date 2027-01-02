@@ -204,7 +204,7 @@ export async function endForFreshStart(info: SessionInfo): Promise<boolean> {
  * complete instead of writing a letter and spawning an idle successor. Never sent on an operator-typed `handoff`.
  */
 export const FINISHED_SESSION_ESCAPE =
-  'If your work is finished and nothing is pending (no open asks, no report owed), call set_progress with phase "complete" and stop — do not write a letter or hand off.'
+  'If your work is finished and nothing is pending (no open asks, no report owed), call set_progress with phase "complete" (where it takes now and items: now null and every item on "done") and stop — do not write a letter or hand off.'
 
 export function handoffRequest(artifact: string, requester: string | undefined, note?: string): string {
   return [

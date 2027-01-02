@@ -24,6 +24,7 @@ function run(args: string[], io: Partial<ProgressIO> & { stdin?: string }, socke
 
 test('stdin is one JSON value: an object goes on, empty or non-JSON is refused before any request', async () => {
   expect(parseProgressInput(GOOD)).toEqual({ progress: { in_flight: 'merging', next: 'confirm', needs_you: [] } })
+  expect(parseProgressInput('{"now":"x","items":[]}')).toEqual({ progress: { now: 'x', items: [] } })
   expect(parseProgressInput('null')).toEqual({ progress: null })   // the daemon refuses it: null keeps what the session last said
   expect('error' in parseProgressInput('  \n')).toBe(true)
   expect('error' in parseProgressInput('{nope')).toBe(true)

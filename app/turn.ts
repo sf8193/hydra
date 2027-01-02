@@ -1,7 +1,8 @@
 // A session's turn as hydra sees it: its own word (progress.holder), unless a fact hydra holds says otherwise (effectiveTurn, infra/home-status.ts).
 // This gathers the facts that live in the app and the registry; the board, list_sessions and `hydra list --json` each read the answer from here.
 import { asksOf } from '../sessions/asks.js'
-import { authorityId, ownerHoldsOf, ownerWaitsOf, registry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { authorityId, ownerHoldsOf, ownerWaitsOf, registry, sessionItemsOf, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { openItems as openOwn } from '../shared/items.js'
 import { nextWait, type Wait } from '../shared/waits.js'
 import { listedHolds, toBoardHolds, type ListedHold } from '../shared/holds.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
@@ -11,7 +12,8 @@ import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { owesReply } from './reply-guard.js'
 import { readCards } from './open-cards.js'
-import { askingTurn, saidOf } from './thread-board.js'
+import { askingTurn, hasOwnCard } from './legacy-progress-adapter.js'
+import { saidOf } from './thread-board.js'
 import { nowMs } from '../shared/clock.js'
 import type { ProjectedBoard } from '../shared/project-board.js'
 
@@ -58,8 +60,8 @@ export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: num
 /** A session as a lender of its turn (turnsUnder): its effective turn `t`, when it has one, and its own last next step. The one place the turn becomes a lender, for the board's rows and the list's sessions. A turn of "you" that is no ask of its own (askingTurn) is not lent: an item would ask it by an id no ask has. */
 export const lenderOf = (info: SessionInfo, t: EffectiveTurn, cards: CardsByThread): TurnLender => {
   const holds = toBoardHolds(ownerHoldsOf(info), info.tmuxName, sessionUrl(info))
-  const lastNext = info.now ?? standingProgress(info)?.next
-  const lent = t.holder !== 'you' || t.fact || askingTurn(info, cards)?.holder === 'you'
+  const lastNext = info.now ?? (standingProgress(info)?.next || openOwn(sessionItemsOf(info)).find(i => i.text)?.text)
+  const lent = t.holder !== 'you' || t.fact || askingTurn(info, hasOwnCard(info, cards))?.holder === 'you'
   return {
     sessionId: info.sessionId,
     name: info.tmuxName,

@@ -26,7 +26,7 @@ import { LOCAL_HOST } from '../../shared/host-protocol.js'
 import { hostForSpawn, localEngineRefusal, pinnedHost } from '../placement.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
 import { formatThreadName } from '../../gateways/discord-thread-name.js'
-import { hasWaits } from '../../sessions/tool-surface.js'
+import { hasWaits, launchesOnItemsApi } from '../../sessions/tool-surface.js'
 import { flushEarlyBridge, resolveListenState, spawnToolNames } from './channel.js'
 import {
   buildInitialPrompt, continuesThread, recordAndAnnounceSpawn,
@@ -249,6 +249,7 @@ async function spawnOnHost(host: HostName, args: {
   const hostDefaultCwd = (!launchCwd && (!worktree || (isFork && !!worktreeTarget))) || undefined
   // Its token for the hydra CLI and bridge registration (cli-caller.ts): the session gets the token, its record only the hash.
   const issued = issueSessionToken()
+  const itemsApi = launchesOnItemsApi(tmuxName) || undefined
   // Note hash and host before launch so a fast bridge connecting before registry.set() is authenticated without premature tools/flushes.
   notePendingSessionToken(sessionId, issued.hash, host, tmuxName)
   let launched: Awaited<ReturnType<EngineAdapter['launch']>>
@@ -266,7 +267,7 @@ async function spawnOnHost(host: HostName, args: {
         ...(continuation && { continuation }),
         ...(thread.pendingReplace && { replacingSessionId: thread.pendingReplace.existing.sessionId }),
         threadId: thread.threadId, sessionType: spawnType, ...(policy && { policy }),
-        ...(!hasWaits(sessionId, spawnType) && { ownTimers: true as const }),
+        ...(!hasWaits(sessionId, spawnType) && { ownTimers: true as const }), ...(itemsApi && { itemsApi }),
       }).catch(async (err: unknown) => {
         if (writeConfinedPolicy && err instanceof PolicyRefusal && thread.threadId) await tellThread(thread.threadId, err.message)
         throw err
@@ -308,7 +309,7 @@ async function spawnOnHost(host: HostName, args: {
         ...(engineProfile(engine).losesFirstTurnToExpiredLogin ? { spawnPrompt: prompt } : {}),
         initiator: carry.initiator,
         sessionTokenHash: issued.hash,
-        bridgeToken: true,
+        bridgeToken: true, itemsApi,
         parentId: carry.parentId ?? null,
         ...launchCounts(carry.parentId, originType, !!opts?.owesReport),
         ephemeral: opts?.ephemeral,

@@ -57,19 +57,22 @@ describe('CodexEngineAdapter.launch', () => {
     }))
     try {
       // Simulate codex writing its first hook event right after start (launch clears any stale file before starting).
+      let told: readonly string[] = []
       const hookWriter = {
-        install: (homeDir: string, sid: string) => {
+        install: (homeDir: string, sid: string, _name: string, toolEnv: readonly string[]) => {
+          told = toolEnv
           installer.install(homeDir, sid)
           setTimeout(() => writeFileSync(codexStateFile(sid), JSON.stringify({ threadId: 'T-hook-orig', homeName: 'oldhome', transcriptPath: '/tmp/r.jsonl', live: 'idle' })), 5)
         },
       }
       const adapter = codexAdapter(undefined, hookWriter)
       fake.alive(baseInput.tmuxName)
-      const r = await adapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid } })
+      const r = await adapter.launch({ ...baseInput, continuation: { kind: 'resume-session', fromSessionId: priorSid }, itemsApi: true })
       const cmd = fake.calls().findLast(c => c.startsWith('new-session'))!
       expect(installer.calls).toEqual([`install ${codexHomeDir('oldhome')} new-sid`])
       expect(cmd).toContain(`export CODEX_HOME='${codexHomeDir('oldhome')}'`)
       expect(cmd).toContain(`export HYDRA_CODEX_HOME_NAME='oldhome'`)
+      expect([told, cmd.includes('export HYDRA_V5_API=1')]).toEqual([['HYDRA_V5_API=1'], true])
       expect(cmd).toContain(`codex resume 'T-hook-orig' -m 'gpt'`)
       expect(cmd).toContain('--dangerously-bypass-approvals-and-sandbox')
       expect(cmd).toContain('--dangerously-bypass-hook-trust')
