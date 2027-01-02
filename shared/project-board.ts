@@ -130,7 +130,9 @@ export function projectBoard({ threads, sessions, said = [], decisions = [], sno
     return { threadId, ...(sessionId && { sessionId }), ...(sessionId && guests.has(sessionId) && { guest: true as const }), ...(top && top !== own && { under: { threadId: top.threadId, normKey: top.item.normKey } }) }
   }
 
-  const saidAbove = new Set([...sameAs.keys()].flatMap(({ item: { on } }) => on.kind === 'operator' ? [on.askId] : []))
+  /** Whether an item above draws this one; one of `saidItems` draws only itself. */
+  const drawnAbove = (e: Entry): boolean => { const up = sameAs.get(e); return !!up && (!up.said || drawnAbove(up)) }
+  const saidAbove = new Set([...sameAs.keys()].filter(drawnAbove).flatMap(({ item: { on } }) => on.kind === 'operator' ? [on.askId] : []))
   // An item whose card is open is that card's to answer: a guest's card its own, never its host's.
   const caseOf = (by: { threadId: string; sessionId?: string }, key: string): string => `${guests.has(by.sessionId ?? '') ? by.sessionId : by.threadId}\n${normalizeItemKey(key)}`
   const carded = new Set(decisions.flatMap(d => d.case ? caseOf(d, d.case) : []))
@@ -153,8 +155,6 @@ export function projectBoard({ threads, sessions, said = [], decisions = [], sno
 
   const asked = new Set(allAsks.map(a => a.askId)), childOf = new Map([...sameAs].map(([child, parent]) => [parent, child]))
   const groups: Pick<ProjectedBoard, 'onYou' | 'onMe' | 'onOthers' | 'notStarted'> = { onYou: [], onMe: [], onOthers: [], notStarted: [] }
-  /** Whether an item above draws this one; one of `saidItems` draws only itself. */
-  const drawnAbove = (e: Entry): boolean => { const up = sameAs.get(e); return !!up && (!up.said || drawnAbove(up)) }
   for (const e of entries) {
     if (e.said || drawnAbove(e)) continue
     let said = e, via = e.item.on

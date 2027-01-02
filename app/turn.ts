@@ -60,7 +60,7 @@ export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: num
 /** A session as a lender of its turn (turnsUnder): its effective turn `t`, when it has one, and its own last next step. The one place the turn becomes a lender, for the board's rows and the list's sessions. A turn of "you" that is no ask of its own (askingTurn) is not lent: an item would ask it by an id no ask has. */
 export const lenderOf = (info: SessionInfo, t: EffectiveTurn, cards: CardsByThread): TurnLender => {
   const holds = toBoardHolds(ownerHoldsOf(info), info.tmuxName, sessionUrl(info))
-  const lastNext = info.now ?? standingProgress(info)?.next ?? openOwn(sessionItemsOf(info)).find(i => i.text)?.text
+  const lastNext = info.now ?? (standingProgress(info)?.next || openOwn(sessionItemsOf(info)).find(i => i.text)?.text)
   const lent = t.holder !== 'you' || t.fact || askingTurn(info, hasOwnCard(info, cards))?.holder === 'you'
   return {
     sessionId: info.sessionId,

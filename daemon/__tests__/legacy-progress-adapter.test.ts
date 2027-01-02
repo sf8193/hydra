@@ -4,6 +4,7 @@ import { __test as dash } from '../../app/dashboard.js'
 import { saidAsks, saidItems } from '../../app/legacy-progress-adapter.js'
 import { recordReply, setProgress } from '../../app/own-record.js'
 import { asksNow, boardNow, saidOf } from '../../app/thread-board.js'
+import { lendersOf } from '../../app/turn.js'
 import { dismissAsks } from '../../app/web-quiet.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { applySessionItems } from '../../sessions/items.js'
@@ -27,7 +28,7 @@ const clear = (): void => {
 type Sent = { holder?: unknown; next?: string; needs_you?: string[]; overview?: unknown }
 const progress = (s: SessionInfo, sent: Sent) => setProgress(s.sessionId, { progress: { in_flight: 'x', next: 'build', needs_you: [], holder: 'me', ...sent } as never })
 const items = (s: SessionInfo, ...sent: unknown[]) => applySessionItems(s, null, sent)
-const read = (s: SessionInfo) => saidItems(s, saidAsks(s)).map(i => [i.key, i.on.kind === 'session' ? i.on.threadId : i.on.kind, i.text])
+const read = (s: SessionInfo) => saidItems(s, saidAsks(s, false)).map(i => [i.key, i.on.kind === 'session' ? i.on.threadId : i.on.kind, i.text])
 const asks = () => asksNow().map(a => a.text).sort()
 async function home(): Promise<Record<string, string[]>> {
   const b = await dash!.homeBoards(async (_s, waits) => ({ status: waits ? 'needs_you' : 'idle', actionable: false, oauthUrl: null }))('', true, 40, { modules: ['on_you', 'on_me', 'on_others'] })
@@ -118,10 +119,37 @@ test('a PR asked for in a `progress` and in an item is one ask, and the item\'s 
   const url = 'https://github.com/o/r/pull/9', pm = session('pm'), kid = session('kid', { parentId: 's-pm' })
   items(pm, { key: 'PR', on: 'you', ask: 'merge', url, text: 'it' })
   progress(kid, { overview: { items: [{ key: 'API', move: 'the API', holder: 'you', act: { verb: 'merge', via: 'pr' }, move_url: 'https://github.com/O/r/pull/9/files' }] } })
-  expect([asks(), (await home()).you, saidItems(kid, saidAsks(kid))[0]!.on]).toMatchObject([['the API'], ['kid API: the API'], { ask: 'merge', prUrl: url }])
+  expect([asks(), (await home()).you, saidItems(kid, saidAsks(kid, false))[0]]).toMatchObject([['the API'], ['kid API: the API'], { on: { ask: 'merge', prUrl: url } }])
+  expect(saidItems(kid, saidAsks(kid, false))[0]).not.toHaveProperty('url')
   kid.deadAt = 1; kid.adapter = fakeAdapter({ liveness: () => 'dead' }); has.mockImplementation(id => id !== 's-kid')
   threadRegistry.get('t-kid')!.sessionHistory[0]!.endedAt = 1
   expect([asks(), (await home()).you]).toEqual([['it', 'the API'], ['pm PR: it']])
+})
+
+// Guards: an ask with a link of its own (a page to pay on) losing it with the merge asks' second copy of theirs.
+test('only a merge ask of a `progress` leaves its link to its PR', () => {
+  const s = session('a')
+  progress(s, { overview: { items: [{ key: 'Tax', move: 'pay', holder: 'you', move_url: 'https://x.test/tax' }] } })
+  expect(saidItems(s, saidAsks(s, false))[0]!.url).toBe('https://x.test/tax')
+})
+
+// Guards: the one merge ask going to a child whose `progress` parent does not draw it, and off the row of the item that does.
+test('of two asks for one PR, the one an item above draws stands', async () => {
+  const url = 'https://github.com/o/r/pull/9', pm = session('pm'), kid = session('kid', { parentId: 's-pm' }), pm2 = session('pm2'), kid2 = session('kid2', { parentId: 's-pm2' })
+  progress(pm, { overview: { items: [{ key: 'PR', move: 'it', builder: 'kid' }] } })
+  items(kid, { key: 'PR', on: 'you', ask: 'merge', url, text: 'older' })
+  sessionItemsOf(kid).forEach(i => { if (i.on.kind === 'operator') i.on.askedAt = 1 })
+  items(pm2, { key: 'PR', on: 'kid2', text: 'it' })
+  items(kid2, { key: 'PR', on: 'you', ask: 'merge', url, text: 'newer' })
+  expect([asks(), (await home()).you]).toEqual([['newer'], ['pm2>kid2 PR: newer']])
+})
+
+// Guards: a session with no next step lending none, though it has an item open.
+test('a `progress` with no next step lends the words of an open item', () => {
+  const s = session('a')
+  items(s, { key: 'Wire', on: 'me', text: 'send it' })
+  progress(s, { next: '' })
+  expect(lendersOf([s], [])[0]!.lastNext).toBe('send it')
 })
 
 // Guards: an ask placed under an item of a session the board leaves out.

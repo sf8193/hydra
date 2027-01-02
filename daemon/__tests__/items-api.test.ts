@@ -177,6 +177,39 @@ test('the first write with items ends the old `progress`, and names what it aske
   expect(info.progress).toBeDefined()
 })
 
+// Guards: what a session asked gone from Home for a list of which nothing was taken; `[]`, or real work in `now`, no longer ending it.
+test('a list with nothing taken and no `now` leaves the old `progress`', async () => {
+  const info = registry.get('v5')!
+  const after = async (now: string | number | null, items: unknown[]) => { info.progress = { inFlight: 'x', next: 'y', needsYou: ['Pay it?'], holder: 'me', at: Date.now() }; const { text } = await reply({ now, items }); return [!!info.progress, text.includes('"Pay it?". Send again')] }
+  expect([await after(null, [{ on: 'me' }]), await after(null, []), await after('testing', [{ on: 'me' }]), await after(null, [{ on: 'me' }, { key: 'Docs', on: 'me' }])]).toEqual([[true, false], [false, true], [false, true], [false, true]])
+  expect([await after('   ', [{ on: 'me' }]), await after(7, [])]).toEqual([[true, false], [true, false]])
+  info.now = 'testing'
+  expect(await after(7, [{ on: 'me' }])).toEqual([true, false])
+})
+
+// Guards: an item left open by the items API hiding an overview item of its key with nobody told.
+test('a session back on `progress` is told of its items that still stand', async () => {
+  await reply({ now: null, items: [{ key: 'Wire', on: 'you', text: 'Pay' }, { key: 'Docs', on: 'me' }, { key: 'Old', on: 'me' }] })
+  await reply({ now: null, items: [{ key: 'Old', on: 'done' }] })
+  delete registry.get('v5')!.itemsApi
+  const progress = { in_flight: 'a', next: 'b', needs_you: [], holder: 'me', overview: { items: [{ key: 'Wire', move: 'send it', holder: 'me' }] } }
+  const stand = 'open items still stand from the items API (Wire, Docs) and take precedence over overview entries of the same key'
+  for (const r of [await reply({ progress }), await call('set_progress', { progress })]) { expect(r.failed).toBe(false); expect(r.text).toContain(stand) }
+  discord.drawsChats = true
+  const { text } = await reply({ progress: { ...progress, next_url: 'ftp://x', plan: 'x' } })
+  for (const note of ['next_url dropped', 'plan not kept', stand]) expect(text).toContain(note)
+  await reply({ now: null, items: [{ key: 'Wire', on: 'done' }, { key: 'Docs', on: 'done' }] })
+  expect((await reply({ progress })).text).not.toContain('still stand')
+})
+
+// Guards: a null taken for nothing sent, and its session asked for the `progress` it did not mean to send.
+test('a null is answered in the words of the API it was sent on', async () => {
+  session('old')
+  for (const said of [{ items: null }, { plan: null }]) expect((await call('reply', { chat_id: 't-old', text: 'hi', ...said }, 'old')).text).toContain('items ignored: they must be a list')
+  expect((await call('set_progress', { progress: null })).text).toContain('send { now, items } to change it')
+  expect((await call('set_progress', { progress: null }, 'old')).text).toContain('send { in_flight, next, needs_you, holder } to change it')
+})
+
 // Guards: a script on either API refused, or a script's typo taken as said.
 test('`hydra progress` takes now and items, a bare progress, or one under its name', async () => {
   const { token, hash } = issueSessionToken(), info = session('cli', { sessionTokenHash: hash })

@@ -38,7 +38,10 @@ function sayItems(info: SessionInfo, { now, items, plan }: ItemsArgs, context: {
   const nowRead = now === null || typeof now === 'string', listed = Array.isArray(items)
   const r = applySessionItems(info, nowRead ? now : info.now ?? null, listed ? items : [], context)
   if ('refused' in r) return { told: '', refused: `${PROGRESS_IGNORED} ${r.refused}` }
-  const planNote = keepPlan(info, plan, nowMs()), cleared = listed && clearSaid(info), open = openItems(sessionItemsOf(info))
+  const planNote = keepPlan(info, plan, nowMs())
+  // What it said before stands until a change is taken, or its `now` is read with words in it or an empty list beside it.
+  const cleared = listed && (r.accepted || (nowRead && (!items.length || info.now !== undefined))) && clearSaid(info)
+  const open = openItems(sessionItemsOf(info))
   const mine = nowRead && info.now === undefined && !open.some(i => i.on.kind === 'operator') ? open.filter(i => i.on.kind === 'me') : []
   const told = [
     ...r.notes, planNote, cleared,
@@ -71,7 +74,7 @@ export function setProgress(callerSessionId: string | undefined, said: ToolArgsM
   }
   const r = applyProgress(info, said.progress)
   if (r.kind === 'invalid') throw new Error(`progress not changed: ${r.why}`)
-  if (r.kind === 'keep') throw new Error('progress not changed: null keeps what you last said; send { in_flight, next, needs_you, holder } to change it')
+  if (r.kind === 'keep') throw new Error(`progress not changed: null keeps what you last said; send ${usesV5ItemsApi(info.sessionId) ? '{ now, items }' : '{ in_flight, next, needs_you, holder }'} to change it`)
   refreshDashboard()
   // A refused overview is an error, not a note: the call did not do what was asked, and an error is what a caller (the model, or `hydra progress`'s exit code) reads as one.
   if (r.refused) throw new Error(`${refusalLead(r)}${r.note ? `\n${r.note}` : ''}`)

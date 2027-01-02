@@ -3,8 +3,10 @@
 
 import { emit } from '../infra/event-bus.js'
 import { openLines, standingProgress, turnSeenOf, type CardsByThread } from '../infra/home-status.js'
+import { readCards } from './open-cards.js'
 import { resolveChild } from '../sessions/items.js'
 import { registry, sessionItemsOf, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { nowMs } from '../shared/clock.js'
 import { itemAskKey, lineAskKey, linesAreNeeds, mergePrUrl, needsOf, openItems, saidAskId, turnIsCard, type SentItem } from '../shared/home-board.js'
 import { normalizeItemKey, type ItemHolder, type ThreadItem } from '../shared/items.js'
 import { prKey } from '../shared/pr-url.js'
@@ -20,7 +22,7 @@ export function askingTurn(info: SessionInfo, hasCard: boolean): SessionProgress
 }
 
 /** What a session asks in its `progress` and not in an item: the overview items on the operator, its open `needs_you` lines, and its turn of "you". */
-export function saidAsks(info: SessionInfo, hasCard = false): BoardSaid[] {
+export function saidAsks(info: SessionInfo, hasCard: boolean): BoardSaid[] {
   const p = askingTurn(info, hasCard)
   if (!p) return []
   const own = sessionItemsOf(info), sent = { ...p, askUrls: undefined, ...(p.overview && { overview: { ...p.overview, items: p.overview.items.filter(i => !replacedBy(own, i)) } }) }
@@ -51,7 +53,7 @@ function holderOf(info: SessionInfo, { key, holder, builder, notStarted }: SentI
 export function saidItems(info: SessionInfo, asks: readonly BoardSaid[]): ThreadItem[] {
   const own = sessionItemsOf(info)
   return openItems(info.progress?.overview).filter(i => !replacedBy(own, i)).flatMap(i => {
-    const on = holderOf(info, i, asks), url = i.moveUrl ?? i.url
+    const on = holderOf(info, i, asks), url = on?.kind === 'operator' && on.ask === 'merge' ? undefined : i.moveUrl ?? i.url
     return on ? [{ key: i.key, normKey: normalizeItemKey(i.key), on, text: i.move, ...(i.phase && { phase: i.phase }), ...(url && { url }), rev: 1, createdAt: i.since ?? i.seen, updatedAt: i.seen, life: { state: 'open' as const } }] : []
   })
 }
@@ -59,7 +61,7 @@ export function saidItems(info: SessionInfo, asks: readonly BoardSaid[]): Thread
 /** Ends what a session said with `progress`, now that it has said its work with items, and tells it what that asked of the operator: it alone knows what still stands. '' with nothing asked. */
 export function clearSaid(info: SessionInfo): string {
   if (!info.progress) return ''
-  const asks = saidAsks(info).map(a => `"${a.key ? `${a.key}: ` : ''}${a.text}"`)
+  const asks = saidAsks(info, hasOwnCard(info, readCards(nowMs()))).map(a => `"${a.key ? `${a.key}: ` : ''}${a.text}"`)
   // What an item has the key of goes on in that item.
   const { overview, ...said } = standingProgress(info)!, own = sessionItemsOf(info)
   const was = { ...said, ...(overview && { overview: { ...overview, items: openItems(overview).filter(i => !replacedBy(own, i)) } }) }

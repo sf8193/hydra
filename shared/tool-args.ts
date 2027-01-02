@@ -282,7 +282,7 @@ type ArgKind = 'string' | 'number' | 'boolean' | 'string[]' | 'boolean|number' |
 type FieldRule = ArgKind | { readonly kind: ArgKind; readonly required: true }
 
 type ArgKindFor<T> =
-  unknown extends T ? 'unknown'
+  unknown extends T ? 'unknown' | 'unknown|null'
   : null extends T ? 'unknown|null'
   : [Exclude<T, undefined>] extends [string] ? 'string'
   : [Exclude<T, undefined>] extends [number] ? 'number'
@@ -300,7 +300,7 @@ type ToolArgSpecs = {
   [N in ToolName]: { [K in keyof Required<ToolArgsMap[N]>]: FieldRuleFor<ToolArgsMap[N], K> }
 }
 
-const ITEMS_ARGS = { now: 'unknown|null', items: 'unknown', plan: 'unknown' } as const
+const ITEMS_ARGS = { now: 'unknown|null', items: 'unknown|null', plan: 'unknown|null' } as const
 
 const TOOL_ARG_SPECS: ToolArgSpecs = {
   reply: {

@@ -153,6 +153,16 @@ test('an item asks its child\'s turn only where that turn is an ask', async () =
   expect([lent('kid'), lent('guest'), lent('kid', 'plan_mode')]).toEqual([undefined, 'you', 'you'])
 })
 
+// Guards: a session told to ask again, as an item, what its open decision card asks.
+test('the turn that says an open card again is not among what the switch to items ended', () => {
+  const s = session('a')
+  const switched = () => { s.progress = { inFlight: 'x', next: 'Pick a region', needsYou: [], holder: 'you', act: { verb: 'decide', via: 'card' }, at: NOW }; return setProgress('s-a', { now: null, items: [] }) }
+  expect(switched()).toContain('"Pick a region". Send again')
+  _setHydraConfigForTesting({ ...EMPTY_CONFIG, decisions: { enabled: true } } as never)
+  appendLog(STATE_DIR, { event: 'asked', kind: 'ask', id: 'card-1', session: 'a', thread: 't-a', messageId: 'm', question: 'Which region?', options: ['x', 'y'], pick: 'a', at: new Date(NOW).toISOString() } as never)
+  try { expect(switched()).toBe('set, nothing posted') } finally { rmSync(join(STATE_DIR, DECISIONS_LOG)) }
+})
+
 // Guards: an ask gone from Home because its session crashed, or because the parent whose item shows it did.
 test('an ask outlives its session and the parent that follows it, on Home', async () => {
   const pm = session('pm'), kid = session('kid', { parentId: 's-pm' })

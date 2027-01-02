@@ -1,6 +1,6 @@
 import { record } from '../shared/record.js'
 import { readPhase } from '../shared/phases.js'
-import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { registry, sessionItemsOf, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { PROGRESS_IGNORED, type ReplyProgress } from '../shared/tool-args.js'
 import { readAct } from '../shared/acts.js'
 import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, mergePrUrl, openItems, plain, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
@@ -18,7 +18,7 @@ import { gateway } from '../infra/config.js'
 import { dropNow } from '../sessions/items.js'
 import { progressBefore } from '../sessions/ended-progress.js'
 import { hasHoldIntent } from '../shared/holds.js'
-import { readsAsChoice } from '../shared/items.js'
+import { openItems as openOwn, readsAsChoice } from '../shared/items.js'
 import { applyHoldMutations } from './holds.js'
 
 /**
@@ -288,8 +288,9 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
     info.progress = r.progress
     dropNow(info)
     registry.debouncedPersist()
-    const planNote = keepPlan(info, progress!.plan, r.progress.at)
-    if (planNote) r.note = [r.note, planNote].filter(Boolean).join('; ')
+    // A session relaunched off the items API has no `items` in its tools, and its items stay open.
+    const stand = openOwn(sessionItemsOf(info)).map(i => i.key).join(', ')
+    r.note = [r.note, keepPlan(info, progress!.plan, r.progress.at), stand && `open items still stand from the items API (${stand}) and take precedence over overview entries of the same key`].filter(Boolean).join('; ') || undefined
     emit('session:progress-set', { info, ...before, ...(prev && { heldSince: Math.max(turnSeenOf(prev), info.createdAt) }), ...(wasAnswered ? { wasAnswered: true as const } : {}) })
     if (progress?.add_holds !== undefined || progress?.lift_holds !== undefined) {
       const hm = applyHoldMutations(info, progress.add_holds, progress.lift_holds, r.progress.at)

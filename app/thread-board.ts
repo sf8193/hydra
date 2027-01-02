@@ -40,7 +40,7 @@ export const asksNow = (): ProjectedAsk[] => boardNow(undefined, undefined, {
   decisions: [...readCards(nowMs()).values()].flat().map(choiceOf), troubleOf,
 }).allAsks
 
-/** `live`: what counts as running, by default what hydra holds in memory. `include`: the sessions a board of one session's tree is of. Only their items are on it, so what one asks is never under an item that board does not draw. */
+/** `live`: what counts as running, by default what hydra holds in memory. `include`: the sessions a board of one session's tree is of. Only their items are on it, so what one asks is never under an item that board does not draw. `decisions`: the open cards, which asksNow alone passes: without them `allAsks` has a turn that only says its card again. */
 export function boardNow(include: (sessionId: string) => boolean = () => true, live = heldLive(), { troubleOf, ...more }: Pick<BoardSnapshot, 'decisions'> & { troubleOf?: (s: SessionInfo) => BoardMember['trouble'] } = {}): ProjectedBoard {
   const ownerOf = (t: ThreadMetadata): string => registry.getByThread(t.threadId) ?? t.sessionHistory.at(-1)?.sessionId ?? ''
   const threads = [...threadRegistry.values()].filter(t => t.items?.some(isOpen) && include(ownerOf(t)))
@@ -51,12 +51,15 @@ export function boardNow(include: (sessionId: string) => boolean = () => true, l
     .map((h): BoardMember => ({ sessionId: h.sessionId, threadId, name: h.tmuxName, ...(h.parentId && { parentId: h.parentId }), live: false })))
   const carded = new Set(more.decisions?.flatMap(d => d.sessionId ?? []))
   const said = new Map([...registry.values()].filter(s => s.progress && include(s.sessionId)).map(s => [s.sessionId, saidAsks(s, carded.has(s.sessionId))]))
-  const members = [...registry.values()].map((s): BoardMember => ({
-    sessionId: s.sessionId, threadId: s.threadId, name: s.tmuxName, parentId: authorityId(s) ?? undefined, live: live(s),
-    ...(said.has(s.sessionId) && { saidItems: saidItems(s, said.get(s.sessionId)!) }),
-    trouble: troubleOf?.(s),
-    ...(s.sessionType === 'thread_guest' && { guest: true, guestItems: include(s.sessionId) ? s.guestItems : undefined }),
-  }))
+  const members = [...registry.values()].map((s): BoardMember => {
+    const isLive = live(s), guest = s.sessionType === 'thread_guest', asks = said.get(s.sessionId)
+    return {
+      sessionId: s.sessionId, threadId: s.threadId, name: s.tmuxName, parentId: authorityId(s) ?? undefined, live: isLive,
+      ...(isLive && !guest && asks && { saidItems: saidItems(s, asks) }),
+      trouble: troubleOf?.(s),
+      ...(guest && { guest, guestItems: include(s.sessionId) ? s.guestItems : undefined }),
+    }
+  })
   return projectBoard({ ...more, said: [...said.values()].flat(), threads, sessions: [...ended, ...members], now: nowMs() })
 }
 
