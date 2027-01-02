@@ -16,10 +16,12 @@ import { transcriptPathFor } from '../infra/usage.js'
 import { modelRefusal, resolveSpawnTarget } from '../shared/constants.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { MAX_HOLDS_PER_THREAD, sanitizeStoredHolds } from '../shared/holds.js'
+import { formatItemsNotice, MAX_OPEN_ITEMS, openItems, sanitizeStoredItems } from '../shared/items.js'
 import { isGroup } from '../shared/session-group.js'
 import { renderedNameProblem } from '../shared/session-name.js'
 import { buildMovedNotice } from '../shared/prompts/session.js'
 import { forNewThread, MAX_WAITS_PER_THREAD, sanitizeStoredWaits, withWaitsNotice } from '../shared/waits.js'
+import { adoptItems } from '../sessions/items.js'
 import { storeWaits } from '../sessions/waits.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { EX_ALREADY_THERE, type CLIRequestFor, type CLIResponse } from '../shared/cli-protocol.js'
@@ -51,6 +53,7 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
   const formerThreadIds = [...new Set((req.params.formerThreadIds ?? []).map(id => id.trim()).filter(Boolean))]
   const checkedHolds = sanitizeStoredHolds(req.params.holds)
   const { waits = [], dropped: badWaits } = sanitizeStoredWaits(req.params.waits)
+  const { items = [], dropped: badItems } = sanitizeStoredItems(req.params.items)
 
   if (cliCaller(req).kind !== 'operator') return fail('import is run from the operator\'s shell only. Nothing was imported.')
   if (!idempotencyKey) return fail('idempotency-key is required')
@@ -69,6 +72,8 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
   if (checkedHolds.dropped.length) return fail(`invalid holds: ${checkedHolds.dropped.join('; ')}`)
   if (checkedHolds.holds && checkedHolds.holds.length > MAX_HOLDS_PER_THREAD) return fail(`too many holds (max ${MAX_HOLDS_PER_THREAD})`)
   if (badWaits.length) return fail(`invalid waits: ${badWaits.join('; ')}`)
+  if (badItems.length) return fail(`invalid items: ${badItems.join('; ')}`)
+  if (openItems(items).length > MAX_OPEN_ITEMS) return fail(`too many open items (max ${MAX_OPEN_ITEMS})`)
   if (waits.length > MAX_WAITS_PER_THREAD) return fail(`too many waits (max ${MAX_WAITS_PER_THREAD})`)
 
   const check = checkIdempotency(idempotencyKey)
@@ -119,7 +124,7 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
     // Claude's --resume takes no prompt: it is told once the import has held.
     transport.sendOrQueue(sessionId, {
       type: 'notification',
-      content: withWaitsNotice(buildMovedNotice({ sessionId, threadId, fromPlatform, fromThreadId: formerThreadIds[0] }), waits, nowMs()),
+      content: [withWaitsNotice(buildMovedNotice({ sessionId, threadId, fromPlatform, fromThreadId: formerThreadIds[0] }), waits, nowMs()), formatItemsNotice(items, nowMs())].filter(Boolean).join('\n\n'),
       meta: { chat_id: threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
     })
     // The spawn guesses no group for a resume, and this chat is new here.
@@ -127,6 +132,7 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
       .catch(err => process.stderr.write(`daemon: group guess for imported ${result.name} failed: ${err instanceof Error ? err.message : err}\n`))
     // Last: an import that is rolled back must never have woken anyone.
     if (waits.length) storeWaits(threadId, forNewThread(waits))
+    adoptItems(threadId, items)
     gateway.page?.redraw()
     updateIdempotency(idempotencyKey, { status: 'spawned', sessionId })
   } catch (err) {

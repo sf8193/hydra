@@ -25,6 +25,15 @@ export function storeWaits(threadId: string, waits: readonly Wait[]): void {
   emit('waits:changed', { threadId })
 }
 
+/** A message reached the thread's session while it waits. Whether it has a wait to note it on. */
+export function noteWoken(threadId: string, at: number): boolean {
+  const thread = threadRegistry.get(threadId)
+  if (!thread?.waits?.length) return false
+  thread.waits = thread.waits.map(w => ({ ...w, wokenAt: at }))
+  threadRegistry.debouncedPersist()
+  return true
+}
+
 /** Takes ended waits off the record. `wokenAt`: when they were delivered; without it they were cancelled or dropped, now. */
 export function removeWaits(threadId: string, gone: readonly Wait[], wokenAt?: number): void {
   const ended = waitsOn(threadId).filter(w => gone.some(g => g.id === w.id))

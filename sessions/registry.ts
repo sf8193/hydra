@@ -81,7 +81,7 @@ export type SessionInfo = ReplyMarks & {
   respawnCount?: number
   resumeCount?: number; idUntold?: true; stateUntold?: true; holdsToldConvId?: string  // idUntold/stateUntold/holdsToldConvId: silent relaunch id, and whether this conversation was told the thread's holds, waits and items (bridge-transport deliverToAdapter)
   threadUrl?: string
-  lastReplyId?: string; now?: string; nowSeen?: number; guestItems?: ThreadItem[]  // now/nowSeen: what it says it is doing, and when those words were first said (ms); guestItems: a thread_guest's own items (sessions/items.ts writes all three)
+  lastReplyId?: string; now?: string; nowSeen?: number; itemsSaidAt?: number; guestItems?: ThreadItem[]  // now/nowSeen: what it says it is doing, and when those words were first said (ms); itemsSaidAt: when it last sent changes of its items; guestItems: a thread_guest's own items (sessions/items.ts writes all four)
   progress?: SessionProgress  // the latest `progress` it set, on a posted reply or with set_progress (app/progress.ts), shown on the Home tab
   lastWorkAt?: number  // when a message from a person or another session last reached this session (sessions/message-tally.ts); excludes hydra notices
   autoHandoff?: AutoHandoffMarks  // per-climb markers for converge nudge and automatic handoffs (app/auto-handoff.ts)
@@ -328,7 +328,7 @@ export type SpawnOpts = {
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)
   reuseWorktree?: SessionWorktree  // recovery: explicit worktree to adopt in place — survives even after the dead record it came from is deleted (resume-fail fallback tiers)
-  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastWorkAt?: number; autoHandoff?: AutoHandoffMarks; lastOperatorMessageAt?: number; attentionAt?: number; now?: string; nowSeen?: number; host?: HostName; respawnCount?: number }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
+  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastWorkAt?: number; itemsSaidAt?: number; autoHandoff?: AutoHandoffMarks; lastOperatorMessageAt?: number; attentionAt?: number; now?: string; nowSeen?: number; host?: HostName; respawnCount?: number }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
 }
 
 // ---------------------------------------------------------------------------
@@ -340,6 +340,12 @@ export { SESSION_NAMES }
 
 export function sessionEmoji(name: string): string {
   return SESSION_CATALOG.find(s => s.name === name)?.emoji ?? '🔹'
+}
+
+/** `save`, once for all the calls made within `ms` of the first. */
+function debounced(save: () => void): (ms?: number) => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return (ms = 2000) => { timer ??= setTimeout(() => { timer = undefined; save() }, ms).unref() }
 }
 
 // ---------------------------------------------------------------------------
@@ -423,15 +429,7 @@ export class SessionRegistry {
   }
 
   onPersist: (() => void) | null = null
-  private _debouncedTimer: ReturnType<typeof setTimeout> | null = null
-
-  debouncedPersist(ms = 2000): void {
-    if (this._debouncedTimer) return
-    this._debouncedTimer = setTimeout(() => {
-      this._debouncedTimer = null
-      this.persist()
-    }, ms)
-  }
+  readonly debouncedPersist = debounced(() => this.persist())
 
   /** Drop a URL from every session's artifact list (a merged or closed PR is no longer a deliverable); persists only when something changed. */
   dropArtifact(url: string): void {
@@ -642,6 +640,7 @@ export function reattachAdapters(resolve: (provider: ProviderId) => EngineAdapte
 export class ThreadRegistry {
   readonly threads = new Map<string, ThreadMetadata>()
   private readonly threadsFile: string
+  readonly debouncedPersist = debounced(() => this.persist())
 
   constructor() {
     this.threadsFile = join(STATE_DIR, 'threads.json')

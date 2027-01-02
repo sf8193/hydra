@@ -36,6 +36,8 @@ export type Wait = {
   setBy: string
   /** When the thread was told it is due and cannot be delivered: said once. */
   toldAt?: number
+  /** When a message last reached its session while it waited. */
+  wokenAt?: number
 }
 
 export type WaitCall =
@@ -74,7 +76,7 @@ export function readWaitCall(a: { in_minutes?: number; at?: string; why?: string
   return { kind: 'set', at: Math.round(at), why, ...(note ? { note } : {}) }
 }
 
-/** Waits as loaded from threads.json: each malformed entry is dropped and named, the rest are kept. A malformed `toldAt` only is removed:
+/** Waits as loaded from threads.json: each malformed entry is dropped and named, the rest are kept. A malformed `toldAt` or `wokenAt` only is removed:
  *  the wait stands, and at worst the thread is told once more. */
 export function sanitizeStoredWaits(raw: unknown): { waits?: Wait[]; dropped: string[] } {
   if (raw === undefined) return { dropped: [] }
@@ -85,7 +87,7 @@ export function sanitizeStoredWaits(raw: unknown): { waits?: Wait[]; dropped: st
     if (!ok) dropped.push(JSON.stringify(w)?.slice(0, 120) ?? 'undefined')
     return ok
   })
-  const kept = waits.map(({ toldAt, ...w }): Wait => Number.isFinite(toldAt) ? { ...w, toldAt } : w)
+  const kept = waits.map(({ toldAt, wokenAt, ...w }): Wait => ({ ...w, ...(Number.isFinite(toldAt) && { toldAt }), ...(Number.isFinite(wokenAt) && { wokenAt }) }))
   return { ...(kept.length ? { waits: kept } : {}), dropped }
 }
 

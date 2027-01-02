@@ -7,6 +7,7 @@ import { gateway } from '../../infra/config.js'
 import { _resetForTesting as resetBus } from '../../infra/event-bus.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { killSession } from '../../app/session-lifecycle.js'
+import { applySessionItems } from '../../sessions/items.js'
 import { ENDED_PROGRESS_MS } from '../../sessions/ended-progress.js'
 import { markDead, registry, threadRegistry, ThreadRegistry } from '../../sessions/registry.js'
 import type { Feed } from '../../shared/feed.js'
@@ -271,6 +272,7 @@ describe('the next session in a thread is compared with the last one', () => {
     const id = `feeds-s${++n}`   // its own: killSession refuses a second kill of an id for a few seconds
     ids.push(id)
     const info = session(id, { threadId, adapter: fakeAdapter({ stop: async () => {} } as any), ...over })
+    if (info.sessionType !== 'thread_guest') registry.setThread(threadId, id)   // what an item's change finds its session by
     if (info.sessionType !== 'thread_guest') threadRegistry.recordSpawn(threadId, { topic: 't', respawnCount: 0, sessionId: id, tmuxName: id, originType: 'spawn', engine: 'claude', label: undefined })
     return info
   }
@@ -281,7 +283,7 @@ describe('the next session in a thread is compared with the last one', () => {
   const two = [item(), item({ key: 'B-2' })]
 
   beforeEach(async () => { feeds({}); first = start(); say(first, 'me', two); await posted() })
-  afterEach(() => { setSystemTime(); threadRegistry.delete(T); threadRegistry.delete('feeds-other'); for (const id of ids.splice(0)) registry.delete(id) })
+  afterEach(() => { setSystemTime(); threadRegistry.delete(T); threadRegistry.delete('feeds-other'); registry.deleteThread(T); registry.deleteThread('feeds-other'); for (const id of ids.splice(0)) registry.delete(id) })
 
   test('a handoff that keeps the same items posts nothing, and one that moves an item posts that line', async () => {
     await end(first)
@@ -335,6 +337,27 @@ describe('the next session in a thread is compared with the last one', () => {
     await end(first)
     turnOnly(start(), { overview: null })
     expect((await posted()).filter(l => l.includes('→ removed'))).toHaveLength(2)
+  })
+
+  // Guards: an open item posted as new, or a stale one of its key as removed, because the thread's last session also left items in its `progress`.
+  test.each([['not open yet', false], ['open already', true]])('an item open before the successor first speaks of its overview is not new, its window %s', async (_name, open) => {
+    await end(first)
+    const kid = start()
+    applySessionItems(kid, null, [{ key: 'T-9', on: 'me', text: 'thread item' }, { key: 'B-2', on: 'you', ask: 'do' }]); await posted()
+    if (open) turnOnly(kid)
+    say(kid, 'me', two)
+    expect(await posted()).toEqual([])
+  })
+
+  // Guards: an item told as done once told again as removed, from what the thread's last session left.
+  test('an item the successor ended before it first speaks of its overview is not told again', async () => {
+    await end(first)
+    const kid = start()
+    applySessionItems(kid, null, [{ key: 'A-1', on: 'me' }]); await posted()
+    applySessionItems(kid, null, [{ key: 'A-1', on: 'done' }])
+    expect(await posted()).toEqual([expect.stringMatching(/A-1.*→ removed/)])
+    say(kid, 'me', [two[1]!])
+    expect(await posted()).toEqual([])
   })
 
   test('the saved items are used once: cleared and sent again, they are new', async () => {

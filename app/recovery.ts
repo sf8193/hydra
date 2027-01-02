@@ -87,7 +87,9 @@ export function threadStub(threadId: string, topic: string): ThreadMetadata {
  * holds the specialist's lock and has checked there is somewhere to start it.
  */
 export async function reviveSpecialist(name: string, specialist: Specialist, onPlatform: boolean, o: { initiator?: string; key: string; ignoreBackoff?: boolean; unstored?: boolean; conversation?: SessionConversation }): Promise<ReviveOutcome> {
-  const thread = (specialist.threadId && threadRegistry.get(specialist.threadId)) || threadStub(specialist.threadId ?? '', name)
+  // A revive that failed after it moved the thread left the record naming the old one.
+  const home = specialist.threadId && recordHome(specialist.threadId)
+  const thread = (home && threadRegistry.get(home)) || threadStub(home ?? '', name)
   const idle = specialist.idle ? parseIdleTtl(specialist.idle) : null
   const outcome = await reviveThread({
     thread,

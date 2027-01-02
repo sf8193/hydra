@@ -40,7 +40,8 @@ import { emojiOf, emojiOfName, sessionUrl } from '../sessions/anchor-state.js'
 import { listedStatuses, refreshDashboard } from './dashboard.js'
 import { recordProgress } from './progress.js'
 import { hearerThread } from '../sessions/hears.js'
-import { turnOf } from './turn.js'
+import { itemsListed, lendersOf, liveNamesOf, turnOf } from './turn.js'
+import { boardNow, speaksItems } from './thread-board.js'
 import { noteSend } from '../sessions/asks.js'
 import { isOwnRecordTool, runOwnRecordTool } from './own-record.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
@@ -509,6 +510,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       case 'list_sessions': {
         const sorted = [...registry.values()].filter(s => occupied(occupancy(s))).sort((a, b) => b.lastActive - a.lastActive)
         const statuses = await listedStatuses(sorted)
+        const lenders = lendersOf(sorted, statuses), live = liveNamesOf(sorted), board = boardNow()
         const list = sorted.map((s, i) => {
           const desc = s.description ?? fallbackDescription(s.topic)
           return {
@@ -524,6 +526,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             origin_type: s.originType ?? 'spawn',
             origin_from: s.originFrom ?? null,
             ...turnOf(s, statuses[i]),
+            ...(speaksItems(s) && itemsListed(s, lenders, live, board)),
           }
         })
         // Ended sessions, read off the thread history (a restricted session never gets this far: list_sessions is not its tool).

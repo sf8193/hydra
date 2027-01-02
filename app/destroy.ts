@@ -23,6 +23,7 @@ import { ownsLineage } from '../sessions/lineage.js'
 import { occupancy, type ResolvedSessionId } from '../sessions/session-reachability.js'
 import { cleanLaunchFilesOf } from '../infra/host/pool.js'
 import { nowMs } from '../shared/clock.js'
+import { unlinkRehomed } from './thread-kept.js'
 
 export type DestroyOutcome =
   | { ok: true; withdrawnItems: WithdrawnItem[]; lastSession?: string; parentChannelId?: string }
@@ -253,6 +254,7 @@ export function nameWithdrawnAbove(parentChannelId: string | undefined, name: st
 /** A thread deleted in the chat app, with decisions off: withdraws its open items, drops any active holds on the thread (logging a destroyed lift) and kills its live session if any. */
 function endSessionOfDeletedThread(threadId: string): void {
   const withdrawn = withdrawThreadItems(threadId, nowMs())
+  unlinkRehomed(threadId)   // its record stays here, and must not answer for the thread it took over
   const thread = threadRegistry.get(threadId)
   const droppedHolds = thread?.holds?.length ? [...thread.holds] : undefined
   const sessionId = registry.getByThread(threadId)

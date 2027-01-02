@@ -8,6 +8,7 @@ import { dayFileIn, KEEP_DAYS_MAX, DAY_MS } from './day-files.js'
 import { arrow, caseOf, delta, holderSideWords, itemHolder, matchItems, OLD_MOVE_MAX, type Delta, type FeedState, type HolderSide } from './feed.js'
 import { itemsFollowing, turnsUnder, type OverviewHolder, type SentItem, type TurnLender } from './home-board.js'
 import type { HoldEvent } from './holds.js'
+import type { CloseReason, ThreadItem } from './items.js'
 import type { Phase } from './phases.js'
 import { cutAtWord } from './text.js'
 import { oneLine } from './untrusted-text.js'
@@ -35,6 +36,8 @@ export type ProgressChange = {
   move?: Delta<string>
   move_url?: string
   hold?: HoldEvent
+  /** How an item ended, on its `removed` line. */
+  how?: CloseReason | 'dismissed'
 }
 
 /** Identity of the session whose progress changed. */
@@ -130,6 +133,16 @@ export const answeredChange = (sessionName: string, { asks, message, askedAt, di
   ...(asks?.length && { asks, ...(message && { message }) }),
 })
 
+/** An item that ended: how, and for a question answered what was asked and by which message. `words`: whether what the operator was asked may be kept. */
+export function endedChange({ key, on, text, life }: ThreadItem, words: boolean, message?: string): ProgressChange {
+  const how = life.state === 'closed' ? life.how : 'dismissed'
+  return {
+    key, how, holder: { from: on.kind === 'operator' ? 'you' : 'name' in on ? { external: on.name } : on.kind === 'me' ? 'me' : 'not_started', to: 'removed' },
+    ...(words && on.kind === 'operator' && { askedAt: on.askedAt }),
+    ...(how === 'answered' && { answered: true, ...(words && { asks: [text || key], ...(message && { message }) }) }),
+  }
+}
+
 /** A hold set or lift recorded in the progress log. */
 export const holdChange = (key: string, turn: boolean, hold: HoldEvent, forRefs?: FollowedRef[]): ProgressChange => ({
   key,
@@ -210,7 +223,7 @@ function entryDetail(e: ProgressEntry): string {
   }
   if (e.answered) return 'holder: you (answered)'
   const parts: string[] = []
-  if (e.holder) parts.push(`holder: ${arrow(e.holder, h => holderSideWords(h, holderText))}`)
+  if (e.holder) parts.push(`holder: ${arrow(e.holder, h => holderSideWords(h, holderText))}${e.how ? ` (${e.how})` : ''}`)
   if (e.phase) parts.push(`phase: ${arrow(e.phase, p => p.join(', '))}`)
   if (e.label) parts.push(`label: ${arrow(e.label, l => oneLine(l, OLD_MOVE_MAX))}`)
   if (e.move) parts.push(`move: ${arrow(e.move, (m, side) => oneLine(side === 'from' ? cutAtWord(m, OLD_MOVE_MAX) : m, 200))}`)

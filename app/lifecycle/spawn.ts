@@ -95,7 +95,7 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
     adoptedWorktrees: opts?.carryOver?.adoptedWorktrees,
     // The session's progress, from recovery (its record may be gone); a resume also takes it off the record it replaces (resolveOrCreateThread).
     progress: opts?.carryOver?.progress,
-    lastWorkAt: opts?.carryOver?.lastWorkAt,
+    lastWorkAt: opts?.carryOver?.lastWorkAt, itemsSaidAt: opts?.carryOver?.itemsSaidAt,
     autoHandoff: opts?.carryOver?.autoHandoff,
     lastOperatorMessageAt: opts?.carryOver?.lastOperatorMessageAt,
     attentionAt: opts?.carryOver?.attentionAt,
@@ -317,7 +317,7 @@ async function spawnOnHost(host: HostName, args: {
         ...(phaseBudgetMs ? { budgetDeadline: now + phaseBudgetMs } : {}),
         ...(carry.predecessor ? { predecessor: carry.predecessor } : {}),
         ...(resume && carry.progress ? { progress: carry.progress } : {}),
-        ...(resume && carry.lastWorkAt !== undefined ? { lastWorkAt: carry.lastWorkAt } : {}),
+        ...(resume && carry.lastWorkAt !== undefined ? { lastWorkAt: carry.lastWorkAt } : {}), ...(resume && carry.itemsSaidAt !== undefined ? { itemsSaidAt: carry.itemsSaidAt } : {}),
         ...(resume && carry.autoHandoff ? { autoHandoff: { ...carry.autoHandoff } } : {}),
         ...(resume && carry.attentionAt ? { attentionAt: carry.attentionAt } : {}),
         ...(resume && carry.now ? { now: carry.now, nowSeen: carry.nowSeen } : {}),

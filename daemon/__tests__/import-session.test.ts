@@ -12,6 +12,8 @@ import { CLAUDE_CONFIG } from '../../infra/config.js'
 import { getIdempotencyEntry } from '../../infra/idempotency.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { removeSpecialist, setSpecialist } from '../../sessions/specialists.js'
+import { on } from '../../infra/event-bus.js'
+import { MAX_OPEN_ITEMS, type ThreadItem } from '../../shared/items.js'
 import { MAX_WAITS_PER_THREAD } from '../../shared/waits.js'
 import { EX_ALREADY_THERE, type CLIImportParams, type CLIRequestFor } from '../../shared/cli-protocol.js'
 import type { SpawnOpts } from '../../sessions/registry.js'
@@ -20,6 +22,7 @@ import './arm-gate.js'
 bindCliIdempotency()
 
 const UUID = '11111111-2222-3333-4444-555555555555'
+const openItems = (n: number): ThreadItem[] => Array.from({ length: n }, (_, i) => ({ key: `k${i}`, normKey: `k${i}`, on: { kind: 'me' }, text: '', rev: 1, createdAt: 1, updatedAt: 1, life: { state: 'open' } }))
 let tmux: FakeTmux, cwd: string, seq = 0, sends: any[] = [], restore: Array<() => void> = []
 
 beforeEach(() => {
@@ -78,6 +81,7 @@ describe('import', () => {
       ['invalid holds', request({ holds: [{ id: 'h-1', dont: '', until: 'u', by: 'you', setAt: 1, setBy: 's' }] })],
       ['invalid waits', request({ waits: [{ id: 'w-1' } as never] })],
       ['too many waits', request({ waits: Array.from({ length: MAX_WAITS_PER_THREAD + 1 }, (_, i) => ({ id: `w-${i}`, at: 1, why: 'x', setAt: 1, setBy: 's' })) })],
+      ['too many open items', request({ items: openItems(MAX_OPEN_ITEMS + 1) })],
     ]
     for (const [error, req] of cases) {
       const res = await handleImport(req, deps)
@@ -116,6 +120,25 @@ describe('import', () => {
     expect(threadRegistry.get(threadId)!.waits).toEqual([wait])
     expect(sends[0].content).toContain('Waits already set on this thread')
     expect(sends[0].content).toContain('w-1')
+  })
+
+  // Guards: a moved session's asks left behind, two asks with one id, or an item that follows a thread of the other daemon.
+  test('keeps the items it is sent, each ask under an id of its own here, and tells the session of them', async () => {
+    const { deps } = fakeDeps(), asked: unknown[] = [], off = on('items:merge-asked', e => { asked.push(...e.asks) }, 'test')
+    const item = { rev: 2, createdAt: 1, updatedAt: 1, life: { state: 'open' } } as const, pr = 'https://github.com/o/r/pull/7'
+    const items: ThreadItem[] = [
+      { ...item, key: 'PR', normKey: 'pr', text: 'Merge it', on: { kind: 'operator', ask: 'merge', askId: 'a-1', askedAt: 1, prUrl: pr, askedSha: 'x' } },
+      { ...item, key: 'API', normKey: 'api', text: 'build', on: { kind: 'session', threadId: 'not here', name: 'kid' } },
+    ]
+    try {
+      const { threadId } = (await handleImport(request({ items }), deps)).data as { threadId: string }
+      const [merge, api] = threadRegistry.get(threadId)!.items!
+      expect(merge).toEqual({ ...items[0]!, on: { ...items[0]!.on, askId: expect.stringMatching(/^a-[0-9a-f]{6}$/) } } as never)
+      expect(api!.on).toEqual({ kind: 'outside', name: 'kid' })
+      expect(asked).toEqual([{ askId: (merge!.on as { askId: string }).askId, rev: 2, prUrl: pr }])
+      expect(sends[0].content).toContain('Open items on this thread')
+    } finally { off() }
+    expect(await handleImport(request({ items: [{ key: 'x' }] as never }), deps)).toMatchObject({ ok: false, error: expect.stringContaining('invalid items') })
   })
 
   test('an import that is rolled back never held the waits', async () => {
@@ -198,7 +221,7 @@ describe('what `hydra move` asks of the source daemon', () => {
   const cli = (command: string, params: Record<string, unknown>) => handleCLIRequest({ type: 'cli', command, id: 'c', params })
 
   test('health names the config dir and says kill can keep a worktree', async () => {
-    expect((await cli('health', {})).data).toMatchObject({ claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, movesWaits: true, groups: ['ops'] })
+    expect((await cli('health', {})).data).toMatchObject({ claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, movesWaits: true, movesItems: true, groups: ['ops'] })
   })
 
   test('kill with keepWorktree keeps every worktree, and is refused with destroy', async () => {

@@ -36,11 +36,11 @@ export interface EventMap {
   // One or more thread holds were set, updated, or lifted via progress (app/holds.ts).
   'session:holds-changed': { info: SessionInfo; events: HoldEvent[]; at: number }
   // A thread's items, or what its session says it is doing, changed (sessions/items.ts). `sessionId`, in all three: the guest whose own items they are.
-  'items:changed': { threadId: string; sessionId?: string }
+  'items:changed': { threadId: string; sessionId?: string; /** The items before. */ was: readonly ThreadItem[] }
   // Merge asks were made, or made again: each PR's head is to be read and stamped.
   'items:merge-asked': { threadId: string; sessionId?: string; asks: MergeAskRef[] }
   // Items were closed or dismissed (`life` says which, and how), or an open ask gave way to another ask or holder on its item (`withdrawn`): nothing waits on these asks any more.
-  'items:closed': { threadId: string; sessionId?: string; items: ThreadItem[] }
+  'items:closed': { threadId: string; sessionId?: string; items: ThreadItem[]; /** The operator's message that answered them, where it has an id. */ messageId?: string }
   // What GitHub said of a PR: its head while open, or that it ended. `at`: when it was asked, ms.
   'pr:observed': { prUrl: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; sha?: string; title?: string; at: number }
   // A session took the operator's own message to it (infra/home-status.ts operatorReplied): not Done, nor what a tap says for them (a decision card, Merge), nor one it overheard. `at`: when it was sent, ms.

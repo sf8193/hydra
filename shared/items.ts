@@ -65,7 +65,10 @@ export type DeltaContext = {
 } & Pick<AskMeta, 'contextMsgId' | 'contextMsgUrl'>
 
 /** `ended`: what nothing waits on any more, as it ended: items closed, and asks that another ask or holder took the place of (`withdrawn`). */
-export type AppliedItemDelta = { items: ThreadItem[]; ended: ClosedItem[]; mergeAsksToRefresh: MergeAskRef[]; notes: string[]; changed: boolean }
+export type AppliedItemDelta = { items: ThreadItem[]; ended: ClosedItem[]; mergeAsksToRefresh: MergeAskRef[]; notes: string[]; changed: boolean; /** Whether at least one entry applied or said again what an item is: false when each was malformed, refused, over the cap or a "done" of an unknown key. */ accepted: boolean }
+
+/** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
+export const readsAsChoice = (text: string): boolean => /\?|\bwhether\b|\bdefault:|\bor\b/i.test(text.replace(/https?:\/\/\S+/gi, ''))
 
 const isAskKind = (v: unknown): v is AskKind => v === 'answer' || v === 'merge' || v === 'do'
 const isCloseReason = (v: unknown): v is CloseReason => v === 'done' || v === 'answered' || v === 'merged' || v === 'pr_closed' || v === 'withdrawn'
@@ -107,8 +110,8 @@ function readDelta(raw: unknown): ItemDelta | { why: string } {
   return on ? { key, on, raw: o } : { why: `"${key}" needs on: "me", "you", "queued", "done" or a name` }
 }
 
-/** The item a delta leaves in place of `was`, or undefined when it changes nothing. A field left out keeps what an item not yet closed had. */
-function nextItem(was: ThreadItem | undefined, { key, on: onWord, raw }: ItemDelta, all: Iterable<ThreadItem>, ctx: DeltaContext, notes: string[]): ThreadItem | undefined {
+/** The item a delta leaves in place of `was`, unless it changes nothing or is refused (a note says why). A field left out keeps what an item not yet closed had. */
+function nextItem(was: ThreadItem | undefined, { key, on: onWord, raw }: ItemDelta, all: Iterable<ThreadItem>, ctx: DeltaContext, notes: string[]): ThreadItem | 'unchanged' | 'refused' {
   const now = ctx.now, base = was?.life.state === 'closed' ? undefined : was
   const newUrl = httpUrl(raw.url), sentUrl = raw.url === null ? undefined : newUrl ?? (base && linkOf(base))
   if (raw.url !== undefined && raw.url !== null && !newUrl) notes.push(`"${key}": url ignored, it must be http(s) and at most ${ITEM_URL_MAX} characters`)
@@ -128,7 +131,7 @@ function nextItem(was: ThreadItem | undefined, { key, on: onWord, raw }: ItemDel
     if (sent !== undefined && ask !== sent) notes.push(`"${key}": stored as ask "do" (${sent === 'merge' ? 'a merge needs its GitHub PR url' : 'ask must be "answer", "merge" or "do"'})`)
     if (prUrl && (ctx.isMergedPr?.(prUrl) || [...all].some(i => mergedPr(i) === prUrl))) {
       notes.push(`"${key}": not asked, ${prUrl} is already merged`)
-      return undefined
+      return 'refused'
     }
     if (prUrl) url = undefined
     const kept = base && isOpen(base) && wasAsk?.ask === ask && canonicalUrl(linkOf(base)) === canonicalUrl(sentUrl) ? wasAsk : undefined
@@ -149,8 +152,9 @@ function nextItem(was: ThreadItem | undefined, { key, on: onWord, raw }: ItemDel
   const said = { on, text: progressField(raw.text) ?? base?.text ?? '', ...(phase && { phase }), ...(url && { url }) }
   // A merge asked again is a change though it reads the same: its new rev makes a head still being read for the old one stale.
   if (base && visible(base) === visible(said) && (raw.ask === undefined || wasAsk?.ask !== 'merge')) {
-    if (base.life.state === 'dismissed') notes.push(`"${key}": already dismissed by the operator; change its text to ask again`)
-    return undefined
+    if (base.life.state !== 'dismissed') return 'unchanged'
+    notes.push(`"${key}": already dismissed by the operator; change its text to ask again`)
+    return 'refused'
   }
   return { key, normKey: normalizeItemKey(key), ...said, rev: (was?.rev ?? 0) + 1, createdAt: was?.createdAt ?? now, updatedAt: now, life: { state: 'open' } }
 }
@@ -167,6 +171,7 @@ export function applyItemDelta(existing: readonly ThreadItem[], deltas: readonly
   const byKey = new Map(existing.map(i => [i.normKey, i]))
   const notes: string[] = [], ended: ClosedItem[] = []
   const sent = new Set<string>()
+  let accepted = false
   for (const raw of deltas) {
     const d = readDelta(raw)
     if ('why' in d) { notes.push(`item skipped: ${d.why}`); continue }
@@ -174,11 +179,12 @@ export function applyItemDelta(existing: readonly ThreadItem[], deltas: readonly
     const was = byKey.get(norm)
     if (d.on.toLowerCase() === 'done') {
       if (was && was.life.state !== 'closed') { const done = closeItem(was, 'done', ctx.now); byKey.set(norm, done); ended.push(done) }
+      accepted ||= !!was
       continue
     }
     const next = nextItem(was, d, byKey.values(), ctx, notes)
-    sent.add(norm)
-    if (!next) continue
+    if (next !== 'refused') sent.add(norm)
+    if (typeof next === 'string') { accepted ||= next === 'unchanged'; continue }
     const open = openItems([...byKey.values()])
     if (!(was && isOpen(was)) && open.length >= MAX_OPEN_ITEMS) {
       notes.push(`"${d.key}" NOT stored: ${MAX_OPEN_ITEMS} items are open; close one with on: "done" first (${open.map(i => i.key).join(', ')})`)
@@ -186,6 +192,7 @@ export function applyItemDelta(existing: readonly ThreadItem[], deltas: readonly
     }
     if (was && isOpen(was) && was.on.kind === 'operator' && !(next.on.kind === 'operator' && next.on.askId === was.on.askId)) ended.push(closeItem(was, 'withdrawn', ctx.now))
     byKey.set(norm, next)
+    accepted = true
   }
   const items = pruneTombstones([...byKey.values()], ctx.now)
   // An item made and ended in this one list was never stored open, so nobody is told it ended.
@@ -194,7 +201,7 @@ export function applyItemDelta(existing: readonly ThreadItem[], deltas: readonly
   return {
     items, ended: ended.filter(i => stored.has(idOf(i))), notes,
     mergeAsksToRefresh: items.flatMap(i => sent.has(i.normKey) && isOpen(i) && i.on.kind === 'operator' && i.on.ask === 'merge' && i.on.askedSha === null ? [{ askId: i.on.askId, rev: i.rev, prUrl: i.on.prUrl }] : []),
-    changed: items.length !== existing.length || items.some((i, n) => i !== existing[n]),
+    accepted, changed: items.length !== existing.length || items.some((i, n) => i !== existing[n]),
   }
 }
 

@@ -14,7 +14,7 @@ import { claudeEngine, resolveEngine, withOneReadPerEngine } from '../sessions/e
 import type { EngineAdapter, RunningModelRecord } from '../engines/engine-adapter.js'
 import { mainAlive, mainCreatedAt, mainLaunchModel, mainSubject, mainTmux } from '../sessions/main.js'
 import { occupied, paneProbe } from '../sessions/occupancy.js'
-import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { liveOccupant, occupancy } from '../sessions/session-reachability.js'
 import { type Host, type PaneTarget } from '../shared/host-protocol.js'
 import { CHECK_WORDS } from '../shared/board-links.js'
@@ -25,6 +25,7 @@ import type { PanelResponse, ScreenResponse, TerminalRef } from '../shared/web-a
 import { stepsOf } from './web-chat.js'
 import { atRest, planCount } from '../shared/plan.js'
 import { sessionsOf } from './web-sessions.js'
+import { firstAsk, speaksItems } from './thread-board.js'
 
 /** The newest few: a session can read many tickets on the way to the one it works on. */
 const TICKETS = 5
@@ -38,7 +39,7 @@ type Running = {
   paused?: boolean
   host: Host
   pane: PaneTarget
-  facts(): { talks: ReturnType<typeof talksOf>; watcher: string; startedAt?: number; memory?: number; model?: string; artifacts?: string[]; contextLinks?: string[]; progress?: SessionProgress }
+  facts(): { talks: ReturnType<typeof talksOf>; watcher: string; startedAt?: number; memory?: number; model?: string; artifacts?: string[]; contextLinks?: string[] } & Partial<ReturnType<typeof workOf>>
 }
 
 /**
@@ -88,15 +89,25 @@ function runningOf(s: SessionInfo, thread: string): Running {
       model: runningModelOf(engine, { ...s, live: true, model: s.sessionMetadata?.model }),
       artifacts: s.artifacts,
       contextLinks: s.contextLinks,
-      progress: standingProgress(s),
+      ...workOf(s),
     }),
+  }
+}
+
+/** What it is doing since when, its next step, and whether its checklist stands still: nothing is under way, the case is finished, or the turn is the operator's. */
+function workOf(s: SessionInfo) {
+  const p = standingProgress(s), ask = firstAsk(s)
+  return {
+    doing: s.now !== undefined ? { at: s.nowSeen ?? 0, doing: s.now } : p?.inFlight ? { at: p.at, doing: p.inFlight } : undefined,
+    next: ask ? { text: ask.text, holder: 'you' as const } : p?.next ? { text: p.next, holder: p.holder } : undefined,
+    rest: speaksItems(s) ? s.now === undefined : p?.holder === 'you' || isCompletePhase(p?.phase),
   }
 }
 
 export function panelOf(thread: string): PanelResponse | { unread: string } | undefined {
   const facts = withOneReadPerEngine(() => running(thread)?.facts() ?? keptFacts(thread))
   if (!facts) return undefined
-  const { talks, watcher, startedAt, memory, progress } = facts
+  const { talks, watcher, startedAt, memory, doing, next, rest } = facts
   // With the ended sessions' of the thread, so a resumed chat does not lose them.
   const { links: kept, plan, formerThreadIds } = threadRegistry.get(thread) ?? {}
   const artifacts = [...kept?.artifacts ?? [], ...facts.artifacts ?? []], contextLinks = [...kept?.contextLinks ?? [], ...facts.contextLinks ?? []]
@@ -111,12 +122,11 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   return {
     startedAt,
     ...(model && { model }),
-    // Nothing is under way with nothing running, a finished case, or a turn that is the operator's.
-    ...(plan && { plan: { steps: atRest(plan.steps, !running(thread) || progress?.holder === 'you' || isCompletePhase(progress?.phase)), count: planCount(plan.steps), at: plan.at } }),
+    ...(plan && { plan: { steps: atRest(plan.steps, !running(thread) || !!rest), count: planCount(plan.steps), at: plan.at } }),
     ...(tickets.length && { tickets: tickets.slice(0, TICKETS) }),
     ...(talks.length && { threads: talks }),
-    steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined, formerThreadIds),
-    ...(progress?.next && { next: { text: progress.next, holder: progress.holder } }),
+    steps: stepsOf(thread, sessionsOf(thread), resolveEngine, doing, formerThreadIds),
+    ...(next && { next }),
     ...(memory !== undefined && { memory }),
     links: links.flatMap(link => {
       if (!('url' in link)) return []   // a Slack channel has no address

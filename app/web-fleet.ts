@@ -29,6 +29,7 @@ import { readAt, type Mark } from '../shared/web-reader.js'
 import { engineLimits } from '../sessions/engine-instances.js'
 import { toBoardDecisions } from './dashboard.js'
 import { readCards } from './open-cards.js'
+import { boardNow, firstAsk, saidOf } from './thread-board.js'
 import { lendersOf, liveNamesOf } from './turn.js'
 import { currentUsage } from './usage-alerts.js'
 
@@ -75,9 +76,12 @@ function stoppedAt(e: ProgressEntry): number | 'unknown' | undefined {
 
 /** The turn each running session holds now, from when hydra first saw it (not before the session existed: a resume carries its predecessor's): one held longer than the log is read still shows. */
 function heldTurns(): ProgressEntry[] {
+  const board = boardNow()
   return [...registry.values()].flatMap(s => {
-    const p = occupied(occupancy(s)) ? standingProgress(s) : undefined
-    return p?.holder ? [{ ts: new Date(Math.max(turnSeenOf(p), s.createdAt)).toISOString(), session: s.tmuxName, session_id: s.sessionId, thread_id: s.threadId, key: s.tmuxName, turn: true as const, holder: { to: p.holder } }] : []
+    if (!occupied(occupancy(s))) return []
+    const p = standingProgress(s), ask = firstAsk(s, board)
+    const turn = ask ? { holder: 'you' as const, since: ask.askedAt } : s.now !== undefined ? { holder: 'me' as const, since: s.nowSeen ?? 0 } : p?.holder && { holder: p.holder, since: turnSeenOf(p) }
+    return turn ? [{ ts: new Date(Math.max(turn.since, s.createdAt)).toISOString(), session: s.tmuxName, session_id: s.sessionId, thread_id: s.threadId, key: s.tmuxName, turn: true as const, holder: { to: turn.holder } }] : []
   })
 }
 
@@ -123,10 +127,10 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
   if (start < end) {
     const ended = new Set([...threadRegistry.values()].flatMap(t => t.sessionHistory.filter(h => h.endedAt != null).map(h => h.sessionId)))
     const live = [...registry.values()].filter(s => !ended.has(s.sessionId) && occupied(occupancy(s)))
-    const lenders = lendersOf(live, [], now), names = liveNamesOf(live), cards = readCards(now)
+    const lenders = lendersOf(live, [], now), names = liveNamesOf(live), cards = readCards(now), board = boardNow()
     for (const s of live) {
       if (!isRootSession(s.sessionId, s.threadId)) continue
-      const thread = routeThreadId(s) ?? s.threadId, p = standingProgress(s), need = RANK.needsYou, answered = answeredAt(s)
+      const thread = routeThreadId(s) ?? s.threadId, p = saidOf(s, board), need = RANK.needsYou, answered = answeredAt(s)
       for (const n of needsOf({ sessionId: s.sessionId, name: s.tmuxName, url: '', openLines: openLines(s), ...(p ? { progress: p } : {}), decisions: toBoardDecisions(cardsOf(cards, s), s.tmuxName), turns: turnsUnder(s.sessionId, lenders), names })) {
         const text = oneLine(n.text, MAX_TEXT)
         if (text) note(s.tmuxName, thread, n.since, need, `Needs you: ${text}`)

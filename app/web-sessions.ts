@@ -26,6 +26,7 @@ import { currentHydraConfig } from '../infra/hydra-config.js'
 import { boundTable, sessionGroup, type Bound } from './chat-group.js'
 import { backoffRefusal } from './recovery.js'
 import { whoseThread } from './specialist-thread.js'
+import { doingOf } from './thread-board.js'
 import type { ChatRecord } from './web-chat.js'
 
 /** Every conversation of a session that is running (`tmuxName`) or has ended (no `tmuxName`: its name may be another's by now). */
@@ -63,7 +64,7 @@ export const boardThreads = (): Record<string, string> => Object.fromEntries([
 export function withInFlight(board: HomeBoard): HomeBoard {
   const each = (s: BoardSession): BoardSession => {
     const info = registry.get(s.sessionId)
-    const { inFlight, inFlightSeen } = info?.progress ?? {}
+    const { inFlight, inFlightSeen } = info ? doingOf(info) : {}
     // A run's mark and round, which Discord wears on the thread's name.
     const badge = info && getActiveProtocolBadge(info.threadId)
     const plan = info && hasOwnPlan(info) ? threadRegistry.get(info.threadId)?.plan : undefined

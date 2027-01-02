@@ -4,7 +4,7 @@
 import { afterAll, afterEach, beforeAll, expect, jest, spyOn, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
 import { handleResumeIntercept } from '../../app/commands/thread.js'
-import { handleRecoverIntercept, reviveDeps, reviveThreadForDelivery } from '../../app/recovery.js'
+import { handleRecoverIntercept, reviveDeps, reviveSpecialist, reviveThreadForDelivery } from '../../app/recovery.js'
 import { recordHome } from '../../app/thread-kept.js'
 import { UnconfirmedStopError } from '../../engines/engine-adapter.js'
 import { killsInProgress } from '../../sessions/kills.js'
@@ -174,6 +174,14 @@ for (const record of ['left', 'deleted'] as const) {
     expect([prompts.length, created.length, kept(NEW_THREAD)]).toEqual([4, 1, KEPT])
   }))
 }
+
+// Guards: a specialist's next refill opening a second thread, since its record still names the one the failed revive left.
+test('a specialist whose revive failed after it got a fresh thread is filled there, from the record that names the old one', () => rehomedResume(fallbackFails, async ({ settle }) => {
+  const fill = () => reviveSpecialist('spec-r', { threadId: SID, channel: PARENT_CHANNEL } as any, true, { key: 'spec-r', ignoreBackoff: true, unstored: true })
+  expect(await settle(fill())).toMatchObject({ ok: false })
+  expect(await settle(fill())).toMatchObject({ ok: true, result: { threadId: NEW_THREAD } })
+  expect([created.length, kept(NEW_THREAD)]).toEqual([1, KEPT])
+}))
 
 // Guards: `recover` waiting behind that delivery went on from the thread as it was listed: a third thread, and the dead record left behind.
 test('a recover that waited behind a delivery goes on in the thread the delivery moved to, under its lock', () => { let held: boolean | undefined; return rehomedResume(n => { fallbackFails(n); if (n === 4) held = threadLockHeld(NEW_THREAD) }, async ({ prompts, settle }) => {

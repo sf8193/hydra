@@ -1,6 +1,6 @@
 // POST /api/quiet: Later, Mute and Done.
 
-import { cardsOf, markItemsDismissed, markOperatorDismissed, needsOperator } from '../infra/home-status.js'
+import { cardsOf, markItemsDismissed, markOperatorDismissed } from '../infra/home-status.js'
 import { answeredLater, changeQuiet } from '../infra/web-quiet.js'
 import { nowMs } from '../shared/clock.js'
 import { clearsItem, isQuietTime, LATER_MAX_MS } from '../shared/quiet.js'
@@ -10,6 +10,7 @@ import { routeThreadId } from '../sessions/thread-route.js'
 import type { QuietRequest, ShownItem } from '../shared/web-api.js'
 import { needsHeld } from './dashboard.js'
 import { readCards } from './open-cards.js'
+import { waitsOnOperator } from './thread-board.js'
 import { chatState } from './web-sessions.js'
 
 /** Outside input: one item, or undefined. */
@@ -60,7 +61,7 @@ function dismiss(change: QuietRequest): void {
   for (const s of sessions) {
     markItemsDismissed(s, lines.filter(n => n.session?.sessionId === s.sessionId))
     // With nothing else waiting, a card included, its turn closes too.
-    if (!one || !needsOperator(s, cardsOf(readCards(nowMs()), s))) markOperatorDismissed(s)
+    if (!one || !waitsOnOperator(s, cardsOf(readCards(nowMs()), s))) markOperatorDismissed(s)
   }
   registry.persist()
 }
