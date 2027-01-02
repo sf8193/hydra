@@ -95,12 +95,11 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
       if (!out.ok && lastWord) return { ok: false, reason: lastWord, busy: true }
       if (!out.ok) {
         const tornDown = wasTornDown(out.failure)
-        const unstoppedPane = out.failure.kind === 'unstopped-pane' ? { unstoppedPane: true as const } : {}
-        if (out.failure.kind === 'unstopped-pane') await warnUnstoppedPane(p.threadId, out.failure)
-        if (!retired) return { ok: false, reason: out.failure.reason, ...(tornDown && { tornDown: true as const }), ...unstoppedPane }
+        if (when !== 'tools' && out.failure.kind === 'unstopped-pane') await warnUnstoppedPane(p.threadId, out.failure)
+        if (!retired) return { ok: false, reason: out.failure.reason, ...(tornDown && { tornDown: true as const }) }
         // Refused before the kill: it runs on, with its queue and what it owed. Torn down and not started: what waited for it goes nowhere.
-        if (!tornDown) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId); return { ok: false, reason: out.failure.reason, ...unstoppedPane } }
-        return { ...dropAll(out.failure.reason), ...unstoppedPane }
+        if (!tornDown) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId); return { ok: false, reason: out.failure.reason } }
+        return dropAll(out.failure.reason)
       }
       if (retired) {
         transport.moveQueue(p.sessionId, out.result.sessionId)
@@ -342,9 +341,7 @@ function reportTools(info: SessionInfo, r: Relaunched): void {
     notifyParentOfEnd(info, 'killed by hydra', "relaunched to load hydra's new tools, but its new launch has not connected to hydra")
     return
   }
-  if (!r.unstoppedPane) {
-    void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was stopped to load hydra's new tools and did not start again: ${r.reason}.${lost} Say \`resume\` here to bring it back.`)
-  }
+  void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was stopped to load hydra's new tools and did not start again: ${r.reason}.${lost} Say \`resume\` here to bring it back.`)
   refreshSessionVisual(info.threadId, { state: 'crashed' })
   notifyParentOfEnd(info, 'killed by hydra', `stopped to load hydra's new tools and did not start again: ${r.reason}`)
 }

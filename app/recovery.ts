@@ -104,9 +104,6 @@ export async function reviveSpecialist(name: string, specialist: Specialist, onP
       process.stderr.write(`daemon: specialist ${name}: could not record its new thread ${outcome.result.threadId}: ${err}\n`)
     }
   }
-  if (!outcome.ok && outcome.failure.kind === 'unstopped-pane') {
-    await warnUnstoppedPane(thread.threadId, outcome.failure, { notifyOnly: !onPlatform || !thread.threadId })
-  }
   return outcome
 }
 
@@ -177,7 +174,8 @@ async function recoverOne(dead: { sessionId?: string; thread: ThreadMetadata; cl
     deadInfo.suppressAutoRecover = true
     registry.persist()
   }
-  if (!outcome.ok && outcome.failure.kind === 'unstopped-pane') await warnUnstoppedPane(thread.threadId, outcome.failure)
+  // Summary/DM callers already report the reason; post only to the thread here to avoid double-warning.
+  if (!outcome.ok && outcome.failure.kind === 'unstopped-pane' && outcome.failure.fresh) await safeSend(thread.threadId, `⚠️ ${outcome.failure.reason}`)
   if (!outcome.ok) return { name: lastTmuxName, method: 'failed', reason: outcome.failure.reason, threadUrl: thread.threadUrl, displayName }
   const method = outcome.method === 'respawned' ? 'resurrected' : outcome.method
   return { name: lastTmuxName, method, newName: outcome.result.name, threadUrl: thread.threadUrl, displayName }

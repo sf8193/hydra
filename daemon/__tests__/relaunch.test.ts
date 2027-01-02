@@ -417,8 +417,8 @@ describe('a relaunch asked for', () => {
   test('of a session that left its thread does nothing', async () => {
     expect(await relaunchInThread({ tmuxName: 'x', sessionId: 'no-such', threadId: 'no-thread' }, 'r', 'quiet')).toEqual({ ok: false, reason: 'the session was no longer in its thread' })
   })
-  // Guards: reportTools posting a second thread warning after warnUnstoppedPane already warned (B5).
-  test('whose new launch throws UnconfirmedStopError posts one thread warning, notifies parent, and clears due', async () => {
+  // Guards: reportTools keeping its single thread line (with dropped count) and not double-posting on UnconfirmedStopError.
+  test('whose new launch throws UnconfirmedStopError posts one reportTools thread line, notifies parent, skips duplicate DM, and clears due', async () => {
     const { spyOn } = await import('bun:test')
     const { UnconfirmedStopError } = await import('../../engines/engine-adapter.js')
     const { LOCAL_HOST } = await import('../../shared/host-protocol.js')
@@ -436,9 +436,9 @@ describe('a relaunch asked for', () => {
       await until(() => sent.some(m => m.to === parent.threadId))
       expect(sent.filter(m => m.to === s.threadId)).toHaveLength(1)
       expect(sent.find(m => m.to === s.threadId)!.text).toContain("tmux kill-session -t '=rl-stuck:'")
-      expect(sent.find(m => m.to === s.threadId)!.text).not.toContain('did not start again')
+      expect(sent.find(m => m.to === s.threadId)!.text).toContain('did not start again')
       expect(sent.find(m => m.to === parent.threadId)!.text).toContain('`rl-unstop` killed by hydra')
-      expect(notifySpy).toHaveBeenCalledTimes(1)
+      expect(notifySpy).not.toHaveBeenCalled()
       expect(relaunchDue(s.sessionId)).toBe(false)
     } finally {
       notifySpy.mockRestore()

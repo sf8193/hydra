@@ -141,11 +141,10 @@ export const wasTornDown = (failure: ReviveFailure): boolean => 'tornDown' in fa
 export async function warnUnstoppedPane(
   threadId: string,
   failure: Extract<ReviveFailure, { kind: 'unstopped-pane' }>,
-  opts?: { notifyOnly?: boolean },
 ): Promise<void> {
   if (!failure.fresh) return
-  if (!opts?.notifyOnly) await safeSend(threadId, `⚠️ ${failure.reason}`)
-  await notifyOperator(`⚠️ Unstopped pane in thread ${threadId || '(none)'}: ${failure.reason}`)
+  await safeSend(threadId, `⚠️ ${failure.reason}`)
+  await notifyOperator(`⚠️ Unstopped pane in thread ${threadId}: ${failure.reason}`)
 }
 
 /** The refusal a target backing off gets, or undefined. Checked before anything reaches the platform. */
@@ -178,7 +177,6 @@ type RevivePlan = {
   carriedPolicy?: SessionInfo['policy']
   model?: string
   pinHost?: HostName
-  preflightHost?: HostName
 }
 
 type DecideResult =
@@ -191,8 +189,10 @@ type TearDownResult =
 
 /**
  * Stage 1 (decide): resolve identity, back-off, worktree, engine/model (stripping foreign models before
- * preflight), effective host, orphan eligibility, and any leftover unstopped pane. Never tears down the
- * live orphan and never reads `claudeSessionId` (which `ClaudeEngine.stop` discovers lazily during teardown).
+ * preflight), effective host, orphan eligibility, and any leftover unstopped pane. It also performs three
+ * pre-teardown actions: stops a leftover unstopped pane, reattaches a pruned worktree, and records back-off
+ * on refusal. Never tears down the live orphan and never reads `claudeSessionId` (which `ClaudeEngine.stop`
+ * discovers lazily during teardown).
  */
 async function decideRevive(req: ReviveRequest): Promise<DecideResult> {
   const { thread } = req
@@ -265,12 +265,14 @@ async function decideRevive(req: ReviveRequest): Promise<DecideResult> {
   const model = askedModel ?? recoveryModel(entry?.model ?? dead?.sessionMetadata?.model)
 
   // Pin both local and remote worktrees on respawnOnly so a multi-host fleet never moves a worktree across hosts.
+  // With local as the only host there is nothing to place, so preflight local even when effectiveHost is unpinned.
   const pinnedWorktreeHost = worktree && dead ? hosts.nameOf(dead) : undefined
   const pinHost = req.respawnOnly ? pinnedWorktreeHost : undefined
   const effectiveHost = req.respawnOnly
     ? (pinnedWorktreeHost ?? (cwd ? LOCAL_HOST : undefined))
     : (req.orphan ? hosts.nameOf(req.orphan.info) : (dead ? hosts.nameOf(dead) : (cwd ? LOCAL_HOST : undefined)))
-  const preflightHost = effectiveHost ?? (!engineProfile(engine).runsOnOtherHost ? LOCAL_HOST : undefined)
+  const preflightHost = effectiveHost
+    ?? (!engineProfile(engine).runsOnOtherHost || hosts.all().every(h => h.name === LOCAL_HOST) ? LOCAL_HOST : undefined)
 
   if (req.orphan && preflightHost !== undefined) {
     const preflight = hostEngineRefusal(preflightHost, engine, askedModel)
@@ -282,7 +284,7 @@ async function decideRevive(req: ReviveRequest): Promise<DecideResult> {
 
   return {
     kind: 'ready',
-    plan: { thread, entry, dead, lastTmuxName, ownOf, identity, cwd, limited, budget, quiet, worktree, freshOnly, engine, carriedPolicy, model, pinHost, preflightHost },
+    plan: { thread, entry, dead, lastTmuxName, ownOf, identity, cwd, limited, budget, quiet, worktree, freshOnly, engine, carriedPolicy, model, pinHost },
   }
 }
 
@@ -314,29 +316,43 @@ async function tearDownOrphan(plan: RevivePlan, req: ReviveRequest): Promise<Tea
  * immediately so no further tier spawns a duplicate.
  */
 async function runRevive(plan: RevivePlan, tornDown: boolean, claudeSessionId: string | undefined, req: ReviveRequest): Promise<ReviveOutcome> {
-  const { thread, entry, dead, lastTmuxName, ownOf, identity, cwd, limited, budget, quiet, worktree, freshOnly, engine, carriedPolicy, model, pinHost, preflightHost } = plan
+  const { thread, entry, dead, lastTmuxName, ownOf, identity, cwd, limited, budget, quiet, worktree, freshOnly, engine, carriedPolicy, model, pinHost } = plan
   const label = deadSessionLabel(entry, dead)
+  // The `respawn` command is a fresh start: it carries no restrictions, parent or launch dir from the dead session.
   const carried = dead && !req.respawnOnly ? recoveryCarry(dead) : undefined
+  // A kill deleted the record: the parent comes from the history entry, if that session still has a record (a crashed one keeps its record, and its revive reuses the id).
   const entryParent = !dead && !req.respawnOnly && entry?.parentId && registry.get(entry.parentId) ? entry.parentId : undefined
-  const entryBlocks = !dead && !req.respawnOnly ? entry?.disallowedTools : undefined
+  const entryBlocks = !dead && !req.respawnOnly ? entry?.disallowedTools : undefined   // a read_only fork or spawn stays one
+  // What the launch policy is read from when no record is left (a kill deleted it): the history entry's. Carried even by `respawn`,
+  // which carries no restrictions: a restricted or write-confined thread whose specialist can no longer be resolved refuses, whichever way it is revived.
+  // The kickoff the conversation was born under, from its record or (a kill deleted that) its history entry. Carried by a resume or fork.
   const bornKickoff = dead?.kickoffHash ?? entry?.kickoffHash
+  // A specialist's session answers to nobody and owes no report: it is the stable address a sender means, not a child of whoever opened its
+  // thread. So a fill into a thread another session held takes not that session's parent (the report it owed is armed only with a parent: spawn-stages);
+  // `null` is "no parent" (absent would let a legacy record's name-matched parent come back).
   const ownerless = identity.specialist !== undefined ? { parentId: null } : undefined
-  const sameCount = req.silent && dead?.respawnCount !== undefined ? { respawnCount: dead.respawnCount } : undefined
+  const sameCount = req.silent && dead?.respawnCount !== undefined ? { respawnCount: dead.respawnCount } : undefined  // a silent relaunch keeps the count: the title stays
   const carriedOut = carried || entryParent || entryBlocks || carriedPolicy || bornKickoff || ownerless || sameCount
     ? { ...carried, ...(entryParent && { parentId: entryParent }), ...(entryBlocks && { disallowedTools: entryBlocks }), ...(carriedPolicy && { policy: carriedPolicy }), ...(bornKickoff && { kickoffHash: bornKickoff }), ...ownerless, ...sameCount, sessionName: lastTmuxName }
     : undefined
+  // A specialist's kickoff is its definition: a conversation born under another kickoff is not continued under this one.
+  // A conversation with no stored hash (born before it was kept) is taken as unchanged.
   const specialistId = identity.specialist ?? carriedPolicy?.specialist
   const kickoff = currentKickoff(specialistId)
   const kickoffChanged = !req.respawnOnly && bornKickoff !== undefined && kickoff !== undefined && bornKickoff !== kickoff.hash
+  // A conversation its specialist's kill_and_respawn replaced is never continued, by any caller: that would bring back the context the restart dropped.
   const restartedFresh = entry?.restartedFresh === true
   const keep = worktree ? { preserveWorktree: true, reuseWorktree: worktree } : {}
   const named = identity.name !== undefined ? { name: identity.name } : {}
   const reuse = identity.reuseName !== undefined ? { reuseName: identity.reuseName } : {}
+  // Whom the revived session acts for is passed through; its launch policy is decided, and a conversation born under
+  // another policy refused, in one place: doSpawnSession.
   const acting = { ...(identity.specialist !== undefined && { specialist: identity.specialist }), ...(ownOf && { conversation: ownOf }) }
   const origin = { ...(req.initiator && { initiator: req.initiator }), ...(req.trigger && { trigger: req.trigger }) }
   const pinnedHostOpt = pinHost ? { host: pinHost } : {}
 
   // Hold the worktree branch's base name for the whole cascade, so a concurrent spawn can't pick and `branch -D` it.
+  // A name this revive claims needs no reservation and must not get one, or the claim would refuse it.
   const reserve = (n: string): boolean => n !== identity.name && !registry.reservedNames.has(n) && (registry.reservedNames.add(n), true)
   const reservedName = worktree && dead ? (worktree.branch.startsWith('wt/') ? baseNameFromBranch(worktree.branch) : dead.tmuxName) : undefined
   const reservedBranch = reservedName !== undefined && reserve(reservedName)

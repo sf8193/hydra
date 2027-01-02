@@ -21,7 +21,12 @@ import * as access from '../../sessions/access.js'
 import * as placement from '../../app/placement.js'
 import * as relaunch from '../../app/relaunch.js'
 import { reviveThread, _setRecoveryDeps, _resetRecoveryDeps, warnUnstoppedPane } from '../../app/revive-thread.js'
-import { reviveThreadForDelivery, reviveDeps } from '../../app/recovery.js'
+import { reviveThreadForDelivery, reviveSpecialist, handleRecoverIntercept, reviveDeps } from '../../app/recovery.js'
+import { handleResumeIntercept, handleRespawnIntercept } from '../../app/commands/thread.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { setSpecialistThread } from '../../sessions/specialists.js'
+import * as sessionReachability from '../../sessions/session-reachability.js'
+import type { InboundMessage } from '../../gateways/gateway.js'
 import { killThenResume } from '../../app/unstopped-pane.js'
 import { killSessionCommand } from '../../infra/tmux.js'
 import { withFakeTmux } from './fake-tmux.js'
@@ -365,7 +370,7 @@ describe('reviveThread split regressions', () => {
     }
   })
 
-  test('B5: warnUnstoppedPane is a no-op when fresh is false and skips thread send when notifyOnly is true', async () => {
+  test('B5: warnUnstoppedPane is a no-op when fresh is false', async () => {
     const notifySpy = spyOn(access, 'notifyOperator').mockResolvedValue(true)
     try {
       await warnUnstoppedPane('t-noop', {
@@ -373,19 +378,12 @@ describe('reviveThread split regressions', () => {
       })
       expect(sent).toHaveLength(0)
       expect(notifySpy).not.toHaveBeenCalled()
-
-      await warnUnstoppedPane('', {
-        kind: 'unstopped-pane', tmuxName: 'p', host: 'mini' as any, tornDown: false, fresh: true,
-        reason: killThenResume({ tmuxName: 'p', host: 'mini' as any }),
-      }, { notifyOnly: true })
-      expect(sent).toHaveLength(0)
-      expect(notifySpy).toHaveBeenCalledTimes(1)
     } finally {
       notifySpy.mockRestore()
     }
   })
 
-  test('B5: relaunchInThread sets unstoppedPane on failure', async () => {
+  test('B5: relaunchInThread (non-tools) warns thread + operator once', async () => {
     const thread = makeThread()
     const info = seedSession(thread, { engine: 'claude', claudeSessionId: 'C-rl', deadAt: undefined, listening: true })
     const notifySpy = spyOn(access, 'notifyOperator').mockResolvedValue(true)
@@ -399,13 +397,142 @@ describe('reviveThread split regressions', () => {
       const r = await relaunch.relaunchInThread({ tmuxName: info.tmuxName, sessionId: info.sessionId, threadId: thread.threadId }, 'test', 'now')
       expect(r.ok).toBe(false)
       if (!r.ok) {
-        expect(r.unstoppedPane).toBe(true)
         expect(r.reason).toContain(killSessionCommand('rl-unstopped'))
       }
       expect(sent.filter(m => m.to === thread.threadId && m.text.includes('rl-unstopped'))).toHaveLength(1)
       expect(notifySpy).toHaveBeenCalledTimes(1)
     } finally {
       notifySpy.mockRestore()
+    }
+  })
+
+  test('dcetlin #1: respawn on disconnected Claude orphan with no worktree/cwd preflights local before teardown', async () => {
+    const fake = withFakeTmux()
+    const thread = makeThread()
+    const orphan = seedSession(thread, { engine: 'claude', deadAt: undefined, host: LOCAL_HOST })
+    const preflightSpy = spyOn(placement, 'hostEngineRefusal').mockReturnValue({ refusal: 'claude unavailable' })
+    const stopSpy = spyOn(engines.claude, 'stop').mockResolvedValue({ status: 'stopped' })
+    try {
+      const out = await reviveThread({ thread, orphan: { info: orphan, reason: 'stale' }, respawnOnly: true })
+      expect(out.ok).toBe(false)
+      expect(preflightSpy).toHaveBeenCalledWith(LOCAL_HOST, 'claude', undefined)
+      expect(stopSpy).not.toHaveBeenCalled()
+      expect(registry.get(orphan.sessionId)?.deadAt).toBeUndefined()
+      if (!out.ok) expect(out.failure.kind).toBe('preflight')
+    } finally {
+      stopSpy.mockRestore()
+      preflightSpy.mockRestore()
+      fake.restore()
+    }
+  })
+
+  test('dcetlin #2: recoverOne posts unstopped-pane warning to thread without DM; reviveSpecialist does not warn directly', async () => {
+    const thread = makeThread()
+    const dead = seedSession(thread, { engine: 'claude', claudeSessionId: 'C-rec-stop' })
+    const notifySpy = spyOn(access, 'notifyOperator').mockResolvedValue(true)
+    const occSpy = spyOn(sessionReachability, 'occupancy').mockReturnValue('dead')
+    _setRecoveryDeps({
+      tryResume: (async () => null) as any,
+      doSpawnSession: (async () => {
+        throw new UnconfirmedStopError('fork stop failed in recover', { tmuxName: 'rec-pane', host: LOCAL_HOST })
+      }) as any,
+    })
+    try {
+      const msg = {
+        id: 'm-rec', channelId: 'ch-rec', effectiveThreadId: thread.threadId, isThread: true,
+        content: 'recover', authorId: 'op', authorUsername: 'op', timestamp: Date.now(),
+      } as unknown as InboundMessage
+      await handleRecoverIntercept(msg, dead.tmuxName)
+      expect(sent.filter(m => m.to === thread.threadId && m.text.includes('rec-pane'))).toHaveLength(1)
+      expect(notifySpy).not.toHaveBeenCalled()
+
+      // reviveSpecialist returns the failure without posting a duplicate warning (its caller posts the thread line).
+      sent.length = 0
+      const spThread = makeThread()
+      const spDead = seedSession(spThread, { engine: 'claude', claudeSessionId: 'C-sp-stop', tmuxName: 'spec-a' })
+      _setRecoveryDeps({
+        tryResume: (async () => null) as any,
+        doSpawnSession: (async () => {
+          throw new UnconfirmedStopError('fork stop failed in specialist', { tmuxName: 'sp-pane', host: LOCAL_HOST })
+        }) as any,
+      })
+      const spOut = await reviveSpecialist('spec-a', { threadId: spThread.threadId, channel: 'ch-sp' } as any, true, { key: 'spec-a', ignoreBackoff: true })
+      expect(spOut.ok).toBe(false)
+      expect(sent).toHaveLength(0)
+      expect(notifySpy).not.toHaveBeenCalled()
+      void spDead
+    } finally {
+      occSpy.mockRestore()
+      notifySpy.mockRestore()
+    }
+  })
+
+  test('dcetlin #3: contested and held-elsewhere return exit 3 on deliver --revive and surface directly on resume/respawn', async () => {
+    const fake = withFakeTmux()
+    const spA = makeThread()
+    const spB = makeThread()
+    const base = { kickoff: 'k', homePlace: '555', reachableBy: [], maxSessions: 20, renamedFrom: [], sessions: 'shared', restricted: false }
+    _setHydraConfigForTesting({
+      operator: 'op', connectors: {}, gateways: {}, slackApps: {}, places: {}, schedules: {}, rules: [], mcpServers: {},
+      people: { op: { id: 'op', addresses: ['discord:100000000000000001'], roles: [], name: 'op' } },
+      specialists: {
+        alpha: { id: 'alpha', ...base },
+        beta: { id: 'beta', ...base },
+      } as any,
+    })
+    setSpecialistThread('alpha', spA.threadId)
+    setSpecialistThread('beta', spB.threadId)
+    const isThreadSpy = spyOn(gateway, 'isThreadId').mockReturnValue(true)
+    try {
+      // Contested: session alpha sits in beta's thread.
+      seedSession(spB, { engine: 'claude', tmuxName: 'alpha', policy: { specialist: 'alpha', restricted: false } as any })
+      const settle = () => new Promise(r => setTimeout(r, 0))
+      const cDel = await reviveThreadForDelivery(spB.threadId, 'test')
+      expect(cDel.ok).toBe(false)
+      if (!cDel.ok) expect(cDel.exit).toBe(3)
+      await settle()
+
+      const baseMsg = (threadId: string, content: string) => ({
+        id: `m-${++seq}`, channelId: threadId, effectiveThreadId: threadId, isThread: true,
+        content, authorId: 'op', authorUsername: 'op', timestamp: Date.now(),
+      } as unknown as InboundMessage)
+
+      sent.length = 0
+      await handleResumeIntercept(baseMsg(spB.threadId, 'resume'))
+      expect(sent.map(m => m.text).join('\n')).toContain('acts for specialist alpha')
+      expect(sent.map(m => m.text).join('\n')).not.toContain('all recovery methods failed')
+      await settle()
+
+      sent.length = 0
+      await handleRespawnIntercept(baseMsg(spB.threadId, 'respawn'))
+      expect(sent.map(m => m.text).join('\n')).toContain('acts for specialist alpha')
+      expect(sent.map(m => m.text).join('\n')).not.toContain('failed to spawn session')
+      await settle()
+
+      // Held elsewhere: live session named `alpha` runs in another thread while alpha's thread also tries to claim `alpha`.
+      const spOther = makeThread()
+      seedSession(spOther, { engine: 'claude', tmuxName: 'alpha', deadAt: undefined, listening: true, host: LOCAL_HOST })
+      fake.alive('alpha')
+      seedSession(spA, { engine: 'claude', tmuxName: 'alpha', policy: { specialist: 'alpha', restricted: false } as any })
+      const hDel = await reviveThreadForDelivery(spA.threadId, 'test')
+      expect(hDel.ok).toBe(false)
+      if (!hDel.ok) expect(hDel.exit).toBe(3)
+      await settle()
+
+      sent.length = 0
+      await handleResumeIntercept(baseMsg(spA.threadId, 'resume'))
+      expect(sent.map(m => m.text).join('\n')).toContain('is running in thread')
+      expect(sent.map(m => m.text).join('\n')).not.toContain('all recovery methods failed')
+      await settle()
+
+      sent.length = 0
+      await handleRespawnIntercept(baseMsg(spA.threadId, 'respawn'))
+      expect(sent.map(m => m.text).join('\n')).toContain('is running in thread')
+      expect(sent.map(m => m.text).join('\n')).not.toContain('failed to spawn session')
+    } finally {
+      isThreadSpy.mockRestore()
+      _setHydraConfigForTesting(null)
+      fake.restore()
     }
   })
 
