@@ -43,8 +43,8 @@ export type TurnBoundary = 'open' | 'closed'
 // The latest turn boundary in the thread's rollout tail, or null when unknown (no file, no boundary in view).
 // `answer`/`at` are the boundary line's own: a task_complete's last_agent_message and its timestamp (epoch ms);
 // null for an open boundary, an abort, or a line without them.
-// Latest boundary is searched in the last 64 KB (returning null if none is in view); once a closed boundary is found,
-// the backwards walk widens up to MAX_TAIL_BYTES (16 MB) to locate its task_started / user message.
+// Latest boundary is searched in the last 64 KB (returning null if none is in view). Only with `includeStart: true`
+// does a closed boundary widen backwards up to MAX_TAIL_BYTES (16 MB) to locate its task_started / user message.
 export type CodexLastTurn = { boundary: TurnBoundary; answer: string | null; at: number | null; startedAt?: number | null; userAt?: number | null; turnId?: string }
 
 export function codexLastTurn(homeDir: string, threadId: string): CodexLastTurn | null {
@@ -52,25 +52,24 @@ export function codexLastTurn(homeDir: string, threadId: string): CodexLastTurn 
   return path ? codexLastTurnAtPath(path) : null
 }
 
-function readRolloutTailLines(path: string, maxBytes = TAIL_CHUNK_BYTES): { lines: string[]; size: number; read: number } | null {
+function readRolloutTailLines(path: string, maxBytes = TAIL_CHUNK_BYTES): { lines: string[]; hasMore: boolean } | null {
   let fd: number | undefined
   try {
     fd = openSync(path, 'r')
     const size = fstatSync(fd).size
     const read = Math.min(size, maxBytes)
     const buf = Buffer.alloc(read)
-    readSync(fd, buf, 0, read, size - read)
-    return { lines: buf.toString('utf8').split('\n'), size, read }
+    const n = readSync(fd, buf, 0, read, size - read)
+    return { lines: buf.subarray(0, n).toString('utf8').split('\n'), hasMore: read < size }
   } catch { return null } finally { if (fd !== undefined) try { closeSync(fd) } catch {} }
 }
 
 function scanLastTurn(path: string, widen: boolean): CodexLastTurn | null {
   return metered('codex rollout tail', () => {
-    const cap = widen ? MAX_TAIL_BYTES : TAIL_CHUNK_BYTES
-    for (let maxBytes = TAIL_CHUNK_BYTES; ; maxBytes = Math.min(maxBytes * 4, cap)) {
+    for (let maxBytes = TAIL_CHUNK_BYTES; ; maxBytes = Math.min(maxBytes * 4, MAX_TAIL_BYTES)) {
       const tail = readRolloutTailLines(path, maxBytes)
       if (!tail) return null
-      const { lines, size, read } = tail
+      const { lines, hasMore } = tail
       let closed: CodexLastTurn | null = null
       for (let i = lines.length - 1; i >= 0; i--) {
         const line = lines[i]
@@ -97,7 +96,7 @@ function scanLastTurn(path: string, widen: boolean): CodexLastTurn | null {
           closed = entry
           continue
         }
-        // Only event_msg user records (matches codex-chat.ts): model-facing response_item carries injected context tags.
+        // Only event_msg user records (user_message for initial prompts; item_completed UserMessage for mid-turn steers, as in codex-chat.ts): model-facing response_item carries injected context tags.
         if (closed.userAt == null && (type === 'user_message' || (type === 'item_completed' && m.payload?.item?.type === 'UserMessage'))) {
           closed.userAt = ts
         }
@@ -108,7 +107,7 @@ function scanLastTurn(path: string, widen: boolean): CodexLastTurn | null {
         // Reached an earlier closed turn before seeing task_started: stop so we don't borrow the previous turn's start.
         if (type === 'task_complete' || type === 'turn_aborted') return closed
       }
-      if (!widen || !closed || read >= size || maxBytes >= cap) return closed
+      if (!widen || !closed || !hasMore || maxBytes >= MAX_TAIL_BYTES) return closed
     }
   })
 }

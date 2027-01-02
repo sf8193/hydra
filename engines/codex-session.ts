@@ -39,11 +39,11 @@ export function codexHookState(sessionId: string): CodexState | null {
   return readHookFile(sessionId)?.said ?? null
 }
 
-function resolveSnapshot(sessionId: string, includeStart = false): { state: CodexState; last: CodexLastTurn | null } | null {
+function resolveSnapshot(sessionId: string): { state: CodexState; last: CodexLastTurn | null } | null {
   const hook = readHookFile(sessionId)
   if (!hook) return null
   const { said, saidAt } = hook
-  const last = codexLastTurnAtPath(said.transcriptPath, { includeStart })
+  const last = codexLastTurnAtPath(said.transcriptPath)
   if (said.live === 'idle') {
     const endedAt = last?.boundary === 'closed' && last.at != null ? last.at : saidAt
     return { state: { ...said, endedAt }, last }
@@ -64,15 +64,18 @@ export function codexState(sessionId: string): CodexState | null {
  * boundary (task_complete / turn_aborted) at or after `sinceMs`.
  */
 export function codexTurn(sessionId: string, sinceMs: number): { state: CodexState | null; complete: boolean; text: string | null } {
-  const snap = resolveSnapshot(sessionId, sinceMs > 0)
+  const snap = resolveSnapshot(sessionId)
   if (!snap) return { state: null, complete: false, text: null }
   const { state, last } = snap
   if (state.live !== 'idle' || last?.boundary !== 'closed' || last.at == null || last.at < sinceMs) {
     return { state, complete: false, text: null }
   }
-  const turnBeganAt = Math.max(last.startedAt ?? -Infinity, last.userAt ?? -Infinity)
-  if (sinceMs > 0 && turnBeganAt < sinceMs) {
-    return { state, complete: false, text: null }
+  if (sinceMs > 0) {
+    const full = codexLastTurnAtPath(state.transcriptPath, { includeStart: true }) ?? last
+    const turnBeganAt = Math.max(full.startedAt ?? -Infinity, full.userAt ?? -Infinity)
+    if (turnBeganAt < sinceMs) {
+      return { state, complete: false, text: null }
+    }
   }
   return { state, complete: true, text: last.answer }
 }

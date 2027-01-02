@@ -119,71 +119,53 @@ describe('codex-session.ts', () => {
 
   test('codexTurn requires idle state, a closed rollout boundary at or after sinceMs, and turn start or steered user msg at or after sinceMs', () => {
     const dir = tempDir()
-    const rollout = join(dir, 'r2.jsonl')
     const tAsk = Date.parse('2027-01-01T12:00:00.000Z')
     const tUnsent = Date.parse('2027-01-01T12:00:01.000Z')
+    const tSteer = Date.parse('2027-01-01T12:00:02.000Z')
     const tDone = Date.parse('2027-01-01T12:00:03.000Z')
-    writeFileSync(rollout, [
-      JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
-      JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'from-rollout' } }),
-    ].join('\n') + '\n')
+    const seedTurn = (name: string, middle: Record<string, unknown>[], answer: string, live: 'idle' | 'working' = 'idle', mtimeMs = tDone + 1000): string => {
+      const p = join(dir, `${name}.jsonl`)
+      writeFileSync(p, [
+        { timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } },
+        ...middle,
+        { timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: answer } },
+      ].map(e => JSON.stringify(e)).join('\n') + '\n')
+      writeState(name, { threadId: 'th-2', transcriptPath: p, live }, mtimeMs)
+      return p
+    }
 
+    const rollout = seedTurn('turn-ok', [], 'from-rollout', 'idle', tDone + 5000)
     // When idle and rollout has a closed boundary, endedAt comes from the rollout timestamp, not the file mtime.
-    writeState('turn-ok', { threadId: 'th-2', transcriptPath: rollout, live: 'idle' }, tDone + 5000)
     expect(codexState('turn-ok')?.endedAt).toBe(tDone)
     expect(codexTurn('turn-ok', tAsk)).toMatchObject({ state: { live: 'idle', endedAt: tDone }, complete: true, text: 'from-rollout' })
     // Unsent message B arriving between turn A's start and close must NOT be credited with A's answer.
     expect(codexTurn('turn-ok', tUnsent)).toMatchObject({ state: { live: 'idle', endedAt: tDone }, complete: false, text: null })
     expect(codexTurn('turn-ok', tDone + 1000)).toMatchObject({ state: { live: 'idle', endedAt: tDone }, complete: false, text: null })
 
-    // A steered UserMessage recorded as event_msg item_completed inside turn A after sinceMs DOES count as answering sinceMs.
-    const steered = join(dir, 'r2-steered.jsonl')
-    const tSteer = Date.parse('2027-01-01T12:00:02.000Z')
-    writeFileSync(steered, [
-      JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
-      JSON.stringify({ timestamp: new Date(tSteer).toISOString(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', id: 'u-1', content: [{ text: 'steer' }] } } }),
-      JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'steered-answer' } }),
-    ].join('\n') + '\n')
-    writeState('turn-steered', { threadId: 'th-2', transcriptPath: steered, live: 'idle' }, tDone + 1000)
+    // Both event_msg user_message and item_completed UserMessage inside turn A after sinceMs count as answering sinceMs.
+    seedTurn('turn-user-msg', [{ timestamp: new Date(tSteer).toISOString(), type: 'event_msg', payload: { type: 'user_message' } }], 'user-msg-answer')
+    expect(codexTurn('turn-user-msg', tSteer)).toMatchObject({ complete: true, text: 'user-msg-answer' })
+    seedTurn('turn-steered', [{ timestamp: new Date(tSteer).toISOString(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', id: 'u-1', content: [{ text: 'steer' }] } } }], 'steered-answer')
     expect(codexTurn('turn-steered', tSteer)).toMatchObject({ complete: true, text: 'steered-answer' })
 
     // A non-UserMessage item_completed (e.g. AgentMessage) inside turn A must NOT count as a user message.
-    const nonUserItem = join(dir, 'r2-non-user-item.jsonl')
-    writeFileSync(nonUserItem, [
-      JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
-      JSON.stringify({ timestamp: new Date(tSteer).toISOString(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'AgentMessage', id: 'a-1', content: [{ text: 'thinking' }] } } }),
-      JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'answer-to-a' } }),
-    ].join('\n') + '\n')
-    writeState('turn-non-user', { threadId: 'th-2', transcriptPath: nonUserItem, live: 'idle' }, tDone + 1000)
+    seedTurn('turn-non-user', [{ timestamp: new Date(tSteer).toISOString(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'AgentMessage', id: 'a-1', content: [{ text: 'thinking' }] } } }], 'answer-to-a')
     expect(codexTurn('turn-non-user', tSteer)).toMatchObject({ complete: false, text: null })
 
     // A turn larger than 64 KB still finds task_started by widening the read.
-    const big = join(dir, 'r2-big.jsonl')
-    writeFileSync(big, [
-      JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
-      JSON.stringify({ timestamp: new Date(tAsk + 500).toISOString(), type: 'response_item', payload: { type: 'tool_output', pad: 'x'.repeat(120 * 1024) } }),
-      JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'big-answer' } }),
-    ].join('\n') + '\n')
-    writeState('turn-big', { threadId: 'th-2', transcriptPath: big, live: 'idle' }, tDone + 1000)
+    seedTurn('turn-big', [{ timestamp: new Date(tAsk + 500).toISOString(), type: 'response_item', payload: { type: 'tool_output', pad: 'x'.repeat(120 * 1024) } }], 'big-answer')
     expect(codexTurn('turn-big', tAsk)).toMatchObject({ complete: true, text: 'big-answer' })
     // Codex rollout timestamps are millisecond-precision: an unsent message 700 ms later in the same second must NOT be credited with turn A's answer.
     expect(codexTurn('turn-big', tAsk + 700)).toMatchObject({ complete: false, text: null })
 
     // Model-facing response_item role="user" lines (whether <subagent_notification>, <turn_aborted>, or <environment_context>) are ignored.
-    const tSub = Date.parse('2027-01-01T12:00:02.000Z')
     for (const [name, text] of [
       ['turn-inj', '<subagent_notification>done</subagent_notification>'],
       ['turn-inj-abort', '<turn_aborted>interrupted</turn_aborted>'],
       ['turn-inj-env', '<environment_context>cwd</environment_context>'],
     ] as const) {
-      const p = join(dir, `r2-${name}.jsonl`)
-      writeFileSync(p, [
-        JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
-        JSON.stringify({ timestamp: new Date(tSub).toISOString(), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } }),
-        JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'answer-to-a' } }),
-      ].join('\n') + '\n')
-      writeState(name, { threadId: 'th-2', transcriptPath: p, live: 'idle' }, tDone + 1000)
-      expect(codexTurn(name, tSub)).toMatchObject({ complete: false, text: null })
+      seedTurn(name, [{ timestamp: new Date(tSteer).toISOString(), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } }], 'answer-to-a')
+      expect(codexTurn(name, tSteer)).toMatchObject({ complete: false, text: null })
     }
 
     // Still working (even with an older closed rollout boundary): not complete.

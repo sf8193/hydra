@@ -16,6 +16,7 @@ import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { withFakeTmux } from './fake-tmux.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { handleResumeIntercept } from '../../app/commands/thread.js'
+import { reviveThread } from '../../app/recovery.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { gateway } from '../../infra/config.js'
@@ -326,16 +327,14 @@ describe('handleResumeIntercept — Codex', () => {
     expect(registry.reservedNames.has(home)).toBe(false)
   })
 
-  test('resuming a Codex specialist whose name equals its codexHomeName does not reject itself via reservedNames', async () => {
+  test('resuming a Codex specialist whose name equals its codexHomeName and worktree branch base does not reject itself via reservedNames', async () => {
     const home = 'r16spec'
-    const dead = seedDead('codex', { tmuxName: home, codexHomeName: home })
-    // Simulate a specialist claim: identity.name equals codexHomeName.
-    const { reviveThread } = await import('../../app/recovery.js')
+    const dead = seedDead('codex', { tmuxName: home, codexHomeName: home, worktree: { repo: tmpdir(), path: tmpdir(), branch: `wt/${home}` } })
     await reviveThread({
       thread: threadRegistry.get(THREAD)!,
       dead,
       name: home,
-    } as any)
+    })
     expect(launches).toHaveLength(1)
     expect(launches[0].input.continuation).toEqual({ kind: 'resume-session', fromSessionId: dead.sessionId })
     expect(registry.reservedNames.has(home)).toBe(false)
@@ -347,6 +346,7 @@ describe('handleResumeIntercept — Codex', () => {
     registry.reservedNames.add(home)
     try {
       await handleResumeIntercept(msg())
+      expect(launches).toHaveLength(1)
       expect(registry.reservedNames.has(home)).toBe(true)
     } finally {
       registry.reservedNames.delete(home)

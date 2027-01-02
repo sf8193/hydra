@@ -64,6 +64,30 @@ describe('codexLastTurn: boundary parsing', () => {
     expect(codexLastTurnAtPath(p)).toBe(tail)
     expect(codexLastTurnAtPath(p, { includeStart: true })).toBe(widened)
   })
+  test('widening stops at an earlier closed turn and handles empty, exact 64KB, and split UTF-8 tails', () => {
+    const tPrev = '2026-09-28T13:00:00.000Z'
+    const tDone = '2026-09-28T14:01:00.000Z'
+    put('t-prev-closed', [
+      JSON.stringify({ timestamp: tPrev, type: 'event_msg', payload: { type: 'task_started' } }),
+      JSON.stringify({ timestamp: tPrev, type: 'event_msg', payload: { type: 'task_complete' } }),
+      JSON.stringify({ timestamp: tPrev, type: 'response_item', pad: 'x'.repeat(80 * 1024) }),
+      JSON.stringify({ timestamp: tDone, type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'two' } }),
+    ])
+    expect(codexLastTurnAtPath(findRollout(dir, 't-prev-closed')!, { includeStart: true })?.startedAt).toBeUndefined()
+
+    const empty = join(dir, 'empty.jsonl')
+    writeFileSync(empty, '')
+    expect(codexLastTurnAtPath(empty)).toBeNull()
+
+    const line = ev('task_complete', { last_agent_message: 'edge' }) + '\n'
+    const exact = join(dir, 'exact64k.jsonl')
+    writeFileSync(exact, line + ' '.repeat(64 * 1024 - Buffer.byteLength(line)))
+    expect(codexLastTurnAtPath(exact)?.answer).toBe('edge')
+
+    const splitUtf8 = join(dir, 'utf8.jsonl')
+    writeFileSync(splitUtf8, '😀'.repeat(25_000) + '\n' + line)
+    expect(codexLastTurnAtPath(splitUtf8)?.answer).toBe('edge')
+  })
   test('the newest day directory wins when a thread has files on several days', () => {
     put('t-days', [ev('task_started')], '2026/09/27')
     put('t-days', [ev('task_complete')], '2026/09/28')
