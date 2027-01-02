@@ -337,7 +337,7 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed', at:
       const { outcome, transient, changed } = await deliverToWatchThread(entry, undefined, note)
       owed = transient || changed
       return outcome.ok
-    })
+    }, at)
   }
   if (owed || !stands()) return
   endWatch(entry, reason)

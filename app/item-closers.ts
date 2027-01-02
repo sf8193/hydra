@@ -35,7 +35,7 @@ let ports = live
 const mergeNotices = new Map<string, Promise<boolean>>()
 
 /** As tellEnd. A merge is final, so a second caller shares the notice under way and its failure: the next poll tries again, not this one. A close is not: the PR can close again meanwhile. */
-export function notifyPrEndedOnce(end: PrEnd & { title?: string }): Promise<boolean> {
+export function notifyPrEndedOnce(end: PrEnd & { title?: string; at?: number }): Promise<boolean> {
   if (end.how === 'closed') return tellEnd(end)
   const key = `${prKey(end.prUrl)} ${end.to}`
   const notice = mergeNotices.get(key) ?? tellEnd(end).finally(() => mergeNotices.delete(key))
@@ -44,7 +44,7 @@ export function notifyPrEndedOnce(end: PrEnd & { title?: string }): Promise<bool
 }
 
 /** Tells the session that asked for the merge, never its parent or its host, that the PR ended. False: it had been told already, or this did not land (its watch tells it then; a guest has none). */
-const tellEnd = ({ title, ...end }: PrEnd & { title?: string }): Promise<boolean> =>
+const tellEnd = ({ title, at, ...end }: PrEnd & { title?: string; at?: number }): Promise<boolean> =>
   tellPrEndedOnce(end, async () => {
     const { prUrl, how, to } = end
     const note = `[PR] ${prUrl}${title ? ` ${attr(title)}` : ''} was ${how === 'merged' ? 'merged' : 'closed without merging'}. Your ask to merge it is closed. Do what comes next.`
@@ -55,7 +55,7 @@ const tellEnd = ({ title, ...end }: PrEnd & { title?: string }): Promise<boolean
       if (threadRegistry.get(to)) ensureMergeCloseWatch(prUrl, registry.getByThread(to) ?? '', to)
     }
     return r.ok
-  })
+  }, at)
 
 /** The asks whose own read of the PR's head is under way, by id and rev. */
 const reading = new Set<string>()
@@ -89,7 +89,7 @@ async function onPrObserved({ prUrl: seen, state, sha, title, at }: EventMap['pr
   const closed = closeItemsByPr(prUrl, state === 'MERGED' ? 'merged' : 'pr_closed', at)
   if (state === 'MERGED') for (const threadId of closed.length ? closed.map(c => c.threadId) : [undefined]) recordMergedPr({ prUrl, title, threadId, at })
   const askers = new Set(closed.map(c => c.sessionId ?? c.threadId))
-  await Promise.all([...askers].map(to => notifyPrEndedOnce({ prUrl, how: state === 'MERGED' ? 'merged' : 'closed', to, title })))
+  await Promise.all([...askers].map(to => notifyPrEndedOnce({ prUrl, how: state === 'MERGED' ? 'merged' : 'closed', to, title, at })))
 }
 
 /**

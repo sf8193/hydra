@@ -63,8 +63,7 @@ export function checkIdempotency(key: string): { blocked: true; entry: Idempoten
   return { blocked: true, entry: existing }
 }
 
-export function registerIdempotency(key: string, sessionId: string, ttlMs?: number, status?: IdempotencyEntry['status']): void {
-  const now = nowMs()
+export function registerIdempotency(key: string, sessionId: string, ttlMs?: number, status?: IdempotencyEntry['status'], now = nowMs()): void {
   entries.set(key, {
     key,
     sessionId,

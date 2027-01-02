@@ -596,6 +596,46 @@ test('a PR opened again, or merged, while its close is being told keeps its watc
   }
 })
 
+// Guards: an old close, told after GitHub was asked again and said open, recorded as newer than that: the next close is then told to nobody.
+test('a close told late does not stand for the next one, whether the OPEN answer comes before it lands or after', async () => {
+  for (const landsFirst of [true, false]) {
+    clear(); told = []; setSystemTime(NOW)
+    const s = session('kid'), end = { prUrl: PR, how: 'closed', to: s.threadId } as const
+    say(s, merge)
+    let land!: () => void
+    _unbindItemClosersForTesting()
+    bindItemClosers({ deliver: async t => { await new Promise<void>(r => { land = r }); return deliver(t) }, readHead: () => new Promise(() => {}) })
+    setSystemTime(NOW + 15)
+    emit('pr:observed', { prUrl: PR, state: 'CLOSED', at: NOW + 10 })
+    const lands = async () => { land(); await settle() }
+    if (landsFirst) await lands()
+    emit('pr:observed', { prUrl: PR, state: 'OPEN', at: NOW + 12 })
+    if (!landsFirst) await lands()
+    const next = notifyPrEndedOnce({ ...end, at: NOW + 30 })
+    await settle(); land()
+    expect([landsFirst, await next, told.length]).toEqual([landsFirst, true, 2])
+  }
+})
+
+// Guards: the same, by a watch: its next close ends it with no word.
+test('a watch told late of a close hears the next one, when the PR was seen open since GitHub was asked', async () => {
+  const s = session('kid'), api = prWatchDeps.api
+  let land!: () => void
+  _setPortsForTesting({ onWatchRemoved: () => {}, deliver: async t => { await new Promise<void>(r => { land = r }); return deliver(t) } })
+  await watchPr(PR, s.sessionId, s.threadId, { wakeOn: ['close'] })
+  pr = { ...pr, state: 'closed' }
+  setSystemTime(NOW + 10)
+  prWatchDeps.api = async e => { setSystemTime(NOW + 15); return api(e) }
+  const first = _pollAllForTesting(); await settle(); await settle()
+  emit('pr:observed', { prUrl: PR, state: 'OPEN', at: NOW + 12 })
+  land(); await first
+  expect([told.length, listWatches().length]).toEqual([1, 1])
+  setSystemTime(NOW + 30)
+  const next = _pollAllForTesting(); await settle(); await settle()
+  land(); await next
+  expect([told.length, listWatches().length]).toEqual([2, 0])
+})
+
 // Guards: a watch on an open PR ended, and its session told, by an answer from before the PR was opened again.
 test('a poll answered late with CLOSED ends no watch of a PR opened since', async () => {
   const s = session('kid'), api = prWatchDeps.api

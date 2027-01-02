@@ -264,8 +264,7 @@ function dropOnKill(threadId: string): void {
   }
   const dropped = hold.items.length
   hold.items = []
-  holds.delete(threadId)   // an attempt already running finds nothing to deliver, and no retry is left
-  persist()
+  release(threadId, hold)   // an attempt already running finds nothing to deliver, and no retry is left
   const again = dropped === 1 ? 'it' : 'them'
   if (dropped) void (async () => tell(threadId, hold, hold.conversationId !== undefined
     ? await notInThread(threadId, hold, hold.conversationId, dropped)

@@ -18,15 +18,15 @@ export const reopenedSince = (prUrl: string, at: number): boolean => at < (openA
 
 export const prEndedTold = (end: PrEnd): boolean => checkIdempotency(keyOf(end)).blocked
 
-/** Runs `tell` unless `to` has been told. Another caller telling it now is waited for, and its failure leaves this one to tell. True: `tell` landed. */
-export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean>): Promise<boolean> {
+/** Runs `tell` unless `to` has been told. Another caller telling it now is waited for, and its failure leaves this one to tell. `at`: when GitHub was asked, so an older answer is known as one however long `tell` takes. True: `tell` landed. */
+export async function tellPrEndedOnce(end: PrEnd, tell: () => Promise<boolean>, at = nowMs()): Promise<boolean> {
   const key = keyOf(end)
   for (let other = telling.get(key); other; other = telling.get(key)) if (await other.done) return false
   if (prEndedTold(end)) return false
   const ours = (): boolean => telling.get(key)?.done === done   // not once forgotten: a close since then is another
-  const run = tell().then(landed => { if (landed && ours()) registerIdempotency(key, '', TOLD_TTL_MS, 'completed'); return landed }).finally(() => { if (ours()) telling.delete(key) })
+  const run = tell().then(landed => { if (landed && ours()) registerIdempotency(key, '', TOLD_TTL_MS, 'completed', at); return landed }).finally(() => { if (ours()) telling.delete(key) })
   const done = run.catch(() => false)
-  telling.set(key, { since: nowMs(), done })
+  telling.set(key, { since: at, done })
   return run
 }
 
