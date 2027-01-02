@@ -16,15 +16,12 @@ export const RECOVER_IDLE_MAX_MS = 24 * 3_600_000
 
 export type LeftIdle = { info: SessionInfo; idleH: number; threadUrl?: string }
 
-let persistTimer: ReturnType<typeof setTimeout> | undefined
-
 /** A message reached the session in `threadId` (none for main). Written within 2 s: a crash in between loses this one stamp. */
 export function noteHeard(threadId: string | undefined, at = nowMs()): void {
   const thread = threadId ? threadRegistry.get(threadId) : undefined
   if (!thread) return
   thread.lastHeard = at
-  persistTimer ??= setTimeout(() => { persistTimer = undefined; threadRegistry.persist() }, 2_000)
-  ;(persistTimer as { unref?: () => void }).unref?.()
+  threadRegistry.debouncedPersist()
 }
 
 /** When the session was last sent a message. A thread recorded before `lastHeard` existed falls back to the session's own clock. */

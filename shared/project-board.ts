@@ -153,7 +153,7 @@ export function projectBoard({ threads, sessions, decisions = [], snoozedUntil =
     groups[on.kind === 'operator' ? 'onYou' : on.kind === 'queued' ? 'notStarted' : on.kind === 'outside' && !holder ? 'onOthers' : 'onMe'].push({
       threadId: e.threadId, ...(e.sessionId && { sessionId: e.sessionId }), ...(e.guest && { guest: e.guest }), key: e.item.key, normKey: e.item.normKey, text: said.item.text || e.item.text,
       on, ...(url && { url }), ...(phase && { phase }), since: on.kind === 'operator' ? on.askedAt : said.item.createdAt, ...(chip && { childChip: chip }),
-      ...(!holder && via.kind === 'session' && !liveIn.has(via.threadId) && { note: 'ended' }),
+      ...(on.kind !== 'outside' && via.kind === 'session' && !liveIn.has(via.threadId) && { note: 'ended' }),
     })
   }
   for (const g of Object.values(groups)) g.sort((a, b) => a.since - b.since)

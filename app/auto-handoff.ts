@@ -15,8 +15,7 @@ import { declaredSpecialist, handoffProtocolOf, type HandoffProtocol } from '../
 import { specialistOf } from '../sessions/specialists.js'
 import { killAndRespawn, NotReplaced } from './specialist-deliver.js'
 import { safeSend } from '../infra/util.js'
-import { openNeed } from '../infra/home-status.js'
-import { speaksItems, withoutReplaced } from './thread-board.js'
+import { progressAsks, speaksItems } from './thread-board.js'
 import { CACHE_HANDOFF_LINE, FULL_HANDOFF_DEFAULT_LINE } from '../shared/context-lines.js'
 import { isCompletePhase } from '../shared/phases.js'
 import { openItems } from '../shared/items.js'
@@ -81,7 +80,7 @@ const lastWorkAt = (info: SessionInfo): number => Math.max(info.lastWorkAt ?? 0,
 export function isSessionComplete(info: SessionInfo): boolean {
   if (info.reportOwedSince !== undefined) return false
   if (speaksItems(info)) {
-    if (info.now !== undefined || openNeed(withoutReplaced(info)) || lastWorkAt(info) > (info.itemsSaidAt ?? 0)) return false
+    if (info.now !== undefined || progressAsks(info) || lastWorkAt(info) > (info.itemsSaidAt ?? 0)) return false
     const items = sessionItemsOf(info), open = openItems(items)
     if (open.length) return open.every(i => i.on.kind !== 'operator' && isCompletePhase(i.phase))
     const last = items.toSorted((a, b) => b.updatedAt - a.updatedAt)[0]

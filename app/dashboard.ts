@@ -16,11 +16,11 @@ import { operatorIds } from '../sessions/access.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, homeTroubleLabel, homeTroubleMove, needsOperator, openLines, withTurn, type CardsByThread } from '../infra/home-status.js'
+import { cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, homeTroubleLabel, homeTroubleMove, openLines, withTurn, type CardsByThread } from '../infra/home-status.js'
 import type { Asked } from '../infra/decision-log.js'
 import { readCards } from './open-cards.js'
 import { effectiveTurnOf, lenderOf, progressOf } from './turn.js'
-import { boardNow, endedAsks, firstAsk, heldLive, runs, saidOf, withoutReplaced } from './thread-board.js'
+import { boardNow, endedAsks, firstAsk, heldLive, runs, saidOf, waitsOnOperator } from './thread-board.js'
 import type { ProjectedBoard } from '../shared/project-board.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
@@ -129,7 +129,7 @@ function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionTy
  *  one reading of both, so a row's status and its cards cannot disagree, and the cards are looked up once. */
 const cardsAndWaits = (cards: CardsByThread, s: SessionInfo, items: ProjectedBoard): { own: readonly Asked[]; waits: boolean } => {
   const own = cardsOf(cards, s)
-  return { own, waits: needsOperator(withoutReplaced(s), own) || !!firstAsk(s, items) }
+  return { own, waits: waitsOnOperator(s, own, items) }
 }
 const askedAbove = (s: SessionInfo, items: ProjectedBoard): { askedAbove?: true } => firstAsk(s, items) && !youKeys(saidOf(s, items)?.overview).length ? { askedAbove: true } : {}
 

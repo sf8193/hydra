@@ -352,6 +352,15 @@ describe('the next session in a thread is compared with the last one', () => {
     }
   })
 
+  // Guards: an item told as done once told again as removed, from what the thread's last session left.
+  test('an item the successor ended before it first speaks of its overview is not told again', async () => {
+    await end(first)
+    const kid = start()
+    applySessionItems(kid, null, [{ key: 'A-1', on: 'me' }]); applySessionItems(kid, null, [{ key: 'A-1', on: 'done' }]); await posted()
+    say(kid, 'me', [two[1]!])
+    expect(await posted()).toEqual([])
+  })
+
   test('the saved items are used once: cleared and sent again, they are new', async () => {
     await end(first)
     const kid = start()

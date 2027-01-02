@@ -1,6 +1,7 @@
 // The board of what the stores hold now (shared/project-board.ts), and what one session says of its work, whether it says it with items or with `progress`.
 
-import { standingProgress } from '../infra/home-status.js'
+import type { Asked } from '../infra/decision-log.js'
+import { needsOperator, openNeed, standingProgress } from '../infra/home-status.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { occupied } from '../sessions/occupancy.js'
 import { authorityId, registry, sessionItemsOf, threadRegistry, type SessionInfo, type SessionProgress, type ThreadMetadata } from '../sessions/registry.js'
@@ -66,8 +67,12 @@ export const sentBy = (progress: FeedState | undefined, threadId: string, items:
   return progress || lines.length ? withLines(progress ?? { next: '' }, lines, items ?? []) : undefined
 }
 
-/** The session with its `progress` rid of each item its own items ended or took the place of: what that one still asks. What the items ask is `firstAsk`. */
-export const withoutReplaced = (info: SessionInfo): SessionInfo => ({ ...info, progress: info.progress && withLines(info.progress, [], sessionItemsOf(info)) })
+/** The session with its `progress` rid of each item its own items ended or took the place of. */
+const withoutReplaced = (info: SessionInfo): SessionInfo => ({ ...info, progress: info.progress && withLines(info.progress, [], sessionItemsOf(info)) })
+/** Whether its `progress` still asks something of the operator. */
+export const progressAsks = (info: SessionInfo): boolean => openNeed(withoutReplaced(info))
+/** Whether the session waits on the operator: in its `progress`, its items, its decision cards (`cards`) or by hydra's own call. */
+export const waitsOnOperator = (info: SessionInfo, cards: readonly Asked[], board?: ProjectedBoard): boolean => needsOperator(withoutReplaced(info), cards) || !!firstAsk(info, board)
 
 /** What waits on the operator in items nobody running has on a row: each thread's, as the session that ended there asked it. */
 export function endedAsks(board: ProjectedBoard, live: (s: SessionInfo) => boolean): { sessionId: string; name: string; url: string; openLines: false; progress: SessionProgress }[] {

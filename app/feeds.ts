@@ -14,6 +14,8 @@ import type { SentItem } from '../shared/home-board.js'
 import { isRestricted } from '../shared/policy-record.js'
 import { feedChanges, feedHandoffs, type Feed, type FeedChange, type FeedState, type Handoff, type HandoffStyle } from '../shared/feed.js'
 import { lineOf } from '../shared/home-layout.js'
+import { isOpen, normalizeItemKey } from '../shared/items.js'
+import { withLines } from '../shared/project-board.js'
 import { ticketUrl } from '../shared/tickets.js'
 import { descendants, parentsOf } from './home-scope.js'
 import { sentBy } from './thread-board.js'
@@ -118,8 +120,9 @@ function noteProgress(info: SessionInfo, was: FeedState | undefined, items: Feed
   if (!Object.keys(currentHydraConfig().feeds ?? {}).length) return
   const w: Window = open.get(info.sessionId) ?? { info, was, timer: setTimeout(() => void post(w), FEED_WINDOW_MS) }
   if (items) {
-    const had = w.was?.overview?.items ?? [], keys = new Set(had.map(i => i.key.toLowerCase()))
-    w.was = { next: '', ...w.was, overview: { items: [...had, ...items.items.filter(i => !keys.has(i.key.toLowerCase()))] } }
+    const had = w.was?.overview?.items ?? [], keys = new Set(had.map(i => normalizeItemKey(i.key)))
+    const left = withLines({ next: '', overview: items }, [], sessionItemsOf(info).filter(i => !isOpen(i))).overview?.items ?? []   // not what ended since
+    w.was = { next: '', ...w.was, overview: { items: [...had, ...left.filter(i => !keys.has(normalizeItemKey(i.key)))] } }
   }
   open.set(info.sessionId, w)
 }

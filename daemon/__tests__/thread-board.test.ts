@@ -14,6 +14,7 @@ import { itemsListed, lendersOf, liveNamesOf, turnOf } from '../../app/turn.js'
 import { decisionsFrom } from '../../app/web-decisions.js'
 import { changesSince, fleetNow } from '../../app/web-fleet.js'
 import { panelOf } from '../../app/web-panel.js'
+import { quietRoute } from '../../app/web-quiet.js'
 import { withInFlight } from '../../app/web-sessions.js'
 import { EMPTY_CONFIG } from '../../config/load.js'
 import { gateway, STATE_DIR } from '../../infra/config.js'
@@ -22,7 +23,7 @@ import { operatorReplied } from '../../infra/home-status.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { _resetProgressLogForTesting } from '../../infra/progress-log.js'
 import { transport } from '../../sessions/bridge-transport.js'
-import { applySessionItems, closeItemsByPr, moveGuestItems, withdrawItems } from '../../sessions/items.js'
+import { applySessionItems, closeItemsByPr, moveGuestItems, setMergedPrLookup, withdrawItems } from '../../sessions/items.js'
 import { killsInProgress } from '../../sessions/kills.js'
 import { countDelivery } from '../../sessions/message-tally.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
@@ -290,12 +291,25 @@ test('an old `progress` item that an item closed or took over asks nothing of th
   expect([await state(), isSessionComplete(s)]).toEqual(['needs_you', false])
 })
 
+// Guards: a turn of "you" left open by Done on the last thing asked, held by an old overview item an item closed; or closed while an item still asks.
+test('Done on the last thing asked closes the turn, whatever an item has ended, and not while an item asks', async () => {
+  const thread = 'web-00000000-0000-4000-8000-000000000091'
+  for (const asks of [false, true]) {
+    const s = session('a', { threadId: thread, progress: { inFlight: '', next: 'File it', needsYou: [], holder: 'you', at: NOW - 5, overview: { at: NOW - 5, items: [{ key: 'wire', move: 'stale', holder: 'you', seen: 1 }, { key: 'Tax', move: 'file', holder: 'you', seen: 1 }] } } })
+    say(s, null, { key: 'Wire', on: 'done' }, { key: 'wire', on: 'me' }, ...(asks ? [question, { key: 'Q', on: 'you', ask: 'do', text: 'x' }] : [{ key: 'wire', on: 'done' }]))
+    await quietRoute(new Request('http://x', { method: 'POST', body: JSON.stringify({ kind: 'clear-item', thread, session: 's-a', key: 'Tax', ask: 'file' }) }), () => {})
+    expect([s.progress!.overview!.items[1]!.dismissed, s.lastOperatorMessageAt]).toEqual([NOW, asks ? undefined : NOW])
+  }
+})
+
 // Guards: a session taken for done after new work, on a list of which nothing was stored.
 test('only a list something was taken of counts as the session\'s word on its items', () => {
   const s = session('a'), full = Array.from({ length: MAX_OPEN_ITEMS }, (_, n) => ({ key: `k${n}`, on: 'me', phase: 'complete' }))
   say(s, null, ...full)
   s.lastWorkAt = NOW + 1; setSystemTime(NOW + 10)
-  say(s, null, { on: 'me' }, { key: 'over', on: 'me' })
+  threadRegistry.get('t-a')!.items!.push({ ...threadRegistry.get('t-a')!.items![0]!, key: 'Gone', normKey: 'gone', on: { kind: 'operator', ask: 'do', askId: 'a-1', askedAt: 1 }, text: 'x', life: { state: 'dismissed', at: NOW } })
+  setMergedPrLookup(() => true)
+  try { say(s, null, { on: 'me' }, { key: 'over', on: 'me' }, { key: 'typo', on: 'done' }, { key: 'k1', on: 'you', ask: 'merge', url: PR }, { key: 'Gone', on: 'you', text: 'x' }) } finally { setMergedPrLookup(() => false) }
   expect([s.itemsSaidAt, isSessionComplete(s)]).toEqual([NOW, false])
   say(s, null, { on: 'me' }, full[0])
   expect([s.itemsSaidAt, isSessionComplete(s)]).toEqual([NOW + 10, true])
