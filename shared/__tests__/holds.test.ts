@@ -12,7 +12,6 @@ import {
   parseAddHolds,
   parseLiftHolds,
   sanitizeStoredHolds,
-  withHoldsNotice,
   type BoardHold,
   type Hold,
 } from '../holds.js'
@@ -91,11 +90,8 @@ describe('identity, notices and board attachment', () => {
     expect(holdIdentityKey({ dont: "don't deploy the new certs" })).not.toBe(holdIdentityKey(h1))
   })
 
-  test('withHoldsNotice leaves prompt identical when there are no holds and lists id/dont/until/by when active', () => {
-    expect(withHoldsNotice('hello', undefined)).toBe('hello')
-    expect(withHoldsNotice('hello', [])).toBe('hello')
-    const out = withHoldsNotice('hello', [h1, h2])
-    expect(out).toStartWith('hello\n\n')
+  test('formatHoldsNotice lists id/dont/until/by when active', () => {
+    const out = formatHoldsNotice([h1, h2])
     expect(out).toContain('h-111111')
     expect(out).toContain('CASE-3')
     expect(out).toContain("don't deploy the new certs")

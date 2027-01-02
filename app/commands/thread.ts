@@ -18,7 +18,7 @@ import { hasFreeze, renderPaneScreenshot } from '../../infra/tmux.js'
 import { hosts } from '../../infra/host/pool.js'
 import { hasSession } from '../../infra/host/session-presence.js'
 import { notKnownDead, type Host } from '../../shared/host-protocol.js'
-import { destroyThread } from '../destroy.js'
+import { destroyThread, nameWithdrawnAbove } from '../destroy.js'
 import { emit } from "../../infra/event-bus.js"
 import { getTemplate, buildTemplateSpawnOpts } from '../templates.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
@@ -36,6 +36,7 @@ import { targetKeyForThread, threadLockHeld, withThreadLock } from '../../sessio
 import { isForMain, mainContext, mainStartedAt, mainSubject, mainTmux } from '../../sessions/main.js'
 import { ENGINE_PROFILES } from '../../shared/engines/index.js'
 import { successorEligibilityRefusal } from '../placement.js'
+import type { WithdrawnItem } from '../../shared/items.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 function adapterFor(info: { engine?: ProviderId; adapter: EngineAdapter }): EngineAdapter {
@@ -68,7 +69,7 @@ export async function handleThreadKillIntercept(
   }
   void gateway.react(msg.channelId, msg.id, cascade ? '🧨' : '☠️').catch(() => {})
 
-  await killSession(info, cascade ? 'session ended (cascade)' : 'session ended', { ended: destroy ? 'killed & destroyed' : 'killed' })
+  const { withdrawnItems } = await killSession(info, cascade ? 'session ended (cascade)' : 'session ended', { ended: destroy ? 'killed & destroyed' : 'killed' })
   debouncedRefreshListDisplay()
 
   // Sequential, not atomic: destroy re-applies its own guards (Discord-only, no
@@ -77,7 +78,7 @@ export async function handleThreadKillIntercept(
   // says why, and running `destroy` again once the blocker clears finishes the
   // job. Deliberate: a pre-flight check here would make `kill +d` refuse to
   // kill in cases where a plain `kill` succeeds.
-  if (destroy) await handleDestroyIntercept(msg)
+  if (destroy) await handleDestroyIntercept(msg, withdrawnItems)
 }
 
 export async function handleForkIntercept(msg: InboundMessage, description?: string, model?: string, opts?: { ephemeral?: boolean; engine?: ProviderId }): Promise<void> {
@@ -445,12 +446,16 @@ async function respawnThread(msg: InboundMessage, topic?: string, templateName?:
 // Destroy — permanently delete thread + anchor message (Discord only)
 // ---------------------------------------------------------------------------
 
-export async function handleDestroyIntercept(msg: InboundMessage): Promise<void> {
+/** `killed`: what the kill just before it withdrew. That is said in the thread, which the destroy takes away, so the channel above is told; a destroy that declines tells it nothing. */
+export async function handleDestroyIntercept(msg: InboundMessage, killed: readonly WithdrawnItem[] = []): Promise<void> {
   const threadId = msg.effectiveThreadId ?? msg.channelId
   const out = await destroyThread(threadId, msg.authorUsername, () => {
     void gateway.react(msg.channelId, msg.id, '💀').catch(() => {})
   })
-  if (out.ok) return
+  if (out.ok) {
+    nameWithdrawnAbove(msg.parentChannelId ?? out.parentChannelId, out.lastSession ?? threadId, [...killed, ...out.withdrawnItems])
+    return
+  }
   if (out.kind === 'protocol-running' || out.kind === 'alive') void gateway.react(msg.channelId, msg.id, '❌').catch(() => {})
   const where = out.kind === 'delete-failed' ? out.parentChannelId ?? msg.channelId : msg.channelId
   void safeSend(where, `_${out.text}_`)

@@ -701,7 +701,7 @@ describe('Step 7: end-to-end WSS transcript mirror & remote handoff', () => {
     process.env.PATH = ''
     paneEnv.path = () => undefined
     ;(claude as { program?: typeof claude.program }).program = { bin: 'claude-missing-for-test', runsIn: 'pane' }
-    handoffIO.killSession = async () => {}
+    handoffIO.killSession = async () => ({ withdrawnItems: [] })
     handoffIO.doSpawnSession = async (_t, _c, _m, o) => {
       spawnedOpts = o
       return { sessionId: 'ho-sess-2', name: 'falcon-2', threadId: info.threadId, url: '' }
@@ -726,7 +726,7 @@ describe('Step 7: end-to-end WSS transcript mirror & remote handoff', () => {
     // handOff refuses a local-only successor engine on a remote host BEFORE killing the live session.
     let killedForLocalOnly = false
     const origKillCheck = handoffIO.killSession
-    handoffIO.killSession = async () => { killedForLocalOnly = true }
+    handoffIO.killSession = async () => { killedForLocalOnly = true; return { withdrawnItems: [] } }
     info.handoffSelection = { model: 'gpt-5', engine: 'codex' }
     try {
       await expect(handOff(info, letter)).rejects.toBeInstanceOf(HandoffNotStarted)

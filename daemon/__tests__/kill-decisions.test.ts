@@ -638,7 +638,7 @@ test('a session\'s hydra kill is refused for a sibling, itself, a specialist and
   }
   expect(await handleCLIRequest(req({ name: 'kid' }, { inSession: true }))).toMatchObject({ ok: false })
   const reasons: unknown[] = []
-  const spy = spyOn(lifecycle, 'killSession').mockImplementation((async (_i: unknown, reason: unknown) => { reasons.push(reason) }) as any)
+  const spy = spyOn(lifecycle, 'killSession').mockImplementation((async (_i: unknown, reason: unknown) => { reasons.push(reason); return { withdrawnItems: [] } }) as any)
   try {
     await handleCLIRequest(req({ name: 'kid' }, as(pm)))
     await handleCLIRequest(req({ name: 'kid' }))
@@ -652,7 +652,7 @@ test('an ended thread\'s destroy names its caller: the tool\'s main, a session (
   const pm = seed('pm', 'th-pm')
   const bys: string[] = []
   const guard = spyOn(destroyMod, 'endedDestroyRefusal').mockImplementation((() => undefined) as any)
-  const spy = spyOn(destroyMod, 'destroyThreadById').mockImplementation((async (_t: string, by: string) => { bys.push(by); return { ok: true } }) as any)
+  const spy = spyOn(destroyMod, 'destroyThreadById').mockImplementation((async (_t: string, by: string) => { bys.push(by); return { ok: true, withdrawnItems: [] } }) as any)
   try {
     await killSessionTool('main', { thread_id: '9001', destroy: true } as any)
     await killSessionTool('ghost-session', { thread_id: '9002', destroy: true } as any)

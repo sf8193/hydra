@@ -402,7 +402,7 @@ describe('handoff log wiring across requestHandoff, autoHandoff, and manual comm
     expect(errText).toContain('uncommitted file')
     const origKill = handoffIO.killSession
     const origSpawn = handoffIO.doSpawnSession
-    handoffIO.killSession = async () => {}
+    handoffIO.killSession = async () => ({ withdrawnItems: [] })
     handoffIO.doSpawnSession = async () => ({ name: 'w-next', sessionId: 'sess-next', threadId: info.threadId, url: 'https://chat/t' })
     try {
       const { recordId } = beginWorkerHandoff(info, letter)

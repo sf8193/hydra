@@ -2,6 +2,7 @@
 // Pure Tier-0 primitives: types, validation, sanitization, identity matching, start-context reminders, and board attachment.
 
 import type { OverviewHolder } from './home-board.js'
+import { record } from './record.js'
 import { caseOf, cutAtWord } from './text.js'
 
 export const MAX_HOLDS_PER_THREAD = 12
@@ -42,9 +43,6 @@ export type LiftHoldInput = { id: string; reason: string }
 export type HoldEvent =
   | { action: 'set'; id: string; dont: string; until: string; by: OverviewHolder; key?: string; of_session?: string; of_thread?: string }
   | { action: 'lift'; id: string; dont: string; until: string; by: OverviewHolder; key?: string; reason: string; of_session?: string; of_thread?: string }
-
-const record = (v: unknown): Record<string, unknown> | undefined =>
-  v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 
 const flatten = (v: unknown): string | undefined =>
   typeof v === 'string' ? v.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim() : undefined
@@ -174,10 +172,6 @@ export function formatHoldsMeta(holds: readonly Hold[]): string {
   const items = holds.map(h => `${h.id}${h.key ? ` [${h.key}]` : ''}: ${h.dont} — until ${h.until} (lifted by: ${promptByLabel(h.by)})`)
   return `${items.join('; ')} (persist across updates and restarts; lift explicitly with lift_holds: [{ id, reason }])`
 }
-
-/** Appends active holds to a start/resume prompt; returns `prompt` unchanged when there are no active holds. */
-export const withHoldsNotice = (prompt: string, holds: readonly Hold[] | undefined): string =>
-  holds?.length ? `${prompt}\n\n${formatHoldsNotice(holds)}` : prompt
 
 /** Shortens a hold's `dont` and `until` for compact display on the Home board. */
 export const compactHoldText = (h: Pick<BoardHold, 'dont' | 'until'>): { dont: string; until: string } => ({

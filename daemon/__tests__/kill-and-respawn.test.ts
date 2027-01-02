@@ -81,6 +81,7 @@ beforeEach(() => {
     registry.threadToSession.delete(info.threadId)
     registry.delete(info.sessionId)
     duringKill?.()
+    return { withdrawnItems: [] }
   }
 })
 

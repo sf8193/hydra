@@ -37,7 +37,7 @@ export const IDLE_GRACE_MS = 5 * 60 * 1000
 // setTimeout fires at once past ~24.8 days; a longer wait is taken in steps.
 const MAX_TIMER_MS = 2 ** 31 - 1
 
-type Reaper = (info: SessionInfo, reason: string, opts?: { keepRecord?: boolean }) => Promise<void>
+type Reaper = (info: SessionInfo, reason: string, opts?: { keepRecord?: boolean }) => Promise<unknown>
 // Working, blocked at a prompt only a person can answer (permission, plan), or between turns with a
 // background shell still running: none of these is idle.
 type BusyCheck = (info: SessionInfo) => Promise<boolean>

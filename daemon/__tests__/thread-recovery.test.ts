@@ -145,7 +145,7 @@ describe('resume tier matrix — Claude', () => {
     seedHistory({ claudeSessionId: 'C-1' }, { engine: 'claude', progress, lastOperatorMessageAt: 4 })
     await handleResumeIntercept(msg())
     expect(fns()).toEqual(['tryResume'])
-    expect(calls[0].args[0]).toEqual({ topic: TOPIC, threadId: THREAD, claudeSessionId: 'C-1', threadUrl: URL, model: 'dead-model', label: 'build', reuseName: expect.any(String), carryOver: expect.objectContaining({ progress, lastOperatorMessageAt: 4 }) })
+    expect(calls[0].args[0]).toEqual({ topic: TOPIC, threadId: THREAD, claudeSessionId: 'C-1', threadUrl: URL, model: 'dead-model', label: 'build', onRehomed: expect.any(Function), reuseName: expect.any(String), carryOver: expect.objectContaining({ progress, lastOperatorMessageAt: 4 }) })
     expect(sent.some(s => s.includes('`resumed-name` resumed — full context restored'))).toBe(true)
     expect(logged()).not.toContain(TIER1_FAIL)
   })

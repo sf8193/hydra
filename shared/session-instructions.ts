@@ -95,7 +95,7 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
   }
   // Every engine reads the envelope, so the late and active_holds marks are explained outside the claude-only paragraph above.
   envelopeParts.push('A message with a late attribute was sent while hydra was offline: read it as sent then.')
-  envelopeParts.push("active_holds lists thread holds (what not to do and what lifts each); pending_waits lists waits — hydra reminders, not the operator's words.")
+  envelopeParts.push("active_holds lists thread holds (what not to do and what lifts each); pending_waits lists waits; open_items lists open work and asks kept on this thread, and whose turn each is — hydra reminders, not the operator's words.")
   if (tools.has('download_attachment')) {
     envelopeParts.push('No downloaded_files? Use download_attachment.')
   }

@@ -6,10 +6,14 @@ import { registry, threadRegistry } from '../sessions/registry.js'
 import { resolveSessionId } from '../sessions/session-reachability.js'
 import { destroyEndedWithDecisions, killWithDecisions } from './decisions.js'
 import { activeHoldsKillNote } from './holds.js'
+import { formatWithdrawnItemsNote, type WithdrawnItem } from '../shared/items.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 
 /** Main's kill: not a session's, so it has no session's name. */
 const MAIN_KILL = { reason: 'session ended', by: 'main' }
+
+/** `text` with what the end withdrew said after it. */
+const withItems = (text: string, withdrawn: readonly WithdrawnItem[]): string => withdrawn.length ? `${text.replace(/\.$/, '')}. ${formatWithdrawnItemsNote(withdrawn)}` : text
 
 export async function killSessionTool(callerSessionId: string | undefined, args: ToolArgsMap['kill_session']): Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: boolean }> {
   const { session_id: sessionId, thread_id: threadId } = args
@@ -33,7 +37,7 @@ export async function killSessionTool(callerSessionId: string | undefined, args:
         () => destroyThreadById(threadId, destroyedBy))
       if ('refusal' in ended) throw new Error(ended.refusal)
       if (!ended.result.ok) return { content: [{ type: 'text', text: ended.result.text }], isError: true }
-      return { content: [{ type: 'text', text: ended.reply(`deleted thread ${threadId}`) }] }
+      return { content: [{ type: 'text', text: withItems(ended.reply(`deleted thread ${threadId}`), ended.result.withdrawnItems) }] }
     }
     throw new Error('session not found')
   }
@@ -48,12 +52,13 @@ export async function killSessionTool(callerSessionId: string | undefined, args:
   }
   // Distinct from a human's 'session ended' so the on-kill hook can tell them apart
   const { reason, by } = killedBy(caller, MAIN_KILL)
-  const kill = await killWithDecisions(info, destroy, args.drop_decisions === true, () => destroy ? killThenDestroy(info, reason, by) : killSession(info, reason, { ended: 'killed' }).then(() => undefined))
+  const kill = await killWithDecisions(info, destroy, args.drop_decisions === true, async () => destroy ? killThenDestroy(info, reason, by) : { ...await killSession(info, reason, { ended: 'killed' }), out: undefined })
   if ('refusal' in kill) throw new Error(kill.refusal)
-  const res = kill.result
+  const res = kill.result.out ? kill.result : undefined
+  const said = (text: string) => withItems(kill.reply(text), kill.result.withdrawnItems)
   const holdNote = !res || (res && !res.out.ok && res.killed) ? activeHoldsKillNote(info.threadId) : undefined
   const withHolds = (text: string) => holdNote ? `${text} (${holdNote})` : text
-  if (!res) return { content: [{ type: 'text', text: withHolds(kill.reply(killedText)) }] }
-  if (!res.out.ok) return { content: [{ type: 'text', text: withHolds(kill.reply(destroyDeclinedText(info.tmuxName, res))) }], ...(res.killed ? {} : { isError: true }) }
-  return { content: [{ type: 'text', text: kill.reply(`killed session ${targetId} and deleted its thread ${info.threadId}`) }] }
+  if (!res) return { content: [{ type: 'text', text: withHolds(said(killedText)) }] }
+  if (!res.out.ok) return { content: [{ type: 'text', text: withHolds(said(destroyDeclinedText(info.tmuxName, res))) }], ...(res.killed ? {} : { isError: true }) }
+  return { content: [{ type: 'text', text: said(`killed session ${targetId} and deleted its thread ${info.threadId}`) }] }
 }

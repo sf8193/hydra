@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { _reportsForTesting } from '../app/reply-guard.js'
 import { panelOf } from '../app/web-panel.js'
 import { interruptTurn } from '../app/web-interrupt.js'
-import { keepEndedProgress } from '../sessions/ended-progress.js'
+import { keepThreadLinks } from '../sessions/thread-links.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../sessions/registry.js'
 import { discord } from '../shared/gateways/discord.js'
 
@@ -40,8 +40,8 @@ test('a press stops only the session shown, while it works', async () => {
 
 test('a thread keeps the links of every session that ended in it', () => {
   const thread = {} as ThreadMetadata
-  keepEndedProgress([], thread, { artifacts: ['https://github.com/o/r/pull/1'] }, 0)
-  keepEndedProgress([], thread, { contextLinks: ['https://www.notion.so/x'] }, 0)
+  keepThreadLinks(thread, { artifacts: ['https://github.com/o/r/pull/1'] })
+  keepThreadLinks(thread, { contextLinks: ['https://www.notion.so/x'] })
   expect(thread.links).toEqual({ artifacts: ['https://github.com/o/r/pull/1'], contextLinks: ['https://www.notion.so/x'] })
 })
 

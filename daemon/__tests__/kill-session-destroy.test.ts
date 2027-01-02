@@ -259,7 +259,7 @@ describe('hydra kill --destroy', () => {
   // `reason` and `by` are both strings, so a swap between them would pass anything that only checks the mapping: pin what the destroy is given.
   test('a destroy is given its kill reason and its by in that order: the session named, or the operator shell as CLI', async () => {
     const calls: unknown[][] = []
-    const spy = spyOn(destroyModule, 'killThenDestroy').mockImplementation((async (_i: unknown, reason: unknown, by: unknown) => { calls.push([reason, by]); return { killed: true, out: { ok: true } } }) as any)
+    const spy = spyOn(destroyModule, 'killThenDestroy').mockImplementation((async (_i: unknown, reason: unknown, by: unknown) => { calls.push([reason, by]); return { killed: true, out: { ok: true }, withdrawnItems: [] } }) as any)
     try {
       const pm = seed('pm-c11', 'th-pm-c11')
       seed('kid-cli11', 'th-cli11', { parentId: pm.sessionId })

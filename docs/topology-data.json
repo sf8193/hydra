@@ -1112,6 +1112,10 @@
     ],
     [
       "app_revive-thread",
+      "infra_config"
+    ],
+    [
+      "app_revive-thread",
       "sessions_registry"
     ],
     [

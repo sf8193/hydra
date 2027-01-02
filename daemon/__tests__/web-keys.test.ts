@@ -68,7 +68,7 @@ test('a typed /clear has the next message bring the holds again', async () => {
     seed('wk-clear', { adapter: fakeAdapter({ liveness: () => 'alive', surface: () => 'pane', sendKeys: async () => ({ queued: true }) }) })
     const info = registry.get('wk-clear')!
     const page = async (...keys: object[]) => { for (const k of keys) expect(await typeKeys(THREAD, { session: 'wk-clear', ...k } as never)).toBeUndefined() }
-    const forgot = () => { const was = info.holdsUntold; delete info.holdsUntold; return was }
+    const forgot = () => { const was = info.stateUntold; delete info.stateUntold; return was }
     await page({ text: '/' }, { text: 'clear' })
     expect(forgot()).toBeUndefined()
     await page({ key: 'Enter' })

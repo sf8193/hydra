@@ -115,7 +115,7 @@ describe('CodexEngineAdapter real paths', () => {
         adapter.deliver(info, {
           type: 'notification',
           content: 'first',
-          meta: { operator: 'true', user: 'sam', user_id: 'u1', chat_id: 'c1', message_id: 'm1', downloaded_files: '/a.png', active_holds: 'hold-1', pending_waits: 'wait-1' },
+          meta: { operator: 'true', user: 'sam', user_id: 'u1', chat_id: 'c1', message_id: 'm1', downloaded_files: '/a.png', active_holds: 'hold-1', pending_waits: 'wait-1', open_items: 'item-1' },
         }),
         adapter.deliver(info, { type: 'notification', content: 'second' }),
       ])
@@ -126,6 +126,7 @@ describe('CodexEngineAdapter real paths', () => {
       const firstPasted = events[0]!.slice('paste:'.length)
       expect(readMark(firstPasted)).not.toBeNull()
       expect(firstPasted).toContain('[attachments: /a.png]')
+      expect(firstPasted).toContain('[system — open items on this thread: item-1]')
       expect(firstPasted).toContain('[system — active holds on this thread: hold-1]')
       expect(firstPasted).toContain('[system — waits pending on this thread: wait-1]')
 

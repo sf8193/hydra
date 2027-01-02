@@ -4,7 +4,7 @@ import { cleanLaunchFilesOf, hosts } from '../../infra/host/pool.js'
 import { hasSession } from '../../infra/host/session-presence.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { nameHeldByAnother } from '../../sessions/occupancy.js'
-import { markDead, registry, threadRegistry } from '../../sessions/registry.js'
+import { markDead, registry, sessionItemsOf, threadRegistry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { notifyParentOfEnd, type SessionEnd } from '../parent-notice.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -18,13 +18,16 @@ import { unstoppedPaneAtKill } from '../unstopped-pane.js'
 import { sessionsNaming, worktreeSuccession } from '../session-worktrees.js'
 import { runKillHook } from '../../infra/hooks.js'
 import { nowMs } from '../../shared/clock.js'
+import { withdrawItems } from '../../sessions/items.js'
+import { killsInProgress } from '../../sessions/kills.js'
 import { dropWaits } from '../../sessions/waits.js'
+import { formatWithdrawnItemsNote, openItems, type WithdrawnItem } from '../../shared/items.js'
 
 // ---------------------------------------------------------------------------
 // Kill guard
 // ---------------------------------------------------------------------------
 
-export const killsInProgress = new Set<string>()
+export { killsInProgress }
 
 /**
  * Resolves once the session's kill has finished (true), or false if it is still running after `capMs`. A session being killed
@@ -123,7 +126,7 @@ export function endMark(deliberate: boolean, ended: SessionEnd | undefined): { s
 
 /**
  * Archives an ended session's thread once nothing there needs reading: every cleanup has finished and kept nothing (a kept worktree's warning, or a cleanup that
- * failed, stays visible in the list), and no session lives in the thread now (a replacement or a revive began there meanwhile). A daemon restart before this runs
+ * failed, stays visible in the list), and no session lives in the thread now (a replacement or a revive began there meanwhile), and no ask there waits on the operator (an end hydra brought keeps them). A daemon restart before this runs
  * loses the archive; hydra's own later posts into the thread unarchive it.
  */
 async function archiveWhenClear(info: SessionInfo, cleanups: Promise<boolean>[]): Promise<void> {
@@ -132,23 +135,31 @@ async function archiveWhenClear(info: SessionInfo, cleanups: Promise<boolean>[])
     const holder = registry.getByThread(info.threadId)
     const there = holder && holder !== info.sessionId ? registry.get(holder) : undefined
     if (there && occupancy(there) !== 'dead') return
+    const guests = [...registry.values()].filter(s => s.sessionType === 'thread_guest' && s.threadId === info.threadId && occupancy(s) !== 'dead')
+    if ([info, ...guests].some(s => openItems(sessionItemsOf(s)).some(i => i.on.kind === 'operator'))) return   // closing the last ask does not archive it yet
     await gateway.archiveThread?.(info.threadId)
   } catch (err) {
     process.stderr.write(`daemon: archive ${info.tmuxName}: ${err}\n`)
   }
 }
 
-/** Whether a kill of `info` with these options ends it on purpose (`session:death`'s `deliberate`): not a handoff, respawn or revive
- *  (they keep the record or its watches), not a guest (it speaks for no thread), not a record a successor replaced. The one test, so
- *  what a kill will withdraw can be known before it runs. */
-export function deliberateEnd(info: SessionInfo, opts?: { keepRecord?: boolean; keepWatches?: boolean }): boolean {
-  return !opts?.keepRecord && !opts?.keepWatches && !nameHeldByAnother(info) && info.sessionType !== 'thread_guest'
-}
+type KillOpts = { keepRecord?: boolean; keepWatches?: boolean }
+/** Whether a kill with these options is for good: not a handoff, respawn or revive (they keep the record or its watches), not of a record a successor replaced. */
+const endsForGood = (info: SessionInfo, opts?: KillOpts): boolean => !opts?.keepRecord && !opts?.keepWatches && !nameHeldByAnother(info)
+
+/** Whether an end takes the open items with it. A guest's own go with it however it ends for good. A thread's go only when someone killed its session or deleted the
+ *  thread, and no other session holds it: an end hydra brings by itself (a phase budget, a `[done]`, a failed import) leaves what waits on the operator. */
+const endsItems = (info: SessionInfo, opts?: KillOpts & { ended?: SessionEnd }): boolean => endsForGood(info, opts) && (info.sessionType === 'thread_guest'
+  || ((opts?.ended === 'killed' || opts?.ended === 'killed & destroyed') && (registry.getByThread(info.threadId) ?? info.sessionId) === info.sessionId))
+
+/** Whether a kill of `info` with these options ends its thread's work on purpose (`session:death`'s `deliberate`): for good, and not a guest
+ *  (it speaks for no thread). The one test, so what a kill will withdraw can be known before it runs. */
+export const deliberateEnd = (info: SessionInfo, opts?: KillOpts): boolean => endsForGood(info, opts) && info.sessionType !== 'thread_guest'
 
 // `threadGone`: the thread was deleted, so the end says and marks nothing in it (no reason line, visual, archive or announce edit), and a kept-worktree warning goes to the log, not the thread; every other step runs.
 // `silent`: the session is started again in its thread at once (a relaunch for the tools), so its end is said nowhere: no reason line or visual in the thread, no notice to its parent.
-export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd; threadGone?: boolean; silent?: boolean }): Promise<void> {
-  if (killsInProgress.has(info.sessionId)) return
+export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd; threadGone?: boolean; silent?: boolean }): Promise<{ withdrawnItems: WithdrawnItem[] }> {
+  if (killsInProgress.has(info.sessionId)) return { withdrawnItems: [] }
   killsInProgress.add(info.sessionId)
 
   // A successor holding this record's name owns what runs under it, and what it carried over: stop and destroy nothing.
@@ -169,15 +180,16 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
   const warn = (text: string): void => { if (opts?.threadGone) process.stderr.write(`daemon: ${info.tmuxName}: ${text.replace(/\n/g, ' ')} (its thread is gone: not posted)\n`); else void safeSend(info.threadId, text) }
 
   try {
-    // Join members and ephemeral sessions don't own a real thread
-    if (info.sessionType !== 'thread_guest' && !info.ephemeral && !opts?.threadGone && !opts?.silent) {
-      await safeSend(info.threadId, `_${reason}_`)
+    const tmuxName = info.tmuxName
+    // Asked before the stop and after it: another session may hold the thread now and leave it, its items kept, while this one stops.
+    const takesItems = endsItems(info, opts)
+    // Stop learns a missing native id first where the provider can (Claude: pane discovery).
+    const stopped = replaced ? undefined : await info.adapter.stop(info)
+    if (stopped?.status === 'uncertain') process.stderr.write(`daemon: stop ${tmuxName}: uncertain (${stopped.reason}); the deferred kill will try again\n`)
+    const leftRunning = await unstoppedPaneAtKill(info, stopped)   // a pane an earlier revive in this thread left running goes too, or the thread is told
+    if (leftRunning) warn(leftRunning)
 
-      const mark = endMark(deliberate, opts?.ended)
-      await refreshSessionVisual(info.threadId, { state: mark.state })
-      archive = mark.archive
-    }
-
+    // Only from here: a stop that throws leaves the session registered, with its asks open and nothing said of an end.
     // Notify the parent session when a live child ends, gated on authority (parentId) rather than originFrom (#736).
     // Skip records already stamped dead (e.g. a crashed or keepRecord child later replaced by resume/respawn): the parent already heard.
     if (!info.deadAt && !opts?.silent) notifyParentOfEnd(info, opts?.ended, reason)
@@ -197,12 +209,15 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       void gateway.edit(info.threadId, info.spawnAnnounceId, spawnLine + completionNote).catch(() => {})
     }
 
-    const tmuxName = info.tmuxName
-    // Stop learns a missing native id first where the provider can (Claude: pane discovery).
-    const stopped = replaced ? undefined : await info.adapter.stop(info)
-    if (stopped?.status === 'uncertain') process.stderr.write(`daemon: stop ${tmuxName}: uncertain (${stopped.reason}); the deferred kill will try again\n`)
-    const leftRunning = await unstoppedPaneAtKill(info, stopped)   // a pane an earlier revive in this thread left running goes too, or the thread is told
-    if (leftRunning) warn(leftRunning)
+    const withdrawnItems = takesItems && endsItems(info, opts) ? withdrawItems(info, nowMs()) : []
+    // Join members and ephemeral sessions don't own a real thread
+    if (info.sessionType !== 'thread_guest' && !info.ephemeral && !opts?.threadGone && !opts?.silent) {
+      await safeSend(info.threadId, [`_${reason}_`, formatWithdrawnItemsNote(withdrawnItems)].filter(Boolean).join('\n'))
+
+      const mark = endMark(deliberate, opts?.ended)
+      await refreshSessionVisual(info.threadId, { state: mark.state })
+      archive = mark.archive
+    }
 
     transport.disconnect(info.sessionId)
     clearPhaseBudget(info.sessionId)
@@ -311,6 +326,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
         }
       } finally { killsInProgress.delete(info.sessionId) }
     }, killTiming.deferredKillMs)
+    return { withdrawnItems }
   } catch (err) {
     killsInProgress.delete(info.sessionId)
     throw err
@@ -319,4 +335,4 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
 
 
 /** An end hydra itself brings (a phase budget, an idle limit): the kill the daemon's reapers pass, so each records `killed by hydra`. */
-export const killedByHydra = (info: SessionInfo, reason: string, opts?: Parameters<typeof killSession>[2]): Promise<void> => killSession(info, reason, { ...opts, ended: 'killed by hydra' })
+export const killedByHydra = (info: SessionInfo, reason: string, opts?: Parameters<typeof killSession>[2]): ReturnType<typeof killSession> => killSession(info, reason, { ...opts, ended: 'killed by hydra' })

@@ -17,7 +17,7 @@ import { nowDate, nowMs } from '../shared/clock.js'
 
 export const PHASE_BUDGET_GRACE_MS = 5 * 60 * 1000
 
-type Reaper = (info: SessionInfo, reason: string) => Promise<void>
+type Reaper = (info: SessionInfo, reason: string) => Promise<unknown>
 let reaper: Reaper | undefined
 
 const timers = new Map<string, { nudge?: ReturnType<typeof setTimeout>; reap?: ReturnType<typeof setTimeout> }>()

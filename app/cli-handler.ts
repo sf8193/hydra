@@ -39,6 +39,7 @@ import { handleImport, handleWaitsPause } from './import-session.js'
 import { deliverFailureExit, deliverFailureFlags, deliverFailureWord, deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
 import { readTarget, spelled } from '../shared/target-kind.js'
 import { deliverWord, EX_TEMPFAIL } from '../shared/exit-codes.js'
+import { formatWithdrawnItemsNote } from '../shared/items.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 import { parseCLIRequest, type CLIConversationPost, type CLIRequest, type CLIRequestFor, type CLIResponse } from '../shared/cli-protocol.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
@@ -267,7 +268,7 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     // A session's destroy waits on the thread's open asks here too, so a plain kill then this destroy is no way round the wait.
     const ended = await destroyEndedWithDecisions(thread, name, waitsOnDecisions(caller), dropDecisions === true, () => destroyThreadById(thread, by))
     if ('refusal' in ended) return respond(req, false, ended.refusal)
-    return ended.result.ok ? respond(req, true, { destroyed: thread, ...(ended.withdrew && { withdrew: ended.withdrew }) }) : respond(req, false, ended.result.text)
+    return ended.result.ok ? respond(req, true, { destroyed: thread, ...(ended.withdrew && { withdrew: ended.withdrew }), ...(ended.result.withdrawnItems.length && { withdrawn_items: formatWithdrawnItemsNote(ended.result.withdrawnItems) }) }) : respond(req, false, ended.result.text)
   }
 
   // Capture key before kill — getBySessionId only finds spawned/pending,
@@ -281,19 +282,17 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     if (refusal) return respond(req, false, refusal)
   }
   // A session's destroy then waits on the thread's open decisions, unless it drops them; its plain kill leaves them open, and only a shell with no session identity (main's has one) never waits.
-  const kill = await killWithDecisions(info, destroy === true && waitsOnDecisions(caller), dropDecisions === true, () => destroy === true ? killThenDestroy(info, reason, by) : killSession(info, reason, { ended: 'killed', ...(keepWorktree === true && { skipWorktreeDestroy: true }) }).then(() => undefined))
+  const kill = await killWithDecisions(info, destroy === true && waitsOnDecisions(caller), dropDecisions === true, async () => destroy === true ? killThenDestroy(info, reason, by) : { ...await killSession(info, reason, { ended: 'killed', ...(keepWorktree === true && { skipWorktreeDestroy: true }) }), out: undefined })
   if ('refusal' in kill) return respond(req, false, kill.refusal)
-  const res = kill.result
+  const res = kill.result.out ? kill.result : undefined, { withdrawnItems } = kill.result
 
   // Overwrite to failed AFTER death handler set completed — unblocks retry
-  if (idemKey) {
-    updateIdempotency(idemKey, { status: 'failed' })
-  }
+  if (idemKey) updateIdempotency(idemKey, { status: 'failed' })
 
   // The kill happened and withdrew the thread's decisions even where the destroy was declined: the reply says so.
   const holdsNote = !res || (res && !res.out.ok && res.killed) ? activeHoldsKillNote(info.threadId) : undefined
-  if (res && !res.out.ok) return respond(req, false, `${kill.reply(destroyDeclinedText(info.tmuxName, res))}${holdsNote ? ` (${holdsNote})` : ''}`)
-  return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }), ...(keepWorktree === true && { keptWorktree: true }), ...(kill.withdrew && { withdrew: kill.withdrew }), ...(holdsNote && { active_holds: holdsNote }) })
+  if (res && !res.out.ok) return respond(req, false, [`${kill.reply(destroyDeclinedText(info.tmuxName, res))}${holdsNote ? ` (${holdsNote})` : ''}`, formatWithdrawnItemsNote(withdrawnItems)].filter(Boolean).join(' '))
+  return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }), ...(keepWorktree === true && { keptWorktree: true }), ...(kill.withdrew && { withdrew: kill.withdrew }), ...(holdsNote && { active_holds: holdsNote }), ...(withdrawnItems.length && { withdrawn_items: formatWithdrawnItemsNote(withdrawnItems) }) })
 }
 
 /**

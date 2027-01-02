@@ -2,7 +2,8 @@ import { readFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import type { BridgeSocket } from '../shared/bridge-protocol.js'
 import { STATE_DIR } from '../infra/config.js'
-import { ownerHoldsOf, ownerWaitsOf, registry, type SessionInfo } from './registry.js'
+import { sessionItemsOf, ownerHoldsOf, ownerWaitsOf, registry, type SessionInfo } from './registry.js'
+import { formatOpenEcho, openItems } from '../shared/items.js'
 import { formatHoldsMeta } from '../shared/holds.js'
 import { formatWaitsMeta } from '../shared/waits.js'
 import { atomicWriteFileSync } from '../infra/util.js'
@@ -46,6 +47,14 @@ export type BridgeConn = {
 let deliveryGate: ((info: SessionInfo) => string | undefined) | undefined
 export function setDeliveryGate(gate: ((info: SessionInfo) => string | undefined) | undefined): void { deliveryGate = gate }
 
+/** The session may have forgotten what its thread keeps (a `/clear`, a silent relaunch): its next message brings the open holds, waits and items again. */
+export function retellState(info: SessionInfo): void {
+  if (info.stateUntold) return
+  if (!ownerHoldsOf(info)?.length && !ownerWaitsOf(info)?.length && !openItems(sessionItemsOf(info)).length) return
+  info.stateUntold = true
+  registry.persist()
+}
+
 /** Why this session may not be delivered to, or undefined. No gate set (daemon.ts has not armed it) refuses: a delivery and a queue flush both fail closed. */
 function gateReason(info: SessionInfo): string | undefined {
   return deliveryGate ? deliveryGate(info) : 'the delivery gate is not set (daemon.ts sets it at boot)'
@@ -63,31 +72,37 @@ export function deliverToAdapter(info: SessionInfo, msg: Notification, bridge: B
   const can = deliverable(occupancyOf(info, bridge))
   if (!can.ok) return Promise.resolve({ status: 'rejected', retryable: false, reason: `${info.tmuxName} is ${can.reason}`, standing: true })
   // A session a silent relaunch started was told nothing: its new id comes with the next message it is given (set_description takes it).
-  // After `/clear` (detected via `holdsUntold` or a changed engine conversation id vs `holdsToldConvId`, never mutating `claudeSessionId`)
-  // or a silent relaunch, active thread holds ride as a separate labelled `meta.active_holds` field so they cannot pass for the operator's words.
+  // After `/clear` (detected via `stateUntold` or a changed engine conversation id vs `holdsToldConvId`, never mutating `claudeSessionId`)
+  // or a silent relaunch, active holds, waits and open items ride as separate labelled `meta` fields so they cannot pass for the operator's words.
   const curConv = info.adapter.currentConversationId?.(info)
   const baseline = info.holdsToldConvId ?? info.claudeSessionId
   const cleared = Boolean(curConv && baseline && curConv !== baseline)
-  const activeHolds = info.holdsUntold || cleared ? ownerHoldsOf(info) : undefined
+  const retell = info.stateUntold || cleared
+  const activeHolds = retell ? ownerHoldsOf(info) : undefined
   // Those still to come: a due one is this very message, or the next.
-  const pendingWaits = info.holdsUntold || cleared ? ownerWaitsOf(info)?.filter(w => w.at > nowMs()) : undefined
+  const pendingWaits = retell ? ownerWaitsOf(info)?.filter(w => w.at > nowMs()) : undefined
+  const openEcho = retell ? formatOpenEcho(sessionItemsOf(info), nowMs()) : ''
   const extraMeta: Record<string, string> = {
     ...(info.idUntold ? { session_id: info.sessionId } : {}),
     ...(activeHolds?.length ? { active_holds: formatHoldsMeta(activeHolds) } : {}),
     ...(pendingWaits?.length ? { pending_waits: formatWaitsMeta(pendingWaits, nowMs()) } : {}),
+    ...(openEcho ? { open_items: openEcho } : {}),
   }
   const told = Object.keys(extraMeta).length ? { ...msg, meta: { ...msg.meta, ...extraMeta } } as Notification : msg
+  const untold = info.stateUntold
   const delivery = info.adapter.deliver(info, told)
+  // Off while it is on its way, back if it does not land: one set meanwhile (a `/clear`) is for the next message.
+  delete info.stateUntold
+  const notTold = (): void => { if (untold) { info.stateUntold = true; registry.debouncedPersist() } }
   // Counted beside the caller's promise, not through it: the caller's own timing and its failures are as the adapter gave them.
   void delivery.then(result => {
-    if (result.status !== 'accepted') return
+    if (result.status !== 'accepted') return notTold()
     countDelivery(msg, info)
     let dirty = false
     if (curConv && info.holdsToldConvId !== curConv) { info.holdsToldConvId = curConv; dirty = true }
     if (info.idUntold) { delete info.idUntold; dirty = true }
-    if (info.holdsUntold) { delete info.holdsUntold; dirty = true }
-    if (dirty) registry.debouncedPersist()
-  }, () => {})
+    if (dirty || untold) registry.debouncedPersist()
+  }, notTold)
   return delivery
 }
 

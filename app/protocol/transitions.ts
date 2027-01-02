@@ -1,8 +1,9 @@
 import { markDead, registry } from '../../sessions/registry.js'
 import { runSend } from './run-posts.js'
 import { killsInProgress } from '../session-lifecycle.js'
-import { transport } from '../../sessions/bridge-transport.js'
+import { retellState, transport } from '../../sessions/bridge-transport.js'
 import { decideResume } from '../auto-resume.js'
+import { moveGuestItems } from '../../sessions/items.js'
 import { safeSend } from '../../infra/util.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { occupied } from '../../sessions/occupancy.js'
@@ -215,16 +216,17 @@ export async function resumeParticipant(run: ProtocolRun, role: string, deadSess
       joinThread: run.threadId,
       sessionType: 'thread_guest',
       resumeFrom: claudeSessionId,
-      host,
+      host, ...(info && { carryOver: { now: info.now, nowSeen: info.nowSeen } }),
       model: run.params.model as string | undefined,
       // killSession deletes the dead record before this fires, and a guest has
       // no history entry to fall back on — but the owner handed it out at spawn.
       inheritedLabel: registry.get(run.ownerSessionId)?.label ?? info?.label,
     },
   )
+  const resumed = registry.get(result.sessionId)
+  if (info && resumed && registry.has(deadSessionId) && !killsInProgress.has(deadSessionId)) { moveGuestItems(info, resumed); retellState(resumed) }
   if (isTerminal(run)) {
-    const spawnedInfo = registry.get(result.sessionId)
-    if (spawnedInfo) await runnerLifecycle.killSession(spawnedInfo, 'run cancelled during resume', { ended: 'killed by hydra' }).catch(() => {})
+    if (resumed) await runnerLifecycle.killSession(resumed, 'run cancelled during resume', { ended: 'killed by hydra' }).catch(() => {})
     return
   }
 

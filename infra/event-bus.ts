@@ -12,6 +12,7 @@
 import type { Resume } from '../shared/resume.js'
 import type { FeedState } from '../shared/feed.js'
 import type { Hold, HoldEvent } from '../shared/holds.js'
+import type { MergeAskRef, ThreadItem } from '../shared/items.js'
 import type { Wait } from '../shared/waits.js'
 import type { SessionConversation, SessionInfo } from '../sessions/registry.js'
 
@@ -34,6 +35,12 @@ export interface EventMap {
   'session:need-answered': { sessionId: string }
   // One or more thread holds were set, updated, or lifted via progress (app/holds.ts).
   'session:holds-changed': { info: SessionInfo; events: HoldEvent[]; at: number }
+  // A thread's items, or what its session says it is doing, changed (sessions/items.ts). `sessionId`, in all three: the guest whose own items they are.
+  'items:changed': { threadId: string; sessionId?: string }
+  // Merge asks were made, or made again: each PR's head is to be read and stamped.
+  'items:merge-asked': { threadId: string; sessionId?: string; asks: MergeAskRef[] }
+  // Items were closed or dismissed (`life` says which, and how), or an open ask gave way to another ask or holder on its item (`withdrawn`): nothing waits on these asks any more.
+  'items:closed': { threadId: string; sessionId?: string; items: ThreadItem[] }
   // A session was woken by an inbound message while waiting (sessions/message-tally.ts).
   'session:woken': { sessionId: string; wokenAt: number }
   // A thread's waits were set, cancelled, delivered, dropped or moved (sessions/waits.ts).

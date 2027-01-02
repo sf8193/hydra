@@ -73,7 +73,7 @@ beforeEach(() => {
       return { name: registry.get(sessionId)!.tmuxName, sessionId, threadId: opts?.joinThread ?? '', url: '' }
     },
     waitForBridge: async () => true,
-    killSession: async (info: SessionInfo) => { registry.delete(info.sessionId) },
+    killSession: async (info: SessionInfo) => { registry.delete(info.sessionId); return { withdrawnItems: [] } },
   })
 })
 

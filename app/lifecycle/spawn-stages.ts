@@ -1,4 +1,3 @@
-import { nowMs } from '../../shared/clock.js'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { keepRunLine } from '../../sessions/protocol-registry.js'
 import { basename, dirname, join } from 'path'
@@ -12,7 +11,7 @@ import { confinementRefusal, describePolicy, endVerifying, macosRefusal, resolve
 import { PolicyRefusal, remedy, type LaunchPolicy } from '../../shared/launch-policy.js'
 import { refusalNoticeKey, threadNotices } from '../../shared/notice-limit.js'
 import { notifyOperator } from '../../sessions/access.js'
-import { authorityId, ownerHoldsOf, ownerWaitsOf, registry, threadRegistry } from '../../sessions/registry.js'
+import { authorityId, registry, threadRegistry } from '../../sessions/registry.js'
 import type { AdoptedWorktree, Predecessor, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
 import type { SessionType } from '../../shared/constants.js'
 import { ownsLineage, spawnIntoRefusal } from '../../sessions/lineage.js'
@@ -27,9 +26,8 @@ import { engineLimitsAccess, engineProfile } from '../../shared/engines/index.js
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { EngineAdapter, LaunchResult, ProviderId, ResumeContinuation } from '../../engines/engine-adapter.js'
 import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
-import { withHoldsNotice } from '../../shared/holds.js'
+import { rehomeThread, withKept } from '../thread-kept.js'
 import { withPlanNotice } from '../../shared/plan.js'
-import { withWaitsNotice } from '../../shared/waits.js'
 import { hydraPrompt } from '../../shared/prompts/request.js'
 import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { real } from '../../infra/worktree-manager.js'
@@ -129,6 +127,8 @@ export type SpawnCarry = {
   autoHandoff?: SessionInfo['autoHandoff']
   lastOperatorMessageAt?: number
   attentionAt?: number
+  now?: string
+  nowSeen?: number
   actingRecords: Array<Pick<SessionInfo, 'policy' | 'kickoffHash'> | undefined>
   /** The conversation the start is the own session of: named at birth (a fill), else carried by the revive or handoff that continues it. */
   conversation?: SessionConversation
@@ -328,6 +328,7 @@ export async function resolveOrCreateThread(
           if (carry.parentId === undefined) carry.parentId = authorityId(existing)
           carry.reportOwedSince ??= existing.reportOwedSince
           carry.initiator ??= existing.initiator
+          if (carry.now === undefined) { carry.now = existing.now; carry.nowSeen = existing.nowSeen }
           carry.progress ??= existing.progress
           carry.lastWorkAt ??= existing.lastWorkAt
           carry.autoHandoff ??= existing.autoHandoff ? { ...existing.autoHandoff } : undefined
@@ -458,6 +459,8 @@ export function buildInitialPrompt(params: {
   isResurrect: boolean
   isResume: boolean
   continuesThread?: boolean
+  /** The thread it takes over, whose kept state moves to the new one once that is recorded (recordAndAnnounceSpawn). */
+  rehomedFrom?: string
   sessionType?: SessionType
   opts: SpawnOpts | undefined
 }): { prompt: string; armFirstReply: boolean } {
@@ -490,8 +493,8 @@ export function buildInitialPrompt(params: {
   }
   // A start that goes on with the thread's work and carries no conversation: a handoff, a respawn. A guest's is not the thread's.
   if (params.continuesThread && !isResume && !isFork && drawsChats()) prompt = withPlanNotice(prompt, threadRegistry.get(threadId)?.plan)
-  const owner = { sessionType: sessionType ?? 'thread_owner', threadId }
-  return { prompt: hydraPrompt(withWaitsNotice(withHoldsNotice(withDoneNotice(prompt, opts?.ephemeral), ownerHoldsOf(owner)), ownerWaitsOf(owner), nowMs())), armFirstReply }
+  const owner = { sessionType: sessionType ?? 'thread_owner', threadId: params.rehomedFrom ?? threadId }
+  return { prompt: hydraPrompt(withKept(withDoneNotice(prompt, opts?.ephemeral), owner)), armFirstReply }
 }
 
 /** Stage 5 of doSpawnSession: verify a restricted or write-confined launch from its debug log before routing messages to it. */
@@ -648,7 +651,10 @@ export function recordAndAnnounceSpawn(params: {
       ...(spawnerThread && { spawnerThreadId: spawnerThread }),
       continuesThread: continuesThread(opts, thread),
     })
-    if (rehomedFrom) threadRegistry.markEndSeen(rehomedFrom)   // its successor sits in another thread, so no newer entry there takes its crash off the board
+    if (rehomedFrom) {
+      rehomeThread(rehomedFrom, threadId, tmuxName)
+      threadRegistry.markEndSeen(rehomedFrom)   // its successor sits in another thread, so no newer entry there takes its crash off the board
+    }
   }
   flushEarlyBridge(sessionId, adapter)
 

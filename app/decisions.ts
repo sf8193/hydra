@@ -482,7 +482,7 @@ export function withdrawnFrom(log: Entry[], threadId: string, from = 0): Decisio
  *  what it withdrew (`withdrew`, from the log: only a destroy withdraws, and an ask posted while it ran is named too). `held`: the killer is a session
  *  that destroys the thread (`kill_session` with destroy, main's too: a kill is authority over the session, not over the
  *  operator's questions; or `hydra kill --destroy` from a session's shell, its token checked: main's shell is the operator's) and did not
- *  pass drop_decisions; a plain kill withdraws nothing (the cards stay open for the session that next takes the thread) and is never held. Only a
+ *  pass drop_decisions; a plain kill withdraws no decision (the cards stay open for the session that next takes the thread) and is never held. Only a
  *  question holds a destroy: nothing waits on an act. A kill that is not deliberate (a guest's) ends nothing, so nothing holds it. The operator's own kill is never held. The killer is told what was
  *  withdrawn as well as the thread: a destroy deletes the thread, and the notice with it. */
 export function killDecisions(info: SessionInfo, held: boolean, stateDir = STATE_DIR, now = nowMs()): { refusal: string } | { withdrew: () => string | undefined } {
