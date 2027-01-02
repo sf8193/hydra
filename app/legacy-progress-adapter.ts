@@ -7,6 +7,7 @@ import { resolveChild } from '../sessions/items.js'
 import { registry, sessionItemsOf, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { itemAskKey, lineAskKey, linesAreNeeds, mergePrUrl, needsOf, openItems, saidAskId, turnIsCard, type SentItem } from '../shared/home-board.js'
 import { normalizeItemKey, type ItemHolder, type ThreadItem } from '../shared/items.js'
+import { prKey } from '../shared/pr-url.js'
 import { replacedBy, type BoardSaid } from '../shared/project-board.js'
 
 /** Whether a decision card the session itself asked is open: in its thread, a guest's or its host's is not its own. */
@@ -27,7 +28,7 @@ export function saidAsks(info: SessionInfo, hasCard = false): BoardSaid[] {
   // Behind its lines too: an item of a parent's that follows it asks it by this id.
   const turn = p.holder === 'you' && p.next ? { text: p.next, askId: saidAskId(info.sessionId, p.next), act: p.act, moveUrl: p.nextUrl, since: turnSeenOf(p) } : undefined
   return [...new Map([...needs, ...(turn ? [turn] : [])].map((n): [string, BoardSaid] => {
-    const prUrl = mergePrUrl(n), contextMsgId = p.askIds?.['key' in n && n.key ? itemAskKey(n.key, n.text) : lineAskKey(n.text)]
+    const pr = mergePrUrl(n), prUrl = pr && prKey(pr), contextMsgId = p.askIds?.['key' in n && n.key ? itemAskKey(n.key, n.text) : lineAskKey(n.text)]
     return [n.askId!, { threadId: info.threadId, sessionId: info.sessionId, askId: n.askId!, rev: Bun.hash.crc32(n.text), text: n.text, askedAt: n.since, canDone: !prUrl, ...('key' in n && n.key && { key: n.key }), ...(prUrl && { prUrl }), ...(contextMsgId && { contextMsgId }) }]
   })).values()]
 }
@@ -59,9 +60,10 @@ export function clearSaid(info: SessionInfo): string {
   const asks = saidAsks(info).map(a => `"${a.key ? `${a.key}: ` : ''}${a.text}"`)
   // What an item has the key of goes on in that item.
   const { overview, ...said } = standingProgress(info)!, own = sessionItemsOf(info)
-  const was = { ...said, ...(overview && { overview: { ...overview, items: overview.items.filter(i => !replacedBy(own, i)) } }) }
+  const was = { ...said, ...(overview && { overview: { ...overview, items: openItems(overview).filter(i => !replacedBy(own, i)) } }) }
+  const heldSince = Math.max(turnSeenOf(info.progress), info.createdAt)
   delete info.progress
   registry.debouncedPersist()
-  emit('session:progress-set', { info, was })
+  emit('session:progress-set', { info, was, heldSince })
   return asks.length ? `your earlier progress is cleared, and with it what it asked the operator: ${asks.join(', ')}. Send again, as an item on "you", each that still stands` : ''
 }

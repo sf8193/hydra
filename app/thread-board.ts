@@ -44,7 +44,7 @@ export const asksNow = (): ProjectedAsk[] => boardNow(undefined, undefined, {
 export function boardNow(include: (sessionId: string) => boolean = () => true, live = heldLive(), { troubleOf, ...more }: Pick<BoardSnapshot, 'decisions'> & { troubleOf?: (s: SessionInfo) => BoardMember['trouble'] } = {}): ProjectedBoard {
   const ownerOf = (t: ThreadMetadata): string => registry.getByThread(t.threadId) ?? t.sessionHistory.at(-1)?.sessionId ?? ''
   const threads = [...threadRegistry.values()].filter(t => t.items?.some(isOpen) && include(ownerOf(t)))
-  // Nothing to place: no session is asked whether it runs.
+  // Nothing to place: no session is asked whether it runs. What one asks with `progress` is its row's to draw; asksNow alone lists it.
   if (!troubleOf && !threads.length && ![...registry.values()].some(s => include(s.sessionId) && s.guestItems?.some(isOpen))) return projectBoard({ threads, sessions: [], now: nowMs() })
   // All of them: the chain of parents goes through sessions that left nothing.
   const ended = [...threadRegistry.values()].flatMap(({ threadId, sessionHistory }) => sessionHistory.filter(h => !registry.get(h.sessionId))

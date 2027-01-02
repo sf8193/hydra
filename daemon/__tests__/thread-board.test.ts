@@ -491,7 +491,7 @@ test('a deleted thread no longer stands for the one it took over, with decisions
 test('the log says what went with a `progress` that items took the place of', () => {
   bindProgressLog()
   const s = session('a', { progress: { inFlight: 'x', next: 'build', needsYou: [], holder: 'me', at: NOW, overview: { at: NOW, items: [{ key: 'Tax', move: 'file', holder: 'you', seen: NOW }] } } })
-  s.progress!.overview!.items.push({ key: 'Wire', move: 'send', holder: 'you', seen: NOW })
+  s.progress!.overview!.items.push({ key: 'Wire', move: 'send', holder: 'you', seen: NOW }, { key: 'Old', move: 'x', holder: 'you', seen: NOW, dismissed: NOW })
   setProgress(s.sessionId, { now: null, items: [question] })
   expect(logged().map(e => [e.key, e.holder])).toEqual([['Wire', { from: 'new', to: 'you' }], ['a', { from: 'me' }], ['Tax', { from: 'you', to: 'removed' }]])
 })

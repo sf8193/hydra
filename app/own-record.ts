@@ -39,7 +39,7 @@ function sayItems(info: SessionInfo, { now, items, plan }: ItemsArgs, context: {
   const r = applySessionItems(info, nowRead ? now : info.now ?? null, listed ? items : [], context)
   if ('refused' in r) return { told: '', refused: `${PROGRESS_IGNORED} ${r.refused}` }
   const planNote = keepPlan(info, plan, nowMs()), cleared = listed && clearSaid(info), open = openItems(sessionItemsOf(info))
-  const mine = info.now === undefined && !open.some(i => i.on.kind === 'operator') ? open.filter(i => i.on.kind === 'me') : []
+  const mine = nowRead && info.now === undefined && !open.some(i => i.on.kind === 'operator') ? open.filter(i => i.on.kind === 'me') : []
   const told = [
     ...r.notes, planNote, cleared,
     !nowRead && 'now was not read, so it stays: send what you are doing, or null when idle',

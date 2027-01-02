@@ -112,8 +112,10 @@ test('a reply posts, then stores what it says, and tells the session what is ope
   const bad = await reply({ now: 7, items: 'Docs' })
   expect([bad.failed, posts.length, info.now]).toEqual([false, 2, 'testing'])
   expect(bad.text).toContain('items ignored'); expect(bad.text).toContain('now was not read')
+  const idle = registry.get('v5')!; delete idle.now; await reply({ now: null, items: [{ key: 'Wire', on: 'done' }] })
+  expect((await reply({ now: 7, items: [] })).text).not.toContain('you are idle')
   killsInProgress.add('v5')
-  expect(await reply({ now: 'late', items: [] })).toEqual({ failed: false, text: 'sent (id: m3)\nprogress ignored: the session is being ended' })
+  expect(await reply({ now: 'late', items: [] })).toEqual({ failed: false, text: 'sent (id: m5)\nprogress ignored: the session is being ended' })
 })
 
 test('a reply that leaves both out is asked for now and items, not for a `progress` its tool does not have', async () => {

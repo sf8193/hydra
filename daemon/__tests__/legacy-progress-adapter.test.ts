@@ -117,7 +117,7 @@ test('a session with both keeps its `progress` items as it sent them', () => {
 test('a PR asked for in a `progress` and in an item is one ask, and the item\'s when that session ended', async () => {
   const url = 'https://github.com/o/r/pull/9', pm = session('pm'), kid = session('kid', { parentId: 's-pm' })
   items(pm, { key: 'PR', on: 'you', ask: 'merge', url, text: 'it' })
-  progress(kid, { overview: { items: [{ key: 'API', move: 'the API', holder: 'you', act: { verb: 'merge', via: 'pr' }, move_url: url }] } })
+  progress(kid, { overview: { items: [{ key: 'API', move: 'the API', holder: 'you', act: { verb: 'merge', via: 'pr' }, move_url: 'https://github.com/O/r/pull/9/files' }] } })
   expect([asks(), (await home()).you, saidItems(kid, saidAsks(kid))[0]!.on]).toMatchObject([['the API'], ['kid API: the API'], { ask: 'merge', prUrl: url }])
   kid.deadAt = 1; kid.adapter = fakeAdapter({ liveness: () => 'dead' }); has.mockImplementation(id => id !== 's-kid')
   threadRegistry.get('t-kid')!.sessionHistory[0]!.endedAt = 1
