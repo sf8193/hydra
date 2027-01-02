@@ -16,7 +16,7 @@ import type { EngineName } from '../shared/engines/index.js'
 import { metered } from '../shared/loop-watch.js'
 /**
  * Thrown when a failed launch/resume could not confirm its pane stopped; halts recovery cascades so tier 3 cannot spawn a duplicate.
- * `pane` is the one left running: the revive keeps it on the record it restores (`unstoppedPane`), and the next revive stops it first.
+ * `pane` is the one left running: the revive keeps it on the thread's record (`unstoppedPane`), and the next revive stops it first.
  */
 export class UnconfirmedStopError extends Error {
   constructor(message: string, readonly pane: Pick<SessionInfo, 'tmuxName' | 'host'>) { super(message); this.name = 'UnconfirmedStopError' }

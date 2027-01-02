@@ -96,7 +96,6 @@ export type SessionInfo = ReplyMarks & {
   launchCwd?: string          // a fork's launch dir (its source's); a resume must start there to find the transcript
   disallowedTools?: string[]  // Claude built-in tools blocked at spawn (read_only); a resume re-applies them
   deadAt?: number
-  unstoppedPane?: Pick<SessionInfo, 'tmuxName' | 'host'>  // a pane a failed revive of this record started and could not stop: the next revive stops it first, and refuses while it runs
   contextLinks?: string[]
   artifacts?: string[]   // deliverable URLs (PRs, Arti docs, Claude artifacts) the session emitted in its own replies
   artifactsBackfilled?: boolean  // one-time history scan done (skips the fetch on later restarts)
@@ -259,6 +258,7 @@ export type ThreadMetadata = {
   lastHeard?: number // a message last reached this thread's session, or the thread was made; a start does not move it (app/recover-idle.ts)
   totalMessages: number
   sessionHistory: ThreadSessionEntry[]
+  unstoppedPane?: Pick<SessionInfo, 'tmuxName' | 'host'>  // a pane a failed revive here started and could not stop: the next revive stops it first, and refuses while it runs
   forkedFrom?: { thread: string; /** When the turn it was cut after ended. */ at: string }
   /** The chat ids its conversation was held under before it was moved here: its messages under them are this chat's. */
   formerThreadIds?: string[]

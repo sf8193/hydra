@@ -45,7 +45,7 @@ flowchart TD
     idle -- yes --> stray
     idle -- no --> leftDead
     respawn --> stray
-    stray -- "still running" --> refused
+    stray -- "still running or not answering" --> refused
     stray -- "none, or stopped now" --> tryResume
     stray -- "none, or stopped now<br/>(respawn)" --> tryRespawn
 

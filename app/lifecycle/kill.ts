@@ -201,7 +201,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
     // Stop learns a missing native id first where the provider can (Claude: pane discovery).
     const stopped = replaced ? undefined : await info.adapter.stop(info)
     if (stopped?.status === 'uncertain') process.stderr.write(`daemon: stop ${tmuxName}: uncertain (${stopped.reason}); the deferred kill will try again\n`)
-    const leftRunning = await unstoppedPaneAtKill(info)   // a pane an earlier revive of this record left running goes with it, or its thread is told
+    const leftRunning = await unstoppedPaneAtKill(info, stopped)   // a pane an earlier revive in this thread left running goes too, or the thread is told
     if (leftRunning) warn(leftRunning)
 
     transport.disconnect(info.sessionId)

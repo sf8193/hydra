@@ -135,8 +135,12 @@ export function occupancyOf(
 // One name runs one session. A record given up on, whose name a record not given up on now
 // holds, is that successor's predecessor: the execution under the name is not its own.
 export function nameHeldByAnother(info: OccupancySubject, records: Iterable<OccupancySubject> = registry.values()): boolean {
-  if (!info.deadAt) return false
-  for (const s of records) if (s.sessionId !== info.sessionId && s.tmuxName === info.tmuxName && !s.deadAt) return true
+  return !!info.deadAt && nameHeldLive(info.tmuxName, records, info.sessionId)
+}
+
+/** Whether a record not given up on (other than `except`) holds `name`: what runs under that name is that record's. */
+export function nameHeldLive(name: string, records: Iterable<Pick<OccupancySubject, 'sessionId' | 'tmuxName' | 'deadAt'>> = registry.values(), except?: string): boolean {
+  for (const s of records) if (s.sessionId !== except && s.tmuxName === name && !s.deadAt) return true
   return false
 }
 
