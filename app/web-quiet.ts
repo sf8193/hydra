@@ -10,7 +10,7 @@ import { isWebThread } from '../shared/specialist-name.js'
 import { dismissItems, isItemAsk } from '../sessions/items.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import type { DoneTarget, QuietRequest } from '../shared/web-api.js'
-import { asksNow } from './thread-board.js'
+import { asksNow, firstAsk, progressAsks } from './thread-board.js'
 
 const isId = (v: unknown): v is string => typeof v === 'string' && v !== ''
 const some = <T>(list: unknown, is: (v: unknown) => v is T): list is [T, ...T[]] => Array.isArray(list) && list.length > 0 && list.every(is)
@@ -39,12 +39,19 @@ export function dismissAsks(targets: readonly DoneTarget[], now = nowMs()): stri
     const info = [...registry.values()].find(s => troubleAskId(s.sessionId, 'attention') === askId)
     if (info) {
       if ((info.attentionAt ?? 0) > rev) return CHANGED
-      if ((info.attentionAt ?? 0) > answeredAt(info)) called.add(info)
+      if ((info.attentionAt ?? 0) <= answeredAt(info)) continue
+      // Asked since the call, and the page showed the call alone: closing it would close that unread.
+      if ((info.progress?.at ?? 0) > rev && progressAsks(info)) return CHANGED
+      called.add(info)
       continue
     }
     const ask = asks.get(askId)
-    // Gone from a session's `progress`, it is done already.
-    if (!ask && isSaidAsk(askId)) continue
+    if (!ask && isSaidAsk(askId)) {
+      // A line is named by its words: gone while its session asks others, it may be one of them, reworded. Else it is done already.
+      const ofSession = askId.slice(0, askId.indexOf('\n') + 1)
+      if (ofSession.startsWith('said:') && [...asks.keys()].some(id => id.startsWith(ofSession))) return CHANGED
+      continue
+    }
     if (!ask?.canDone) return NOT_DONE
     if (ask.rev !== rev) return CHANGED
     const asker = registry.get(ask.sessionId!)!
@@ -53,7 +60,7 @@ export function dismissAsks(targets: readonly DoneTarget[], now = nowMs()): stri
   // Last of the checks and first of the changes: it clears all of its own or none.
   const done = dismissItems(items.map(t => ({ askId: t.askId, expectedRev: t.rev })), now)
   if (done !== 'ok') return done.failed.some(f => f.why === 'not_dismissible') ? NOT_DONE : CHANGED
-  for (const [info, ids] of said) dismissSaid(info, ids, now)
+  for (const [info, ids] of said) dismissSaid(info, ids, s => progressAsks(s) || !!firstAsk(s), now)
   const cleared = new Set([...said.values()].flatMap(ids => [...ids]))
   if (cleared.size) unsnooze(id => cleared.has(id))
   for (const info of called) markOperatorDismissed(info, now)

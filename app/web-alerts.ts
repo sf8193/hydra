@@ -182,7 +182,7 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
   async function read(quiet: boolean): Promise<number | undefined> {
     const res = await board(), wake = nextWake(res), threadOf = (w: Waiting): string | undefined => res.threads[w.id]
     const list = owedOf(res, waitingOn(res))
-    const decided = decide(list, state.told, now(), w => res.quiet?.mutedThreads[threadOf(w)!] !== undefined, w => {
+    const decided = decide(list, state.told, now(), w => { const thread = threadOf(w); return thread !== undefined && res.quiet?.mutedThreads[thread] !== undefined }, w => {
       const thread = threadOf(w)
       return { thread, call: !!thread && callIn(res, thread) }
     })

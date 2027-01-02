@@ -178,6 +178,7 @@ export function useLive(hydra: Hydra, shown: boolean, routed: string | undefined
   }
   /** Why hydra refused the last change as out of date, for a while. */
   const [refusal, setRefusal] = useState<string>(), refusalGone = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(refusalGone.current), [])
   /** One change at a time, so hydra takes them in the order they were pressed. */
   const sending = useRef<Promise<unknown>>(Promise.resolve())
   /** Later, Mute and Done: the board shows the change at once, and takes it back if hydra does not. */
@@ -190,6 +191,8 @@ export function useLive(hydra: Hydra, shown: boolean, routed: string | undefined
       // The read starts here, so it outranks every read that may have been answered before hydra took the change.
       () => {
         setOps(all => all.map(o => o === sent ? { op, taken: true as const } : o))
+        clearTimeout(refusalGone.current)
+        setRefusal(undefined)
         loadBoard()
       },
       (err: Error) => {

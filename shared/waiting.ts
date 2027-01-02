@@ -33,7 +33,11 @@ const lineOf = (need: BoardNeed): AskLine => ({ id: need.askId ?? saidAskId(need
 
 // Only the disconnection is explained by starting: a login, a dialog or a question shows as ever.
 export const stateOf = (s: BoardSession, starting: ReadonlySet<string>): State => s.status.state === 'disconnected' && starting.has(s.sessionId) ? 'starting' : s.status.state
-export const statusLine = (s: BoardSession, state: State): AskLine => ({ id: troubleAskId(s.sessionId, s.status.state), text: WORDS[state], state: true })
+/** What a stuck session says: its state, then its asks. Once, where the board lists that state as a need of its own. */
+export const stuckLines = (s: BoardSession, state: State, asks: AskLine[]): AskLine[] => {
+  const id = troubleAskId(s.sessionId, s.status.state)
+  return asks.some(a => a.id === id) ? asks : [{ id, text: WORDS[state], state: true }, ...asks]
+}
 
 export function linesOf(board: HomeBoard, s: BoardSession): AskLine[] {
   const listed = board.onYou?.needs.filter(n => isOf(n, s)) ?? []
@@ -59,7 +63,7 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
   return [
     ...sessions.flatMap((s): Waiting[] => {
       const asks = linesOf(board, s), state = stateOf(s, starting), mark = markOf(state, asks.length > 0)
-      return mark === 'stuck' ? [{ id: s.sessionId, name: s.name, mark, asks: [statusLine(s, state), ...asks], ...oldest(asks) }] : asks.length ? [{ id: s.sessionId, name: s.name, mark: 'you', asks, ...oldest(asks) }] : []
+      return mark === 'stuck' ? [{ id: s.sessionId, name: s.name, mark, asks: stuckLines(s, state, asks), ...oldest(asks) }] : asks.length ? [{ id: s.sessionId, name: s.name, mark: 'you', asks, ...oldest(asks) }] : []
     }),
     ...[...rowless].map(([id, needs]): Waiting => { const asks = needs.map(lineOf); return { id, name: needs[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks, ...oldest(asks) } }),
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))

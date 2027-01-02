@@ -10,7 +10,7 @@ import { confirmedStuckState } from './pane-probe.js'
 import { readCards } from './open-cards.js'
 import { nowMs } from '../shared/clock.js'
 import type { FeedState } from '../shared/feed.js'
-import { itemAskKey, lineAskKey, mergePrUrl, needsOf, saidAskId } from '../shared/home-board.js'
+import { itemAskKey, lineAskKey, linesAreNeeds, mergePrUrl, needsOf, saidAskId } from '../shared/home-board.js'
 import { isOpen, openItems, type ThreadItem } from '../shared/items.js'
 import { ownLines, projectBoard, replacedBy, withLines, type BoardMember, type BoardSaid, type BoardSnapshot, type ProjectedAsk, type ProjectedBoard, type ProjectedItem } from '../shared/project-board.js'
 
@@ -28,7 +28,7 @@ function saidAsks(info: SessionInfo): BoardSaid[] {
   if (!p) return []
   const own = sessionItemsOf(info), sent = { ...p, askUrls: undefined, ...(p.overview && { overview: { ...p.overview, items: p.overview.items.filter(i => !replacedBy(own, i)) } }) }
   const needs = needsOf({ sessionId: info.sessionId, name: info.tmuxName, url: '', openLines: openLines(info), progress: sent })
-  const turn = p.holder === 'you' && p.next ? { text: p.next, askId: saidAskId(info.sessionId, p.next), act: p.act, moveUrl: p.nextUrl, since: turnSeenOf(p) } : undefined
+  const turn = p.holder === 'you' && p.next && linesAreNeeds(p) ? { text: p.next, askId: saidAskId(info.sessionId, p.next), act: p.act, moveUrl: p.nextUrl, since: turnSeenOf(p) } : undefined
   // A turn stands behind its one line, which a parent that follows it does not show: both are asks, and a merge is the turn's.
   const lines = needs.filter(n => !n.key), standIn = turn && mergePrUrl(turn) && lines.length === 1 ? lines[0] : undefined
   return [...new Map([...needs, ...(turn ? [turn] : [])].map((n): [string, BoardSaid] => {

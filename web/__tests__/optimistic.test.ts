@@ -70,6 +70,8 @@ test('Done is offered where hydra says it can be, a guest\'s ask and its own bar
   const b = boardOf(res), of = (thread: string) => b.needsIn(thread).flatMap(w => w.asks)
   expect([...of('web-1'), ...of('web-2')].map(a => !!b.doneOf([a]))).toEqual([true, false, false, true])
   expect(b.doneOf(of('web-1'))).toBeUndefined()
+  // One ask on two lines is done once.
+  expect(b.doneOf([...of('web-2'), ...of('web-2')])).toEqual([{ askId: guest.askId!, rev: 1 }])
   const called: ProjectedAsk = { kind: 'trouble', troubleKind: 'attention', askId: troubleAskId('s1', 'attention'), rev: 7, text: 'Needs you', askedAt: 7, threadId: 'web-1', sessionId: 's1', canDone: true, canSnooze: false }
   const bare = board([], [called]); delete bare.board.sessions[0]!.progress
   const row = boardOf(bare).needsIn('web-1')[0]!

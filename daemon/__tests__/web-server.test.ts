@@ -12,7 +12,7 @@ import * as lifecycle from '../../app/session-lifecycle.js'
 import { filesOf } from '../../infra/web-files.js'
 import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
-import { dismissSaid, markOperatorWrote, needsOperator } from '../../infra/home-status.js'
+import { dismissSaid, markOperatorWrote, needsOperator, openNeed } from '../../infra/home-status.js'
 import { changeQuiet, readQuiet, unsnooze } from '../../infra/web-quiet.js'
 import { asksNow } from '../../app/thread-board.js'
 import { bindWebQuiet } from '../../app/web-quiet.js'
@@ -855,10 +855,10 @@ test('Done on one ask of a `progress` leaves the rest, and refuses one reworded 
   try {
     expect(open()).toEqual(['said-item:pr-1', 'said-item:pr-2', 'said:look'])
     const other = asker(6, { progress: { inFlight: '', needsYou: [], holder: 'you', next: 'Go', at: 5, overview: { at: 5, items: structuredClone(items) } } })
-    dismissSaid(other as never, new Set([saidItemId('done-6', 'PR-1')]))
+    dismissSaid(other as never, new Set([saidItemId('done-6', 'PR-1')]), openNeed)
     expect(other.progress.holder).toBe('you')
     // The turn itself, newer than the items beside it.
-    dismissSaid(other as never, new Set([saidAskId('done-6', 'Go')]))
+    dismissSaid(other as never, new Set([saidAskId('done-6', 'Go')]), openNeed)
     expect(other.progress.holder).toBeUndefined()
     expect([await press(saidAskId('done-2', 'Look')), open()]).toEqual([200, ['said-item:pr-1', 'said-item:pr-2']])
     info.progress.overview!.items[0]!.move = 'the other fix'
@@ -890,15 +890,53 @@ test('Done on several asks is all or nothing, a guest\'s among them', async () =
   } finally { persist.mockRestore(); persistThreads.mockRestore(); registry.delete('done-3'); registry.delete('done-4'); threadRegistry.threads.delete(host.threadId) }
 })
 
+// Guards: Done on a session's other asks closing its turn: a merge, which only GitHub ends, or a step the operator was not shown; or an old turn its overview took the place of listed as an ask.
+test('Done on the lines or the last item leaves a merge and a turn of its own', async () => {
+  const { post } = serve(), persist = spyOn(registry, 'persist').mockImplementation(() => {})
+  const merge = { holder: 'you' as const, next: 'Merge it', nextUrl: 'https://github.com/o/r/pull/9', act: { verb: 'merge' as const, via: 'pr' as const } }, overview = () => ({ at: 5, items: [{ key: 'K', move: 'fix', holder: 'you' as const, seen: 1 }] })
+  const left = (sid: string) => asksNow().filter(a => a.sessionId === sid).map(a => a.text)
+  try {
+    for (const [turn, over] of [[merge, {}], [{ holder: 'you' as const, next: 'Go' }, {}], [merge, { overview: overview(), at: 9 }]] as const) {
+      const info = asker(9, { progress: { inFlight: '', needsYou: ['One', 'Two'], at: 5, ...turn, ...over } })
+      const targets = targetsOf('done-9').filter(t => t.askId !== saidAskId('done-9', turn.next))
+      expect((await post('/api/quiet', { kind: 'done', targets })).status).toBe(200)
+      expect([info.progress.holder, left('done-9')]).toEqual(['you', [turn.next]])
+    }
+    // Said with its overview, the turn is the overview's to ask: no ask of its own, and a merge still is not closed.
+    const old = asker(9, { progress: { inFlight: '', needsYou: [], at: 5, ...merge, overview: overview() } })
+    expect(left('done-9')).toEqual(['fix'])
+    expect((await post('/api/quiet', { kind: 'done', targets: targetsOf('done-9') })).status).toBe(200)
+    expect([old.progress.holder, (old as { lastOperatorMessageAt?: number }).lastOperatorMessageAt]).toEqual(['you', undefined])
+  } finally { persist.mockRestore(); registry.delete('done-9') }
+})
+
+// Guards: Done on hydra's call closing a question asked since unread, or refused for good after a word that asks nothing; and a reworded line taken for done.
+test('Done is refused where the session has asked something else since', async () => {
+  const { post } = serve(), persist = spyOn(registry, 'persist').mockImplementation(() => {})
+  const press = async (askId: string, rev: number) => (await post('/api/quiet', { kind: 'done', targets: [{ askId, rev }] })).status
+  const call = troubleAskId('done-9', 'attention'), said = (...needsYou: string[]) => ({ inFlight: '', needsYou, next: '', at: 9 })
+  try {
+    const info = asker(9, { attentionAt: 5, progress: said('Which?') })
+    expect([await press(call, 5), needsOperator(info, [])]).toEqual([409, true])
+    expect(await press(saidAskId('done-9', 'Which one?'), 1)).toBe(409)
+    info.progress = said()
+    expect([await press(call, 5), needsOperator(info, [])]).toEqual([200, false])
+    expect(await press(saidAskId('done-9', 'Which one?'), 1)).toBe(200)
+    // Named by its key, an item gone is done, whatever else is asked.
+    info.progress = { ...said('Else?'), at: Date.now() + 1000 }
+    expect(await press(saidItemId('done-9', 'K'), 1)).toBe(200)
+  } finally { persist.mockRestore(); registry.delete('done-9') }
+})
+
 // Guards: a session's last item cleared and hydra's call or a turn answered long ago left up, or a turn it has said since closed unseen with it.
 test('Done on the last item closes the call beside it, and leaves a turn said since', () => {
   const overview = () => ({ at: 5, items: [{ key: 'K', move: 'fix', holder: 'you' as const, seen: 1 }] }), last = new Set([saidItemId('done-7', 'K')])
   try {
     const old = asker(7, { attentionAt: 5, progress: { inFlight: '', needsYou: ['Before it'], next: '', at: 4, overview: overview() } })
-    dismissSaid(old as never, last)
+    dismissSaid(old as never, last, openNeed)
     expect(needsOperator(old as never, [])).toBe(false)
     const since = asker(7, { progress: { inFlight: '', needsYou: [], holder: 'you', next: 'Go', at: 9, overview: overview() } })
-    dismissSaid(since as never, last)
+    dismissSaid(since as never, last, openNeed)
     expect([since.progress.holder, needsOperator(since as never, [])]).toEqual(['you', true])
   } finally { registry.delete('done-7') }
 })

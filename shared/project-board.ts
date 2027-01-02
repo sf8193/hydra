@@ -126,17 +126,18 @@ export function projectBoard({ threads, sessions, said = [], decisions = [], sno
   }
 
   const saidAbove = new Set([...sameAs.keys()].flatMap(({ item: { on } }) => on.kind === 'operator' ? [on.askId] : []))
-  // An item whose card is open is that card's to answer.
-  const carded = new Set(decisions.flatMap(d => d.case ? `${d.threadId}\n${normalizeItemKey(d.case)}` : []))
-  const isCarded = (threadId: string, key: string | undefined): boolean => key !== undefined && carded.has(`${threadId}\n${normalizeItemKey(key)}`)
+  // An item whose card is open is that card's to answer: a guest's card its own, never its host's.
+  const caseOf = (by: { threadId: string; sessionId?: string }, key: string): string => `${guests.has(by.sessionId ?? '') ? by.sessionId : by.threadId}\n${normalizeItemKey(key)}`
+  const carded = new Set(decisions.flatMap(d => d.case ? caseOf(d, d.case) : []))
+  const isCarded = (by: { threadId: string; sessionId?: string }, key: string | undefined): boolean => key !== undefined && carded.has(caseOf(by, key))
   const allAsks = oncePerPr([
     ...entries.flatMap((e): ProjectedAsk[] => {
       const { key, normKey, rev, text, on } = e.item
       if (on.kind !== 'operator') return []
       const base = { kind: 'item' as const, key, normKey, rev, text: text || key, askId: on.askId, askedAt: on.askedAt, ...placed(e.threadId, e.sessionId, e), ...(on.contextMsgId && { contextMsgId: on.contextMsgId }), ...(on.contextMsgUrl && { contextMsgUrl: on.contextMsgUrl }), canSnooze: true }
-      return [on.ask === 'merge' ? { ...base, ask: on.ask, prUrl: on.prUrl, ...(on.askedSha && { askedSha: on.askedSha }), pushedSince: isPushedSince(e.item), canDone: false } : { ...base, ask: on.ask, canDone: on.ask === 'do' && !isCarded(e.threadId, key) }]
+      return [on.ask === 'merge' ? { ...base, ask: on.ask, prUrl: on.prUrl, ...(on.askedSha && { askedSha: on.askedSha }), pushedSince: isPushedSince(e.item), canDone: false } : { ...base, ask: on.ask, canDone: on.ask === 'do' && !isCarded(e, key) }]
     }),
-    ...said.map((s): ProjectedAsk => ({ ...s, kind: 'said', ...placed(s.threadId, s.sessionId), canDone: s.canDone && !isCarded(s.threadId, s.key), canSnooze: true })),
+    ...said.map((s): ProjectedAsk => ({ ...s, kind: 'said', ...placed(s.threadId, s.sessionId), canDone: s.canDone && !isCarded(s, s.key), canSnooze: true })),
     ...decisions.map((d): ProjectedAsk => {
       const normKey = d.case && normalizeItemKey(d.case)
       const about = entries.find(e => !e.guest && e.threadId === d.threadId && e.item.normKey === normKey)

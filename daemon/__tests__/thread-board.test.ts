@@ -29,6 +29,7 @@ import { killsInProgress } from '../../sessions/kills.js'
 import { countDelivery } from '../../sessions/message-tally.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../../sessions/registry.js'
 import { discord } from '../../shared/gateways/discord.js'
+import { saidItemId } from '../../shared/home-board.js'
 import { MAX_OPEN_ITEMS } from '../../shared/items.js'
 import type { ProgressEntry } from '../../shared/progress-log.js'
 import { sanitizeStoredWaits } from '../../shared/waits.js'
@@ -381,7 +382,7 @@ test('Done on the last thing asked closes the turn, whatever an item has ended, 
   for (const asks of [false, true]) {
     const s = session('a', { threadId: thread, progress: { inFlight: '', next: 'File it', needsYou: [], holder: 'you', at: NOW - 5, overview: { at: NOW - 5, items: [{ key: 'wire', move: 'stale', holder: 'you', seen: 1 }, { key: 'Tax', move: 'file', holder: 'you', seen: 1 }] } } })
     say(s, null, { key: 'wire', on: 'me' }, ...(asks ? [question, { key: 'Q', on: 'you', ask: 'do', text: 'x' }] : [{ key: 'wire', on: 'done' }]))
-    await quietRoute(new Request('http://x', { method: 'POST', body: JSON.stringify({ kind: 'clear-item', thread, session: 's-a', key: 'Tax', ask: 'file' }) }), () => {})
+    await quietRoute(new Request('http://x', { method: 'POST', body: JSON.stringify({ kind: 'done', targets: asksNow().filter(a => a.askId === saidItemId('s-a', 'Tax')).map(({ askId, rev }) => ({ askId, rev })) }) }), () => {})
     expect([s.progress!.overview!.items[1]!.dismissed, s.lastOperatorMessageAt]).toEqual([NOW, asks ? undefined : NOW])
   }
 })

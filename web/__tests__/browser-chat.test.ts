@@ -473,12 +473,15 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await click('.remind li .btn', 'Bring back')
       await until(`${line('.dataset.s')} === 'you'`)
       await until(`boards === 0`); await h.frames(6); await until(`boards === 0`)
+      await js(`(() => { const real = setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 6000 ? 1e9 : ms, ...a) })()`)
       await make('reword?untold&key=Wire&text=Pay+Ann+4000')
       await click('.remind li .btn', 'Done')
       await until(`${line('?.textContent')}?.includes('Pay Ann 4000')`)
       expect(await js(`[[...document.querySelectorAll('.lost')].some(p => p.textContent === 'Not saved: It changed since you looked'), !!window.alerted]`)).toEqual([true, false])
       await click('.remind li .btn', 'Done')
       await until(`!document.querySelector('.remind')`)
+      // Saved now, so it no longer says it was not, though its own time is never up here.
+      await until(`![...document.querySelectorAll('.lost')].some(p => p.textContent)`)
     } finally { await make('answered?id=pixel') }
   }, 20_000)
 

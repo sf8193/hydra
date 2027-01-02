@@ -4,7 +4,7 @@ import type { BoardGroup } from '../shared/session-group.js'
 import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { OTHER_GROUP_ID } from '../shared/session-group.js'
 import { nowMs } from '../shared/clock.js'
-import { linesOf, markOf, stateOf, statusLine, waiting as whoWaits, WORDS, type AskLine, type Mark, type Waiting as Waits } from '../shared/waiting.js'
+import { linesOf, markOf, stateOf, stuckLines, waiting as whoWaits, WORDS, type AskLine, type Mark, type Waiting as Waits } from '../shared/waiting.js'
 import { since } from './age.js'
 
 export type Row = {
@@ -51,7 +51,7 @@ export function rows(board: HomeBoard, folded: ReadonlySet<string>, starting = N
         mark: hiddenNeeds && own !== 'stuck' ? 'you' : own,
         // A stuck session that also asks says both: the question can't be answered until it is unstuck.
         need: own === 'stuck' ? [WORDS[state], need].filter(Boolean).join(' · ') : need,
-        asks: own === 'stuck' ? [statusLine(s, state), ...asks] : asks,
+        asks: own === 'stuck' ? stuckLines(s, state, asks) : asks,
         kids: s.children?.length ?? 0, hiddenNeeds,
       }
       return [row, ...(shut ? [] : walk(s.children ?? [], [...trail, !last], s, group))]

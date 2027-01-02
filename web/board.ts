@@ -29,8 +29,9 @@ export function boardOf(res: BoardResponse) {
   const askingFor = (thread: string, id: string) => needsIn(thread).flatMap(w => linesOf(w, id))
   /** Done on these: absent where it would leave one of them. */
   const doneOf = (lines: readonly AskLine[]): [DoneTarget, ...DoneTarget[]] | undefined => {
-    const [first, ...rest] = lines.flatMap(({ id }): DoneTarget[] => { const ask = asks.get(id); return ask?.canDone ? [{ askId: id, rev: ask.rev }] : [] })
-    return first && rest.length === lines.length - 1 ? [first, ...rest] : undefined
+    const ids = new Set(lines.map(a => a.id))
+    const [first, ...rest] = [...ids].flatMap((id): DoneTarget[] => { const ask = asks.get(id); return ask?.canDone ? [{ askId: id, rev: ask.rev }] : [] })
+    return first && rest.length === ids.size - 1 ? [first, ...rest] : undefined
   }
   const waits = new Set(owed.map(w => w.id))
   const under = (s: Row['s']): string[] => (s.children ?? []).flatMap(k => [k.sessionId, ...under(k)])

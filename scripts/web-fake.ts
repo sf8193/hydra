@@ -352,6 +352,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         if (change.kind !== 'done') quiet = quietAfter(quiet, change, Date.now())
         else {
           const asks = new Map(asksNow().map(a => [a.askId, a])), ids = new Set(change.targets.map(t => t.askId))
+          if (change.targets.some(t => asks.get(t.askId)?.canDone === false)) return Response.json({ error: 'This item cannot be cleared with Done' }, { status: 409 })
           if (change.targets.some(t => asks.get(t.askId)?.rev !== t.rev)) return Response.json({ error: 'It changed since you looked' }, { status: 409 })
           for (const s of flat(sessions)) if ([saidAskId(s.sessionId, s.progress?.self?.move ?? ''), troubleAskId(s.sessionId, 'attention')].some(id => ids.has(id))) Object.assign(s, { holds: false, progress: undefined, ...(s.status.state === 'needs_you' && { status: { ...s.status, state: 'idle' } }) })
           for (let i = asked.length; i--;) if (ids.has(asked[i]!.askId!)) asked.splice(i, 1)

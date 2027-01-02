@@ -11,7 +11,7 @@ import { describe, expect, it, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { VNode } from 'preact'
-import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-board.js'
+import { troubleAskId, type BoardSession, type HomeBoard, type HomeStatus } from '../../shared/home-board.js'
 import { buildPage } from '../build.js'
 import { nextWaitDelay, waitCountdown } from '../chat.js'
 import { ContextLinks, PrLinks, prsOf, type Pr } from '../links.js'
@@ -226,6 +226,13 @@ describe('page', () => {
   it('says both when a stuck session also asks', () => {
     const stuck = { ...s('otter', 'disconnected'), holds: true }
     expect(rows(board([stuck]), new Set()).map(r => [r.mark, r.need])).toEqual([['stuck', 'Disconnected · Needs you']])
+  })
+
+  // Guards: a stuck session's state listed twice under one id, which spends an alert's second try on the first failure.
+  it('says a state once where the board lists it as a need too', () => {
+    const askId = troubleAskId('otter', 'login_required')
+    const b = board([s('otter', 'login_required')], { needs: [{ session: { name: 'otter', url: '', sessionId: 'otter' }, text: 'Send /login', since: 5, state: true as const, askId }], more: 0, pastDay: 0 })
+    expect([waiting(b)[0]!.asks.map(a => a.id), rows(b, new Set())[0]!.asks.map(a => a.id)]).toEqual([[askId], [askId]])
   })
 
   // Guards: a question missing from the count or the question screen, which are this list, or the newest shown before the longest wait.
